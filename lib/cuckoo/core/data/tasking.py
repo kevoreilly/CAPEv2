@@ -391,7 +391,8 @@ class TasksMixIn:
         if not requested_package:
             # sflock_identify() classifies a real APK as "jar". libmagic tells
             # them apart ("Android package (APK)"), so check that first.
-            if "Android package (APK)" in (File(file).get_type() or ""):
+            file_type = File(file).get_type() or ""
+            if "android package" in file_type.lower():
                 identified_package = "apk"
             else:
                 sf_file = SflockFile.from_path(file)

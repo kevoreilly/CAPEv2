@@ -2324,6 +2324,8 @@ def stop_analysis_task(task_id: int, mode: str = "stop") -> dict:
                         dest_folder = f"{guest_env['environ']['TMP']}\\{complete_folder}"
                     elif machine.platform == "linux":
                         dest_folder = f"{guest_env['environ'].get('TMP', '/tmp')}/{complete_folder}"
+                    elif machine.platform == "android":
+                        dest_folder = f"{guest_env['environ'].get('TMPDIR', '/data/local/tmp')}/{complete_folder}"
                     if dest_folder:
                         r = requests.post(f"http://{machine.ip}:8000/mkdir", data={"dirpath": dest_folder}, timeout=5)
                         return {"error": r.status_code != 200, "data": r.text}

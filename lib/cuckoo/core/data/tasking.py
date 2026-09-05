@@ -50,6 +50,7 @@ DYNAMIC_ARCH_DETERMINATION = web_conf.general.dynamic_arch_determination
 
 sandbox_packages = (
     "access",
+    "apk",
     "archive",
     "autoit",
     "batch",
@@ -388,15 +389,20 @@ class TasksMixIn:
         identified_package = False
 
         if not requested_package:
-            sf_file = SflockFile.from_path(file)
-            try:
-                identified_package = sflock_identify(
-                    sf_file,
-                    check_shellcode=check_shellcode,
-                )
-            except Exception as e:
-                log.error("Failed to identify submission with SFlock: %s", e)
-                identified_package = "generic"
+            # sflock_identify() classifies a real APK as "jar". libmagic tells
+            # them apart ("Android package (APK)"), so check that first.
+            if "Android package (APK)" in (File(file).get_type() or ""):
+                identified_package = "apk"
+            else:
+                sf_file = SflockFile.from_path(file)
+                try:
+                    identified_package = sflock_identify(
+                        sf_file,
+                        check_shellcode=check_shellcode,
+                    )
+                except Exception as e:
+                    log.error("Failed to identify submission with SFlock: %s", e)
+                    identified_package = "generic"
 
         if identified_package and identified_package in sandbox_packages:
             if identified_package in ("iso", "udf", "vhd"):
@@ -533,6 +539,12 @@ class TasksMixIn:
             else:
                 # Checking original file as some filetypes doesn't require demux
                 package, _ = self._identify_aux_func(file_path, package, check_shellcode=check_shellcode)
+                if package == "apk" and not platform:
+                    # package alone doesn't constrain machine selection --
+                    # find_machine_to_service_task() filters on task.platform
+                    # separately, and an unset platform matches any machine,
+                    # not just Android ones.
+                    platform = "android"
 
         parent_sample = None
         # extract files from the (potential) archive

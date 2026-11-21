@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.14, <4.0"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -72,7 +72,7 @@ resolution-markers = [
     "python_full_version < '3.15'",
 ]
 dependencies = [
-    { name = "idna" },
+    { name = "idna", marker = "python_full_version < '3.15'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/61/cc/a381afa6efea9f496eff839d4a6a1aed3bfafc7b3ab4b0d1b243a12573dd/anyio-4.14.2.tar.gz", hash = "sha256:cfa139f3ed1a23ee8f88a145ddb5ac7605b8bbfd8592baacd7ce3d8bb4313c7f", size = 260176, upload-time = "2026-07-12T20:29:07.082Z" }
 wheels = [
@@ -87,7 +87,7 @@ resolution-markers = [
     "python_full_version >= '3.15'",
 ]
 dependencies = [
-    { name = "idna" },
+    { name = "idna", marker = "python_full_version >= '3.15'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a1/98/7e457a3b014976887a050561955c0b76e1e7e2d6e27b78ecef2ef80518f2/anyio-4.16.0.tar.gz", hash = "sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb", size = 310971, upload-time = "2026-11-01T11:20:07.282Z" }
 wheels = [
@@ -632,7 +632,7 @@ requires-dist = [
     { name = "ruff", specifier = ">=0.7.2" },
     { name = "setproctitle", specifier = ">=1.3.2" },
     { name = "setuptools", specifier = ">=83.0.0" },
-    { name = "sflock2", extras = ["linux", "shellcode"], specifier = ">=0.3.84" },
+    { name = "sflock2", extras = ["linux", "shellcode"], specifier = ">=0.3.90" },
     { name = "sqlalchemy", specifier = "==2.0.41" },
     { name = "sqlalchemy-utils", specifier = "==0.41.1" },
     { name = "tldextract", specifier = ">=5.1.2" },
@@ -3037,7 +3037,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "colorclass" },
     { name = "easygui" },
-    { name = "msoffcrypto-tool", marker = "platform_python_implementation != 'PyPy' or (sys_platform != 'darwin' and sys_platform != 'win32')" },
+    { name = "msoffcrypto-tool", marker = "(platform_python_implementation != 'PyPy' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "olefile" },
     { name = "pcodedmp" },
     { name = "pyparsing" },
@@ -4462,7 +4462,7 @@ wheels = [
 
 [[package]]
 name = "sflock2"
-version = "0.3.86"
+version = "0.3.90"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -4471,9 +4471,9 @@ dependencies = [
     { name = "pefile" },
     { name = "python-dateutil" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4d/20/b0f131f61f312fdae1adcd7ae34d0d21aadb44d5125ce8a9102e9f0a4feb/sflock2-0.3.86.tar.gz", hash = "sha256:e04aff61a2149243f9310bfca352387239644d8f811a2367501d356592a4ae04", size = 3554145, upload-time = "2025-12-17T16:12:17.967Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cc/d8/dc5fc18402c4257ca06d28afc8ebb065c4e5008b92d5b71a4d7576d5476e/sflock2-0.3.90.tar.gz", hash = "sha256:47c65cb01743aaf55a7a3eff2715a2fde0b2ed562907cf5d6a34ff91b5ede1b8", size = 3634696, upload-time = "2026-11-11T15:18:26.348Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/96/1e/3708500482d4b66510760be935516451dbdf0c96629b8eac18d074d405d7/sflock2-0.3.86-py3-none-any.whl", hash = "sha256:b9821c4f16fa8960a020a9ae23345c262a4ab65bf482516f5f595af630275940", size = 3653106, upload-time = "2025-12-17T16:12:16.09Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/37/1a0fddf45cdb812f00b12487418b1b122939224fa5719971b54019d825fa/sflock2-0.3.90-py3-none-any.whl", hash = "sha256:e5c4b3085ba3b446683d2e3d03a0a8627f55764d5584a1beb118c51a78c32776", size = 3722983, upload-time = "2026-11-11T15:18:24.284Z" },
 ]
 
 [package.optional-dependencies]
@@ -4482,7 +4482,7 @@ linux = [
 ]
 shellcode = [
     { name = "unicorn" },
-    { name = "yara-python" },
+    { name = "yara-x" },
 ]
 
 [[package]]

@@ -100,6 +100,8 @@ def _is_timeout_error(exc: BaseException) -> bool:
 def _raise_guest_http_error(method: str, exc: BaseException):
     if _is_timeout_error(exc):
         raise CuckooGuestError(f"CAPE Agent HTTP request to {method} timed out: {exc}") from exc
+    if "Connection refused" in str(exc):
+        raise CuckooGuestError(f"CAPE Agent refused connection on {method} (agent likely crashed or stopped): {exc}") from exc
     raise CuckooGuestError(
         "CAPE Agent failed without error status, please try "
         "upgrading to the latest version of agent.py (>= 0.10) and "

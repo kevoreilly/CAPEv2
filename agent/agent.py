@@ -510,7 +510,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             super().log_message(format, *args)
         except Exception:
             pass
-    
+
     @staticmethod
     def _close_files(files: Dict[str, IO[bytes]]) -> None:
         for file_obj in files.values():

@@ -319,7 +319,7 @@ def test_wait_for_completion_resets_consecutive_failures_after_recovery(monkeypa
         gm.wait_for_completion()
 
     assert set_statuses == ["complete"]
-    assert all(t == 10 for t in observed_timeouts)
+    assert all(t == 30 for t in observed_timeouts)
     assert "Agent is dead" not in caplog.text
     assert "Agent unreachable (6/10)" in caplog.text
     assert "Agent unreachable (7/10)" not in caplog.text

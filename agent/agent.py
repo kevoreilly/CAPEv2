@@ -48,7 +48,7 @@ if sys.version_info[:2] < (3, 6):
 #if sys.maxsize > 2**32 and sys.platform == "win32":
 #    sys.exit("You should install python3 x86! not x64")
 
-AGENT_VERSION = "0.26"
+AGENT_VERSION = "0.27"
 AGENT_FEATURES = [
     "execpy",
     "execute",
@@ -81,6 +81,20 @@ if sys.platform == "win32":
     WAIT_OBJECT_0 = 0x0
     WAIT_TIMEOUT = 0x102
     WAIT_FAILED = 0xFFFFFFFF
+
+
+class ThreadSafeStringIO(StringIO):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._lock = Lock()
+
+    def write(self, s):
+        with self._lock:
+            return super().write(s)
+
+    def getvalue(self):
+        with self._lock:
+            return super().getvalue()
 
 
 class Status(enum.IntEnum):
@@ -491,6 +505,12 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     multipart_chunk_size: int = _MULTIPART_CHUNK_SIZE
     multipart_memory_limit: int = _MULTIPART_MEMORY_LIMIT
 
+    def log_message(self, format: str, *args: Any) -> None:
+        try:
+            super().log_message(format, *args)
+        except Exception:
+            pass
+    
     @staticmethod
     def _close_files(files: Dict[str, IO[bytes]]) -> None:
         for file_obj in files.values():
@@ -1401,7 +1421,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if not args.verbose:
-        sys.stdout = StringIO()
-        sys.stderr = StringIO()
+        sys.stdout = ThreadSafeStringIO()
+        sys.stderr = ThreadSafeStringIO()
 
     app.run(host=args.host, port=args.port)

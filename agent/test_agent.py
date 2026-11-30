@@ -1369,9 +1369,8 @@ class TestServerResilienceAndConcurrency:
                     mode="w+b",
                     dir=str(target_dir),
                 )
-                # Проверяем фактический сброс на диск и сохранность данных
                 buf.write("x" * 128)
-                assert buf._spool._rolled is True
+                assert getattr(buf._spool, "_rolled", False) is True
                 assert buf.getvalue() == "x" * 128
             finally:
                 buf.close()

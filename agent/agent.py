@@ -92,9 +92,41 @@ class ThreadSafeStringIO(StringIO):
         with self._lock:
             return super().write(s)
 
+    def writelines(self, lines):
+        with self._lock:
+            return super().writelines(lines)
+
     def getvalue(self):
         with self._lock:
             return super().getvalue()
+
+    def flush(self):
+        with self._lock:
+            return super().flush()
+
+    def truncate(self, size=None):
+        with self._lock:
+            return super().truncate(size)
+
+    def seek(self, pos, whence=0):
+        with self._lock:
+            return super().seek(pos, whence)
+
+    def read(self, size=-1):
+        with self._lock:
+            return super().read(size)
+
+    def readline(self, size=-1):
+        with self._lock:
+            return super().readline(size)
+
+    def readlines(self, hint=-1):
+        with self._lock:
+            return super().readlines(hint)
+
+    def close(self):
+        with self._lock:
+            return super().close()
 
 
 class Status(enum.IntEnum):
@@ -803,7 +835,7 @@ class send_file:
                 try:
                     sock.write(line)
                 except (BrokenPipeError, ConnectionResetError):
-                    httplog.log_message(f"Client disconnected while reading {self.path}")
+                    httplog.log_message("Client disconnected while reading %s", self.path)
                     break
 
     def write(self, httplog, sock):
@@ -822,7 +854,7 @@ class send_file:
                     sock.write(buf)
                     buf = f.read(1024 * 1024)
         except Exception as ex:
-            httplog.log_error(f"Error reading file {self.path}: {ex}")
+            httplog.log_error("Error reading file %s: %s", self.path, ex)
 
     def headers(self, obj):
         if self.length is not None:

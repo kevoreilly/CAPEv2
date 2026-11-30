@@ -3,6 +3,7 @@
 from collections import Counter
 from email import message_from_bytes
 from email.policy import default as email_policy
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 import socket
@@ -319,7 +320,7 @@ def test_wait_for_completion_resets_consecutive_failures_after_recovery(monkeypa
         gm.wait_for_completion()
 
     assert set_statuses == ["complete"]
-    assert all(t == 30 for t in observed_timeouts)
+    assert all(t == 10 for t in observed_timeouts)
     assert "Agent is dead" not in caplog.text
     assert "Agent unreachable (6/10)" in caplog.text
     assert "Agent unreachable (7/10)" not in caplog.text
@@ -371,3 +372,20 @@ def test_wait_for_completion_propagates_agent_terminal_status(monkeypatch, agent
 
     gm.wait_for_completion()
     assert db_statuses == [expected_db_status]
+
+
+@pytest.mark.parametrize(
+    "inner_exc",
+    [
+        ConnectionRefusedError(errno.ECONNREFUSED, "Verbindung abgelehnt"),
+        OSError(errno.ECONNREFUSED, "Connexion refusée"),
+        OSError(10061, "No connection could be made because the target machine actively refused it"),
+    ],
+)
+def test_raise_guest_http_error_detects_connection_refused_without_locale_string(inner_exc):
+    wrapped = requests.ConnectionError(ProtocolError("Connection aborted.", inner_exc))
+    with pytest.raises(CuckooGuestError, match="refused connection") as exc_info:
+        guest_mod._raise_guest_http_error("/status", wrapped)
+
+    assert exc_info.value.__cause__ is wrapped
+    assert "agent.py (>= 0.10)" not in str(exc_info.value)

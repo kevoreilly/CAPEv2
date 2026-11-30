@@ -1203,4 +1203,57 @@ class TestServerResilienceAndConcurrency:
         assert payload["status"] == "complete"
         assert payload["description"] == "done"
 
+    def test_thread_safe_stringio_concurrent_operations(self):
+        import threading
+
+        buf = agent.ThreadSafeStringIO()
+        assert isinstance(buf, io.StringIO)
+        errors = []
+        n_threads = 8
+        n_writes = 200
+
+        def _writer(tid: int):
+            try:
+                for i in range(n_writes):
+                    buf.write(f"t{tid}:{i}\n")
+                    if i % 25 == 0:
+                        buf.writelines([f"w{tid}:{i}\n"])
+                        buf.flush()
+                        _ = buf.getvalue()
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_writer, args=(tid,)) for tid in range(n_threads)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+            assert not t.is_alive()
+
+        assert errors == []
+        lines = buf.getvalue().splitlines()
+        assert len(lines) == n_threads * (n_writes + n_writes // 25)
+
+    def test_log_message_swallows_stderr_and_format_errors(self, monkeypatch):
+        handler = agent.MiniHTTPRequestHandler.__new__(agent.MiniHTTPRequestHandler)
+        handler.client_address = ("127.0.0.1", 12345)
+
+        # Missing sys.stderr (e.g. pythonw.exe) must not raise.
+        monkeypatch.setattr(sys, "stderr", None)
+        handler.log_message("GET %s", "/status")
+
+        # Broken stderr stream and unescaped '%' in format string must not raise.
+        class _BrokenStream:
+            def write(self, _data):
+                raise OSError("broken pipe")
+
+        monkeypatch.setattr(sys, "stderr", _BrokenStream())
+        handler.log_message("GET %s", "/status")
+
+        capture = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", capture)
+        handler.log_message("Client disconnected while reading /tmp/100%20file")
+        handler.log_message("Client disconnected while reading %s", "/tmp/100%20file")
+        assert "/tmp/100%20file" in capture.getvalue()
+
 

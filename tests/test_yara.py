@@ -84,11 +84,10 @@ def test_get_yaras():
 
 
 def test_bumblebee_yara_str_proximity():
-    if not HAVE_YARA:
+    if not HAVE_YARA_X and not HAVE_YARA:
         return
 
     rule_path = pathlib.Path(__file__).resolve().parents[1] / "data" / "yara" / "CAPE" / "BumbleBee.yar"
-    rules = yara.compile(filepath=str(rule_path))
 
     # Unrelated "bumblebee" and "/gate" substrings far apart in a PE must not trigger BumbleBee (#3334)
     benign_pe = (
@@ -98,11 +97,19 @@ def test_bumblebee_yara_str_proximity():
         + b"\x00" * 256
         + b"%s/v1/gateway/message"
     )
-    assert [m.rule for m in rules.match(data=benign_pe)] == []
-
     # Contiguous Boost.Asio .rdata C2 strings ("/gate\x00\x00\x00bumblebee\x00") in early BumbleBee payloads must match
     payload_pe = b"MZ" + b"\x00" * 64 + b"context\x00engine\x00\x00/gate\x00\x00\x00bumblebee\x00"
-    assert [m.rule for m in rules.match(data=payload_pe)] == ["BumbleBee"]
+
+    if HAVE_YARA_X:
+        compiler = yara_x.Compiler(relaxed_re_syntax=True)
+        compiler.add_source(rule_path.read_text(encoding="utf-8"))
+        rules_x = compiler.build()
+        assert [m.identifier for m in rules_x.scan(benign_pe).matching_rules] == []
+        assert [m.identifier for m in rules_x.scan(payload_pe).matching_rules] == ["BumbleBee"]
+    else:
+        rules = yara.compile(filepath=str(rule_path))
+        assert [m.rule for m in rules.match(data=benign_pe)] == []
+        assert [m.rule for m in rules.match(data=payload_pe)] == ["BumbleBee"]
 
 
 """

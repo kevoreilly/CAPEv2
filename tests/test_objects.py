@@ -8,7 +8,22 @@ import pathlib
 import tempfile
 
 import pytest
-import yara
+
+try:
+    import yara_x
+
+    HAVE_YARA_X = True
+except ImportError:
+    HAVE_YARA_X = False
+    yara_x = None
+
+try:
+    import yara
+
+    HAVE_YARA = True
+except ImportError:
+    HAVE_YARA = False
+    yara = None
 
 from lib.cuckoo.common.dictionary import Dictionary  # ,ProcDump
 from lib.cuckoo.common.objects import File  # ,ProcDump
@@ -217,7 +232,11 @@ def yara_compiled():
                 $a
         }
         """
-    return yara.compile(source=yara_hello_source)
+    if HAVE_YARA_X:
+        return yara_x.compile(yara_hello_source)
+    if HAVE_YARA:
+        return yara.compile(source=yara_hello_source)
+    pytest.skip("Neither yara-x nor yara-python is installed")
 
 
 class TestFiles:
@@ -261,13 +280,30 @@ class TestFiles:
         # init_yara() idempotency guard that would make a downstream File.init_yara() a no-op,
         # the leak made tests/test_yara.py::test_get_yaras find no "CAPE" rules and fail.
         saved_rules = File.yara_rules
+        saved_init = File.yara_initialized
         File.yara_rules = {"hello": yara_compiled}
+        File.yara_initialized = True
         try:
             assert hello_file["file"].get_yara(category="hello") == [
                 {"meta": {}, "addresses": {"a": 0}, "name": "hello", "strings": ["hello"]}
             ]
         finally:
             File.yara_rules = saved_rules
+            File.yara_initialized = saved_init
+
+    def test_get_yara_falls_back_to_legacy_yara_when_yara_x_missing(self, hello_file, monkeypatch):
+        if not HAVE_YARA:
+            pytest.skip("yara-python not installed")
+        import lib.cuckoo.common.objects as objects_mod
+
+        legacy_rules = yara.compile(source='rule hello { strings: $a = "hello" condition: $a }')
+        monkeypatch.setattr(objects_mod, "HAVE_YARA_X", False)
+        monkeypatch.setattr(objects_mod, "yara_x", None)
+        monkeypatch.setattr(File, "yara_rules", {"hello": legacy_rules})
+        monkeypatch.setattr(File, "yara_initialized", True)
+        assert hello_file["file"].get_yara(category="hello") == [
+            {"meta": {}, "addresses": {"a": 0}, "name": "hello", "strings": ["hello"]}
+        ]
 
     @pytest.mark.skip(reason="TODO - init yara was removed from objects.py it was init in too many not related parts")
     def test_get_yara_no_categories(self, test_files):

@@ -321,7 +321,6 @@ def test_migrate_to_uv_installs_yara_x_and_seeds_env_files(tmp_path):
     uv_calls = uv_log.read_text(encoding="utf-8")
     assert f"venv --python 3.14 --allow-existing {cape_root}/.venv" in uv_calls
     assert "sync --locked --no-install-project --inexact --python 3.14" in uv_calls
-    assert f"pip install --python {cape_root}/.venv/bin/python yara-x" in uv_calls
     assert "yara-python" not in uv_calls
     assert (cape_root / "conf" / "cape-web.env").read_text(encoding="utf-8") == "#GRANIAN_PORT=8000\n"
     assert "granian --interface wsgi" in (dest_systemd / "cape-web.service").read_text(encoding="utf-8")
@@ -738,8 +737,10 @@ def test_installer_nginx_yara_sneck_volatility3_and_systemd_symlink_fixes(tmp_pa
     assert r"try_files \$uri \$uri/ =404;" in cape2_src
     assert "}:\nEOF" not in cape2_src
 
-    # H-28: install_yara_python forces rebuild under uv and removes yara-x so yara-python takes effect.
-    assert "--reinstall-package yara-python yara-python" in cape2_src
+    # yara-python rebuild was removed in favor of yara-x declared directly in pyproject.toml.
+    assert "yara-python" not in cape2_src
+    assert "function install_yara_python()" not in cape2_src
+    assert "function install_yara()" not in cape2_src
 
     # M-36: migrate_to_uv detects PEP 610 volatility3 @ git+... freeze lines as well as volatility3==.
     assert "grep -qiE '^volatility3([= @]|$)'" in cape2_src
@@ -780,51 +781,22 @@ def test_installer_nginx_yara_sneck_volatility3_and_systemd_symlink_fixes(tmp_pa
     assert (src_systemd / "cape.service").read_text(encoding="utf-8") == original_src
 
 
-def test_install_yara_python_preserves_yara_x_unless_explicitly_replaced(tmp_path):
-    cape_root = tmp_path / "CAPEv2"
-    cape_root.mkdir()
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    uv_log = tmp_path / "uv.log"
-    _write_exe(
-        fake_bin / "sudo",
-        '#!/bin/bash\nwhile [ $# -gt 0 ]; do case "$1" in -Hu|-u) shift 2 ;; -H) shift ;; *) break ;; esac; done\nexec "$@"\n',
-    )
-    _write_exe(fake_bin / "uv", f'#!/bin/bash\necho "$*" >> "{uv_log}"\n')
-
-    base_script = (
-        "set -euo pipefail\n"
-        f"CAPE_ROOT={str(cape_root)!r}\n"
-        "USER=cape\n"
-        "UV_PYTHON_DIR=/usr/local/share/uv/python\n"
-        f"PYTHON_MGR={str(fake_bin / 'uv')!r}\n"
-        "PYTHON_MGR_PIP=pip\n"
-        f"eval \"$(awk '/^function install_yara_python\\(\\)/,/^\\}}/' {str(CAPE2_SH)!r})\"\n"
-    )
-    env = dict(os.environ)
-    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
-
-    # Default invocation (from base/all) must NOT uninstall yara-x.
-    subprocess.run(["bash", "-c", base_script + "install_yara_python\n"], env=env, check=True)
-    calls_default = uv_log.read_text(encoding="utf-8")
-    assert "--reinstall-package yara-python yara-python" in calls_default
-    assert "uninstall" not in calls_default
-
-    # Explicit --replace-yara-x (from `cape2.sh yara`) must uninstall yara-x.
-    uv_log.unlink()
-    subprocess.run(["bash", "-c", base_script + "install_yara_python --replace-yara-x\n"], env=env, check=True)
-    calls_explicit = uv_log.read_text(encoding="utf-8")
-    assert "--reinstall-package yara-python yara-python" in calls_explicit
-    assert f"pip uninstall --python {cape_root}/.venv/bin/python yara-x" in calls_explicit
-
-    # Verify dispatcher wiring: base/all call install_yara without flag; yara passes --replace-yara-x.
+def test_cape2_uses_yara_x_from_pyproject_without_legacy_yara_python():
     cape2_src = CAPE2_SH.read_text(encoding="utf-8")
-    assert 'install_yara_python "${1:-}"' in cape2_src
-    assert "'yara')\n    install_yara --replace-yara-x;;" in cape2_src
+    pyproject_src = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+    assert '"yara-x>=' in pyproject_src
+    assert '"yara-python' not in pyproject_src
+
+    assert "function install_yara_python()" not in cape2_src
+    assert "function install_yara()" not in cape2_src
+    assert "yara-python" not in cape2_src
+    assert "'yara'|'yara-x')\n    install_yara_x;;" in cape2_src
+
     base_block = cape2_src.split("'base')\n", 1)[1].split(";;", 1)[0]
     all_block = cape2_src.split("'all')\n", 1)[1].split(";;", 1)[0]
-    assert "install_yara --replace-yara-x" not in base_block
-    assert "install_yara --replace-yara-x" not in all_block
+    assert "install_yara" not in base_block
+    assert "install_yara" not in all_block
 
 
 def test_install_nginx_and_letsencrypt_require_domain_and_dispatcher_forwards_arg2():

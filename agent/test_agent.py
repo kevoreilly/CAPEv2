@@ -1291,12 +1291,13 @@ class TestServerResilienceAndConcurrency:
     def test_thread_safe_stringio_spills_to_disk_without_losing_logs(self):
         buf = agent.ThreadSafeStringIO(max_mem_bytes=64)
         try:
-            expected_lines = [f"log-entry-{i}-{'x' * 32}\n" for i in range(100)]
-            for line in expected_lines:
-                buf.write(line)
+            with mock.patch.object(buf._spool, "rollover", wraps=buf._spool.rollover) as rollover_spy:
+                expected_lines = [f"log-entry-{i}-{'x' * 32}\n" for i in range(100)]
+                for line in expected_lines:
+                    buf.write(line)
 
-            assert buf._spool._rolled is True
-            assert buf.getvalue() == "".join(expected_lines)
+                rollover_spy.assert_called_once()
+                assert buf.getvalue() == "".join(expected_lines)
         finally:
             buf.close()
 

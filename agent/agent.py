@@ -87,10 +87,10 @@ _LOG_SPOOL_MAX_BYTES = 256 * 1024
 
 
 class ThreadSafeStringIO(StringIO):
-    def __init__(self, initial_value: str = "", newline: str = "\n", max_mem_bytes: int = _LOG_SPOOL_MAX_BYTES):
+    def __init__(self, initial_value: str = "", newline: str = "\n", max_mem_bytes: int = _LOG_SPOOL_MAX_BYTES, spool_dir: Optional[str] = None):
         super().__init__(newline=newline)
         self._lock = RLock()
-        self._spool = tempfile.SpooledTemporaryFile(max_size=max_mem_bytes, mode="w+b")
+        self._spool = tempfile.SpooledTemporaryFile(max_size=max_mem_bytes, mode="w+b", dir=spool_dir)
         if initial_value:
             self.write(initial_value)
 
@@ -1540,7 +1540,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if not args.verbose:
-        sys.stdout = ThreadSafeStringIO()
-        sys.stderr = ThreadSafeStringIO()
+        if sys.platform == "win32":
+            spool_dir = os.path.join(tempfile.gettempdir(), "agent_spool")
+        else:
+            spool_dir = "/var/tmp/agent_spool"
+        sys.stdout = ThreadSafeStringIO(spool_dir=spool_dir)
+        sys.stderr = ThreadSafeStringIO(spool_dir=spool_dir)
 
     app.run(host=args.host, port=args.port)

@@ -1358,17 +1358,20 @@ class TestServerResilienceAndConcurrency:
         handler.log_message("Client disconnected while reading %s", "/tmp/100%20file")
         assert "/tmp/100%20file" in capture.getvalue()
 
-    def test_thread_safe_stringio_creates_and_uses_spool_dir(self, tmp_path):
+    def test_thread_safe_stringio_passes_spool_dir(self, tmp_path):
         target_dir = tmp_path / "custom_agent_spool"
-        assert not target_dir.exists()
-
-        buf = agent.ThreadSafeStringIO(max_mem_bytes=32, spool_dir=str(target_dir))
-        try:
-            assert target_dir.is_dir()
-            assert buf._spool._dir == str(target_dir)
-
-            buf.write("x" * 128)
-            assert buf._spool._rolled is True
-            assert buf.getvalue() == "x" * 128
-        finally:
-            buf.close()
+        with mock.patch("tempfile.SpooledTemporaryFile", wraps=tempfile.SpooledTemporaryFile) as mock_spool:
+            buf = agent.ThreadSafeStringIO(max_mem_bytes=32, spool_dir=str(target_dir))
+            try:
+                assert target_dir.is_dir()
+                mock_spool.assert_called_once_with(
+                    max_size=32,
+                    mode="w+b",
+                    dir=str(target_dir),
+                )
+                # Проверяем фактический сброс на диск и сохранность данных
+                buf.write("x" * 128)
+                assert buf._spool._rolled is True
+                assert buf.getvalue() == "x" * 128
+            finally:
+                buf.close()

@@ -48,7 +48,7 @@ if sys.version_info[:2] < (3, 6):
 #if sys.maxsize > 2**32 and sys.platform == "win32":
 #    sys.exit("You should install python3 x86! not x64")
 
-AGENT_VERSION = "0.26"
+AGENT_VERSION = "0.27"
 AGENT_FEATURES = [
     "execpy",
     "execute",
@@ -81,6 +81,52 @@ if sys.platform == "win32":
     WAIT_OBJECT_0 = 0x0
     WAIT_TIMEOUT = 0x102
     WAIT_FAILED = 0xFFFFFFFF
+
+
+class ThreadSafeStringIO(StringIO):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._lock = RLock()
+
+    def write(self, s):
+        with self._lock:
+            return super().write(s)
+
+    def writelines(self, lines):
+        with self._lock:
+            return super().writelines(lines)
+
+    def getvalue(self):
+        with self._lock:
+            return super().getvalue()
+
+    def flush(self):
+        with self._lock:
+            return super().flush()
+
+    def truncate(self, size=None):
+        with self._lock:
+            return super().truncate(size)
+
+    def seek(self, pos, whence=0):
+        with self._lock:
+            return super().seek(pos, whence)
+
+    def read(self, size=-1):
+        with self._lock:
+            return super().read(size)
+
+    def readline(self, size=-1):
+        with self._lock:
+            return super().readline(size)
+
+    def readlines(self, hint=-1):
+        with self._lock:
+            return super().readlines(hint)
+
+    def close(self):
+        with self._lock:
+            return super().close()
 
 
 class Status(enum.IntEnum):
@@ -491,6 +537,12 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     multipart_chunk_size: int = _MULTIPART_CHUNK_SIZE
     multipart_memory_limit: int = _MULTIPART_MEMORY_LIMIT
 
+    def log_message(self, format: str, *args: Any) -> None:
+        try:
+            super().log_message(format, *args)
+        except Exception:
+            pass
+
     @staticmethod
     def _close_files(files: Dict[str, IO[bytes]]) -> None:
         for file_obj in files.values():
@@ -783,7 +835,7 @@ class send_file:
                 try:
                     sock.write(line)
                 except (BrokenPipeError, ConnectionResetError):
-                    httplog.log_message(f"Client disconnected while reading {self.path}")
+                    httplog.log_message("Client disconnected while reading %s", self.path)
                     break
 
     def write(self, httplog, sock):
@@ -802,7 +854,7 @@ class send_file:
                     sock.write(buf)
                     buf = f.read(1024 * 1024)
         except Exception as ex:
-            httplog.log_error(f"Error reading file {self.path}: {ex}")
+            httplog.log_error("Error reading file %s: %s", self.path, ex)
 
     def headers(self, obj):
         if self.length is not None:
@@ -1401,7 +1453,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if not args.verbose:
-        sys.stdout = StringIO()
-        sys.stderr = StringIO()
+        sys.stdout = ThreadSafeStringIO()
+        sys.stderr = ThreadSafeStringIO()
 
     app.run(host=args.host, port=args.port)

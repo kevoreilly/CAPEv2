@@ -86,7 +86,7 @@ if sys.platform == "win32":
 class ThreadSafeStringIO(StringIO):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._lock = Lock()
+        self._lock = RLock()
 
     def write(self, s):
         with self._lock:

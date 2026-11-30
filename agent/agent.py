@@ -560,7 +560,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     httpd: "MiniHTTPServer"
     multipart_chunk_size: int = _MULTIPART_CHUNK_SIZE
     multipart_memory_limit: int = _MULTIPART_MEMORY_LIMIT
-    socket_timeout: float = 120.0
+    socket_timeout: float = 300.0
 
     def setup(self) -> None:
         super().setup()

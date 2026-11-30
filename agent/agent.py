@@ -90,6 +90,8 @@ class ThreadSafeStringIO(StringIO):
     def __init__(self, initial_value: str = "", newline: str = "\n", max_mem_bytes: int = _LOG_SPOOL_MAX_BYTES, spool_dir: Optional[str] = None):
         super().__init__(newline=newline)
         self._lock = RLock()
+        if spool_dir:
+            os.makedirs(spool_dir, exist_ok=True)
         self._spool = tempfile.SpooledTemporaryFile(max_size=max_mem_bytes, mode="w+b", dir=spool_dir)
         if initial_value:
             self.write(initial_value)

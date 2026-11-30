@@ -77,7 +77,7 @@ class ProcessTests(unittest.TestCase):
         p = Process(options={"executiondir": "C:\\Users\\Bruno\\Desktop"})
         with (
             patch.object(p, "duplicate_own_primary_token", return_value=token),
-            patch.object(p, "build_parent_attribute_list", return_value=(None, MagicMock(), None)) as mock_build,
+            patch.object(p, "build_parent_attribute_list", return_value=(0x1234, MagicMock(), 0x5678)) as mock_build,
             patch.object(p, "is_elevated", return_value=True),
             patch("lib.api.process.ADVAPI32") as mock_adv,
             patch("lib.api.process.KERNEL32") as mock_k32,
@@ -89,6 +89,9 @@ class ProcessTests(unittest.TestCase):
             self.assertIs(args[0], token)
             self.assertEqual(args[6], CREATE_NEW_CONSOLE | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED)
             mock_k32.CreateProcessW.assert_not_called()
+            mock_k32.DeleteProcThreadAttributeList.assert_called_once_with(0x1234)
+            closed = [c[0][0] for c in mock_k32.CloseHandle.call_args_list]
+            self.assertEqual(closed, [0x5678, token])
 
     @patch("lib.api.process.get_error_string", return_value="The requested operation requires elevation.")
     @patch("lib.api.process.create_custom_folders")
@@ -99,7 +102,7 @@ class ProcessTests(unittest.TestCase):
         p = Process(options={"executiondir": "C:\\Users\\Bruno\\Desktop"})
         with (
             patch.object(p, "duplicate_own_primary_token", return_value=MagicMock()),
-            patch.object(p, "build_parent_attribute_list", return_value=(None, MagicMock(), None)),
+            patch.object(p, "build_parent_attribute_list", return_value=(0x1234, MagicMock(), None)),
             patch.object(p, "is_elevated", return_value=True),
             patch("lib.api.process.ADVAPI32") as mock_adv,
             patch("lib.api.process.KERNEL32") as mock_k32,
@@ -118,7 +121,7 @@ class ProcessTests(unittest.TestCase):
         p = Process(options={"executiondir": "C:\\Users\\Bruno\\Desktop"})
         with (
             patch.object(p, "duplicate_own_primary_token", return_value=MagicMock()),
-            patch.object(p, "build_parent_attribute_list", return_value=(None, MagicMock(), None)),
+            patch.object(p, "build_parent_attribute_list", return_value=(0x1234, MagicMock(), None)),
             patch("lib.api.process.ADVAPI32") as mock_adv,
             patch("lib.api.process.KERNEL32") as mock_k32,
         ):
@@ -128,6 +131,27 @@ class ProcessTests(unittest.TestCase):
             self.assertFalse(p.execute("C:\\Users\\Bruno\\Desktop\\installer.exe"))
             self.assertEqual(mock_adv.CreateProcessAsUserW.call_count, 1)
             self.assertEqual(mock_k32.CreateProcessW.call_count, 1)
+
+    @patch("lib.api.process.create_custom_folders")
+    @patch("lib.api.process.os.access", return_value=True)
+    def test_execute_no_parent_when_attribute_list_fails(self, _mock_access, _mock_create_folders):
+        """Skip CreateProcessAsUserW when build_parent_attribute_list fails and close the duplicated token."""
+        from lib.common.defines import CREATE_NEW_CONSOLE, CREATE_SUSPENDED
+
+        token = MagicMock(name="token")
+        p = Process(options={"executiondir": "C:\\Users\\Bruno\\Desktop"})
+        with (
+            patch.object(p, "duplicate_own_primary_token", return_value=token),
+            patch.object(p, "build_parent_attribute_list", return_value=(None, None, None)),
+            patch.object(p, "is_elevated", return_value=True),
+            patch("lib.api.process.ADVAPI32") as mock_adv,
+            patch("lib.api.process.KERNEL32") as mock_k32,
+        ):
+            mock_k32.CreateProcessW.return_value = True
+            self.assertTrue(p.execute("C:\\Users\\Bruno\\Desktop\\installer.exe"))
+            mock_adv.CreateProcessAsUserW.assert_not_called()
+            mock_k32.CloseHandle.assert_called_once_with(token)
+            self.assertEqual(mock_k32.CreateProcessW.call_args[0][5], CREATE_NEW_CONSOLE | CREATE_SUSPENDED)
 
     @patch("lib.api.process.create_custom_folders")
     @patch("lib.api.process.os.access", return_value=True)
@@ -168,8 +192,40 @@ class ProcessTests(unittest.TestCase):
             self.assertEqual(mock_k32.CreateProcessW.call_args[0][5], CREATE_NEW_CONSOLE | CREATE_SUSPENDED)
 
     def test_build_parent_attribute_list_annotation_not_evaluated(self):
-        """ctypes.Array[...] raises TypeError at import time on Python 3.8 (Windows 7 guests) unless quoted."""
+        """ctypes.Array[...] raises TypeError at import time on Python 3.8 (Windows 7 guests) unless deferred."""
         self.assertIsInstance(Process.build_parent_attribute_list.__annotations__["return"], str)
+        self.assertIsInstance(Process._get_process_creation_time.__annotations__["return"], str)
+
+    def test_duplicate_own_primary_token_and_is_elevated(self):
+        def fake_open_token(h_proc, _access, out_ptr):
+            out_ptr._obj.value = 0xAA01
+            return 1
+
+        def fake_dup_token(_h_src, _access, _attrs, _imp, _tok_type, out_ptr):
+            out_ptr._obj.value = 0xBB02
+            return 1
+
+        def fake_get_token_info(_h_tok, _cls, info_ptr, _size, _ret_ptr):
+            info_ptr._obj.value = 1
+            return 1
+
+        with patch("lib.api.process.ADVAPI32") as mock_adv, patch("lib.api.process.KERNEL32") as mock_k32:
+            mock_k32.GetCurrentProcess.return_value = -1
+            mock_adv.OpenProcessToken.side_effect = fake_open_token
+            mock_adv.DuplicateTokenEx.side_effect = fake_dup_token
+
+            h_dup = Process.duplicate_own_primary_token()
+            self.assertEqual(h_dup.value, 0xBB02)
+            self.assertEqual(mock_k32.CloseHandle.call_count, 1)
+
+            mock_adv.GetTokenInformation.side_effect = fake_get_token_info
+            p = Process(pid=100, h_process=0x1234)
+            try:
+                self.assertIs(p.is_elevated(), True)
+                p.h_process = 0
+                self.assertIsNone(p.is_elevated())
+            finally:
+                p.h_process = 0
 
     def test_monitor_handle_retains_exit_code_and_image_name_after_close_and_reap(self):
         def fill_image_name(h_proc, buf, size):

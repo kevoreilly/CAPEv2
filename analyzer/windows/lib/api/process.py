@@ -2,6 +2,8 @@
 # This file is part of Cuckoo Sandbox - http://www.cuckoosandbox.org
 # See the file 'docs/LICENSE' for copying permission.
 
+from __future__ import annotations
+
 import base64
 import contextlib
 import logging
@@ -974,46 +976,52 @@ class Process:
         created = False
         # Use explorer.exe as parent (explorer_parent=0 disables). The child would inherit explorer's non-elevated
         # token, so pass a copy of ours. Never launch with the parent attribute but no explicit token.
-        if str(self.options.get(OPT_EXPLORER_PARENT, "1")).lower() not in ("0", "false", "no", "off"):
+        if str(self.options.get(OPT_EXPLORER_PARENT, "1")).strip().lower() not in ("0", "false", "no", "off"):
             h_token = self.duplicate_own_primary_token()
             if h_token:
-                startup_info = STARTUPINFOEXW()
-                startup_info.StartupInfo.cb = sizeof(STARTUPINFOEXW)
-                attr_list, attr_buf, h_parent = self.build_parent_attribute_list()
-                startup_info.lpAttributeList = attr_list
-                # STARTF_USESHOWWINDOW
-                startup_info.StartupInfo.dwFlags = 1
-                # SW_SHOWNORMAL
-                startup_info.StartupInfo.wShowWindow = 1
-                creation_flags = CREATE_NEW_CONSOLE | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED
+                attr_list = None
+                h_parent = None
+                try:
+                    attr_list, attr_buf, h_parent = self.build_parent_attribute_list()
+                    if attr_list:
+                        startup_info = STARTUPINFOEXW()
+                        startup_info.StartupInfo.cb = sizeof(STARTUPINFOEXW)
+                        startup_info.lpAttributeList = attr_list
+                        # STARTF_USESHOWWINDOW
+                        startup_info.StartupInfo.dwFlags = 1
+                        # SW_SHOWNORMAL
+                        startup_info.StartupInfo.wShowWindow = 1
+                        creation_flags = CREATE_NEW_CONSOLE | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED
 
-                created = ADVAPI32.CreateProcessAsUserW(
-                    h_token,
-                    path,
-                    arguments,
-                    None,
-                    None,
-                    False,
-                    creation_flags,
-                    None,
-                    execution_directory,
-                    byref(startup_info),
-                    byref(process_info),
-                )
-                last_error = KERNEL32.GetLastError()
+                        created = ADVAPI32.CreateProcessAsUserW(
+                            h_token,
+                            path,
+                            arguments,
+                            None,
+                            None,
+                            False,
+                            creation_flags,
+                            None,
+                            execution_directory,
+                            byref(startup_info),
+                            byref(process_info),
+                        )
+                        last_error = KERNEL32.GetLastError()
 
-                if h_parent:
-                    KERNEL32.CloseHandle(h_parent)
-                if attr_list:
-                    KERNEL32.DeleteProcThreadAttributeList(attr_list)
-                KERNEL32.CloseHandle(h_token)
-
-                if not created:
-                    log.warning(
-                        'Failed to execute process from path "%s" with explorer parent (Error: %s), retrying without parent attribute',
-                        path,
-                        get_error_string(last_error),
-                    )
+                        if not created:
+                            log.warning(
+                                'Failed to execute process from path "%s" with explorer parent (Error: %s), retrying without parent attribute',
+                                path,
+                                get_error_string(last_error),
+                            )
+                    else:
+                        log.warning("Could not build explorer parent attribute list, launching without explorer parent")
+                finally:
+                    if h_parent:
+                        KERNEL32.CloseHandle(h_parent)
+                    if attr_list:
+                        KERNEL32.DeleteProcThreadAttributeList(attr_list)
+                    KERNEL32.CloseHandle(h_token)
             else:
                 log.warning("Could not duplicate the analyzer token, launching without explorer parent")
 
@@ -1046,7 +1054,8 @@ class Process:
             if path and not self._cached_image_name:
                 self._cached_image_name = ntpath.basename(path)
             log.info('Successfully executed process from path "%s" with arguments "%s" with pid %d', path, args or "", self.pid)
-            log.debug("Process %d token elevated: %s", self.pid, self.is_elevated())
+            if log.isEnabledFor(logging.DEBUG):
+                log.debug("Process %d token elevated: %s", self.pid, self.is_elevated())
             # self.log_process_tree(os.path.basename(path))
             if kernel_analysis:
                 return self.kernel_analyze()
@@ -1298,6 +1307,7 @@ class Process:
                 "pre_script_timeout",
                 "during_script_args",
                 "ttd",
+                OPT_EXPLORER_PARENT,
             ]
 
             for optname, option in self.options.items():

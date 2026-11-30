@@ -56,9 +56,10 @@ What ``migrate-uv`` does:
    ``/usr/local/share/uv/python`` (world-readable so both ``cape`` and ``root`` services share
    one interpreter).
 4. Creates ``$CAPE_ROOT/.venv`` on Python 3.14 owned by ``cape`` and runs
-   ``uv sync --locked --no-install-project --inexact``.
-5. Installs ``yara-x`` (prebuilt wheel), rebuilds ``libvirt-python`` (on KVM hosts), and
-   reinstalls ``volatility3`` if previously present.
+   ``uv sync --locked --no-install-project --inexact`` (which installs ``yara-x`` from
+   ``pyproject.toml``).
+5. Rebuilds ``libvirt-python`` (on KVM hosts) and reinstalls ``volatility3`` if previously
+   present.
 6. Seeds missing ``conf/*.env`` files from ``conf/default/*.env.default``, updates installed
    systemd units in ``/lib/systemd/system/`` (and ``/etc/systemd/system/``) to
    ``/usr/local/bin/uv run --no-sync``, updates root and ``cape`` crontab Poetry commands,
@@ -142,7 +143,7 @@ Include optional extras or dependency groups as needed:
 .. important::
 
    Always pass ``--inexact`` to ``uv sync`` on CAPE hosts. Without ``--inexact``, ``uv sync``
-   removes packages installed via ``uv pip install`` (such as ``libvirt-python``, ``yara-x``,
+   removes packages installed via ``uv pip install`` (such as ``libvirt-python``,
    ``volatility3``, and ``extra/optional_dependencies.txt``).
 
 5. Reinstall native & optional packages
@@ -161,10 +162,6 @@ Inspect ``/tmp/cape-poetry-freeze.txt`` and reinstall any host-built or optional
         /usr/local/bin/uv pip install --python /opt/CAPEv2/.venv/bin/python "libvirt-python==${LIBVIRT_VER}" \
         || sudo -Hu cape env PKG_CONFIG_PATH="$PKG_CONFIG_PATH" \
         /usr/local/bin/uv pip install --python /opt/CAPEv2/.venv/bin/python "libvirt-python<=${LIBVIRT_VER}"
-
-    # yara-x (prebuilt wheel with cuckoo module included; note YARA-X does not provide
-    # the legacy `magic` module — use `sudo bash installer/cape2.sh yara` if needed)
-    sudo -Hu cape /usr/local/bin/uv pip install --python /opt/CAPEv2/.venv/bin/python yara-x
 
     # Optional: extra dependencies and Volatility 3 (only if used in your deployment)
     sudo -Hu cape /usr/local/bin/uv pip install --python /opt/CAPEv2/.venv/bin/python -r extra/optional_dependencies.txt

@@ -68,22 +68,25 @@ except ImportError:
     HAVE_TLSH = False
 
 try:
-    import yara
-
-    HAVE_YARA = True
-    if not int(yara.__version__[0]) >= 4:
-        raise ImportError("Missed library. Run: uv sync --locked --no-install-project --inexact")
-except ImportError:
-    print("Missed library. Run: uv sync --locked --no-install-project --inexact")
-    HAVE_YARA = False
-
-try:
     import yara_x
 
     HAVE_YARA_X = True
 except ImportError:
     HAVE_YARA_X = False
     yara_x = None
+
+try:
+    import yara
+
+    if not int(yara.__version__[0]) >= 4:
+        raise ImportError("Missed library. Run: uv sync --locked --no-install-project --inexact")
+    HAVE_YARA = True
+except ImportError:
+    HAVE_YARA = False
+    yara = None
+
+if not HAVE_YARA_X and not HAVE_YARA:
+    print("Missed library: yara-x. Run: uv sync --locked --no-install-project --inexact")
 
 log = logging.getLogger(__name__)
 
@@ -673,7 +676,10 @@ class File:
                 # Version check: must be >= 4.3
                 v = yara.__version__.split(".")
                 if int(v[0]) < 4 or (int(v[0]) == 4 and int(v[1]) < 3):
-                    log.error("You using outdated YARA version: %s. run: sudo bash installer/cape2.sh yara", yara.__version__)
+                    log.error(
+                        "You using outdated YARA version: %s. Install yara-x via: uv sync --locked --no-install-project --inexact",
+                        yara.__version__,
+                    )
                     return []
             except (ValueError, IndexError):
                 log.warning("Could not parse YARA version: %s", yara.__version__)

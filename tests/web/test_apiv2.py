@@ -359,6 +359,86 @@ class TestYaraUploaderSanitization(SimpleTestCase):
             saved = (tmp_path / "data" / "yara" / "CAPE" / "AuthFamily.yar").read_text(encoding="utf-8")
             assert "analyst" in saved
 
+    def test_yara_uploader_prefers_yara_x_and_falls_back_to_yara(self):
+        class _FakeCompileError(Exception):
+            pass
+
+        compiled_sources = []
+
+        class _FakeCompiler:
+            def __init__(self, relaxed_re_syntax=False):
+                self.relaxed_re_syntax = relaxed_re_syntax
+                self.globals = {}
+
+            def define_global(self, key, val):
+                self.globals[key] = val
+
+            def add_source(self, src):
+                if "BROKEN" in src:
+                    raise _FakeCompileError("unexpected token")
+                compiled_sources.append(src)
+
+            def build(self):
+                return object()
+
+        fake_yara_x = SimpleNamespace(Compiler=_FakeCompiler, CompileError=_FakeCompileError)
+        fake_plyara = self._build_fake_plyara(
+            [{"rule_name": "test_x_rule", "metadata": [{"family": "YaraXFamily"}]}]
+        )
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            with (
+                patch("apiv2.views.HAVE_YARA_X", True),
+                patch("apiv2.views.yara_x", fake_yara_x),
+                patch("apiv2.views.HAVE_YARA", False),
+                patch("apiv2.views.yara", None),
+                patch("apiv2.views.HAVE_PLYARA", True),
+                patch("apiv2.views.plyara", fake_plyara, create=True),
+                patch.dict("apiv2.views.apiconf.yara_uploader", {"enabled": True, "auth_only": False}),
+                patch("apiv2.views.CUCKOO_ROOT", str(tmp_path)),
+                patch("apiv2.views.DIST_ENABLED", False),
+            ):
+                bad_resp = self._post_rule("rule BROKEN {")
+                assert bad_resp.status_code == 400
+                assert "YARA Syntax Error" in bad_resp.json()["message"]
+
+                ok_resp = self._post_rule('rule test_x_rule { condition: filename == "a" }')
+                assert ok_resp.status_code == 200
+                assert len(compiled_sources) == 1
+
+            # Fallback to legacy yara when yara-x is unavailable.
+            legacy_calls = []
+
+            class _FakeYaraSyntaxError(Exception):
+                pass
+
+            class _FakeYaraError(Exception):
+                pass
+
+            fake_yara = SimpleNamespace(
+                SyntaxError=_FakeYaraSyntaxError,
+                Error=_FakeYaraError,
+                compile=lambda source, externals=None: legacy_calls.append((source, externals)),
+            )
+            with (
+                patch("apiv2.views.HAVE_YARA_X", False),
+                patch("apiv2.views.yara_x", None),
+                patch("apiv2.views.HAVE_YARA", True),
+                patch("apiv2.views.yara", fake_yara),
+                patch("apiv2.views.HAVE_PLYARA", True),
+                patch("apiv2.views.plyara", fake_plyara, create=True),
+                patch.dict("apiv2.views.apiconf.yara_uploader", {"enabled": True, "auth_only": False}),
+                patch("apiv2.views.CUCKOO_ROOT", str(tmp_path)),
+                patch("apiv2.views.DIST_ENABLED", False),
+            ):
+                fallback_resp = self._post_rule('rule test_x_rule { condition: true }')
+                assert fallback_resp.status_code == 200
+                assert len(legacy_calls) == 1
+                assert legacy_calls[0][1] == {"filename": ""}
+
 
 @pytest.mark.usefixtures("db", "tmp_cuckoo_root")
 class TestTasksIocs(SimpleTestCase):

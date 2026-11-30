@@ -16,7 +16,22 @@ from wsgiref.util import FileWrapper
 
 import pyzipper
 import requests
-import yara
+
+try:
+    import yara_x
+
+    HAVE_YARA_X = True
+except ImportError:
+    HAVE_YARA_X = False
+    yara_x = None
+
+try:
+    import yara
+
+    HAVE_YARA = True
+except ImportError:
+    HAVE_YARA = False
+    yara = None
 from bson.objectid import ObjectId
 from django.conf import settings
 from sqlalchemy import select
@@ -3325,12 +3340,25 @@ def yara_uploader(request):
             return Response({"status": "error", "message": "File must be a text file (UTF-8)"}, status=400)
 
         # Validate YARA
-        try:
-            yara.compile(source=content)
-        except yara.SyntaxError as e:
-            return Response({"status": "error", "message": f"YARA Syntax Error: {str(e)}"}, status=400)
-        except yara.Error as e:
-            return Response({"status": "error", "message": f"YARA Error: {str(e)}"}, status=400)
+        if HAVE_YARA_X:
+            try:
+                compiler = yara_x.Compiler(relaxed_re_syntax=True)
+                compiler.define_global("filename", "")
+                compiler.add_source(content)
+                compiler.build()
+            except yara_x.CompileError as e:
+                return Response({"status": "error", "message": f"YARA Syntax Error: {str(e)}"}, status=400)
+            except Exception as e:
+                return Response({"status": "error", "message": f"YARA Error: {str(e)}"}, status=400)
+        elif HAVE_YARA:
+            try:
+                yara.compile(source=content, externals={"filename": ""})
+            except yara.SyntaxError as e:
+                return Response({"status": "error", "message": f"YARA Syntax Error: {str(e)}"}, status=400)
+            except yara.Error as e:
+                return Response({"status": "error", "message": f"YARA Error: {str(e)}"}, status=400)
+        else:
+            return Response({"status": "error", "message": "Neither yara-x nor yara-python is installed"}, status=500)
 
         try:
             parser = plyara.Plyara()

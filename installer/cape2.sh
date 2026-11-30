@@ -27,8 +27,7 @@ cat << EndOfHelp
         Suricata - Install latest suricata with performance boost
         PostgreSQL - Install latest PostgresSQL
         PostgreSQL_Utility - Install pg_activity
-        Yara - Install latest yara
-        Yara-x - Install latest yara-x
+        Yara / Yara-x - Install latest yara-x CLI and Python bindings
         Volatility3 - Install Volatility3 and windows symbols
         Mongo - Install latest mongodb
         LetsEncrypt - Install dependencies and retrieves certificate
@@ -848,87 +847,6 @@ function install_yara_x() {
     )
 }
 
-function install_yara_python() {
-    # Refactored from extra/yara_installer.sh
-    echo '[+] Installing yara-python'
-
-    # Git clone method (commented out for now, prefer PyPI)
-    # if [ ! -d /tmp/yara-python ]; then
-    #     git clone --recursive https://github.com/VirusTotal/yara-python /tmp/yara-python
-    # fi
-
-    # Build and install using the modern pip interface with config-settings
-    # This replaces the legacy setup.py build approach
-
-    # Install from PyPI (force rebuild even if uv sync already installed a wheel without extensions)
-    sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-        "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" \
-        --reinstall-package yara-python yara-python \
-        --no-binary :all: \
-        --config-setting="--global-option=build" \
-        --config-setting="--global-option=--enable-cuckoo" \
-        --config-setting="--global-option=--enable-magic" \
-        --config-setting="--global-option=--enable-profiling"
-    # objects.py prefers yara-x when both are installed; uninstall yara-x only when explicitly selecting yara-python
-    if [ "${1:-}" = "--replace-yara-x" ]; then
-        sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-            "$PYTHON_MGR" "$PYTHON_MGR_PIP" uninstall --python "$CAPE_ROOT/.venv/bin/python" yara-x 2>/dev/null || true
-    fi
-
-    # Install from local source (commented out)
-    # sudo -u ${USER} $PYTHON_MGR --directory $CAPE_ROOT $PYTHON_MGR_CMD pip install /tmp/yara-python \
-    #     --no-binary :all: \
-    #     --config-settings="--global-option=build" \
-    #     --config-settings="--global-option=--enable-cuckoo" \
-    #     --config-settings="--global-option=--enable-magic" \
-    #     --config-settings="--global-option=--enable-profiling" \
-    #     --config-settings="--global-option=--dynamic-linking"
-
-    # if [ -d /tmp/yara-python ]; then
-    #     rm -rf /tmp/yara-python
-    # fi
-}
-
-function install_yara() {
-    echo '[+] Checking for old YARA version to uninstall'
-    dpkg -l|grep "yara-v[0-9]\{1,2\}.[0-9]\{1,2\}.[0-9]\{1,2\}"|cut -d " " -f 3|sudo xargs dpkg --purge --force-all 2>/dev/null
-
-    echo '[+] Installing Yara'
-
-    sudo apt-get install -y libtool libjansson-dev libmagic1 libmagic-dev jq autoconf libyara-dev
-
-    cd /tmp || return
-    yara_info=$(curl -s https://api.github.com/repos/VirusTotal/yara/releases/latest)
-    yara_version=$(echo "$yara_info" | jq -r .tag_name)
-    yara_repo_url=$(echo "$yara_info" | jq -r .zipball_url)
-    if [ ! -f "$yara_version" ]; then
-        wget -q "$yara_repo_url"
-        unzip -o -q "$yara_version"
-        #wget "https://github.com/VirusTotal/yara/archive/v$yara_version.zip" && unzip "v$yara_version.zip"
-    fi
-    directory=$(ls | grep "VirusTotal-yara-*")
-    mkdir -p /tmp/yara_builded/DEBIAN
-    cd "$directory" || return
-    ./bootstrap.sh
-    ./configure --enable-cuckoo --enable-magic --enable-profiling
-    make -j"$(getconf _NPROCESSORS_ONLN)"
-    yara_version_only=$(echo $yara_version|cut -c 2-)
-    echo -e "Package: yara\nVersion: $yara_version_only\nArchitecture: $ARCH\nMaintainer: $MAINTAINER\nDescription: yara-$yara_version" > /tmp/yara_builded/DEBIAN/control
-    make -j"$(nproc)" install DESTDIR=/tmp/yara_builded
-    dpkg-deb --build --root-owner-group /tmp/yara_builded
-    dpkg -i --force-overwrite /tmp/yara_builded.deb
-    # checkinstall -D --pkgname="yara-${yara_version}" --pkgversion="$yara_version_only" --default
-    ldconfig
-
-    # Run yara installer function (integrated)
-    install_yara_python "${1:-}"
-
-    if [ -d yara-python ]; then
-        sudo rm -rf yara-python
-    fi
-
-}
-
 function install_libvirt() {
     # Refactored from extra/libvirt_installer.sh
     echo '[+] Installing libvirt-python'
@@ -1463,16 +1381,8 @@ function install_CAPE() {
         sudo usermod -aG libvirt ${USER}
     fi
 
-    # libmagic / jansson headers needed by python-magic and optional legacy yara-python builds
+    # libmagic / jansson headers needed by python-magic
     sudo apt-get install -y libjansson-dev libmagic1 libmagic-dev
-    # Install prebuilt yara-x wheel (matches migrate-uv; use `cape2.sh yara` for legacy yara-python)
-    echo "[+] Installing yara-x into ${CAPE_ROOT}/.venv"
-    sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-        "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" yara-x
-
-    if [ -d /tmp/yara-python ]; then
-        sudo rm -rf /tmp/yara-python
-    fi
 
     cd "$CAPE_ROOT/" || return
     # copy *.conf.default and *.env.default to their destination so we have all properly updated fields
@@ -2006,10 +1916,6 @@ function migrate_to_uv() {
         fi
     fi
 
-    echo "[+] Installing yara-x into ${CAPE_ROOT}/.venv"
-    sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-        "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" yara-x
-
     if [ "$had_batch_deobfuscator" -eq 1 ]; then
         echo "[+] Reinstalling batch_deobfuscator into ${CAPE_ROOT}/.venv"
         sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
@@ -2103,7 +2009,6 @@ case "$COMMAND" in
     dependencies
     install_mongo
     install_CAPE
-    install_yara
     install_suricata
     install_systemd
     install_jemalloc
@@ -2126,7 +2031,6 @@ case "$COMMAND" in
     install_CAPE
     install_volatility3
     install_mongo
-    install_yara
     install_suricata
     install_systemd
     install_jemalloc
@@ -2152,9 +2056,7 @@ case "$COMMAND" in
     install_systemd;;
 'suricata')
     install_suricata;;
-'yara')
-    install_yara --replace-yara-x;;
-'yara-x')
+'yara'|'yara-x')
     install_yara_x;;
 'volatility3')
     install_volatility3;;

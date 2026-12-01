@@ -1390,16 +1390,16 @@ class TestServerResilienceAndConcurrency:
         assert resp.status_code == 200
         popen_mock.assert_called_once_with(raw_cmd, shell=False, cwd=None, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-    def test_do_post_timeout_closes_connection_and_returns_408(self):
+    def test_do_post_timeout_closes_connection_and_returns_408(self, monkeypatch):
         handler = agent.MiniHTTPRequestHandler.__new__(agent.MiniHTTPRequestHandler)
         handler.client_address = ("192.168.122.1", 54321)
         handler.path = "/store"
         handler.close_connection = False
         handler.httpd = mock.MagicMock()
         handler.httpd.is_client_allowed.return_value = True
-        handler._parse_form_and_files = mock.Mock(side_effect=socket.timeout("timed out"))
+        monkeypatch.setattr(handler, "_parse_form_and_files", mock.Mock(side_effect=socket.timeout("timed out")))
         sent = []
-        handler._send_json_response = sent.append
+        monkeypatch.setattr(handler, "_send_json_response", sent.append)
 
         handler.do_POST()
         assert handler.close_connection is True

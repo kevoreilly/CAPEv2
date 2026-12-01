@@ -1398,7 +1398,7 @@ def test_x64_encoder_evaluates_inner_payload_as_x64():
 def test_alpha_encoder_rejects_non_ascii_latin1_bytes():
     from lib.cuckoo.common.integrations.shellcode_check import _MSF_ALPHA
 
-    # 0xb2 ('²') and 0xb3 ('³') satisfy Unicode str.isalnum(), but are not ASCII alpha2 pairs
+    # 0xb2 ('Â²') and 0xb3 ('Â³') satisfy Unicode str.isalnum(), but are not ASCII alpha2 pairs
     blob = _MSF_ALPHA[0][0] + b"\xb2\xb3" * 16 + b"AA"
     assert not analyse(blob).get("encoder")
 
@@ -2252,3 +2252,77 @@ def test_stage_indicators_are_described():
                 "trap_flag", "exception_directory_walk", "kernel_callback_table", "process_parameters_write", "rwx_alloc_args", "printable_code",
                 "socket_stager", "http_stager", "download_execute", "stack_spoofing"):  # fmt: skip
         assert tag in INDICATORS and INDICATORS[tag][0] in GROUPS
+
+
+# --- review follow-ups: callee-saved SIMD constants, path-local history, inline strings, registry lock
+SIMD_ACROSS_CALL_XMM10_X64 = bytes.fromhex(
+    "4881ec880000006548a16000000000000000488b4018488b702066440f6f151c00000066440fef1523000000ff5610f3440f"
+    "7f542420488d4c2420ffd6c3cc0c33282e2f3b360a28352e3f392e5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+)
+SIMD_ACROSS_CALL_XMM1_X64 = bytes.fromhex(
+    "4881ec880000006548a16000000000000000488b4018488b7020660f6f0d1a000000660fef0d22000000ff5610f30f7f4c24"
+    "20488d4c2420ffd6c3cc0c33282e2f3b360a28352e3f392e5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+)
+RARE_OTHER_PATH_X86 = bytes.fromhex("e80c000000e801000000c3b868584d56c3edc3")
+
+
+def test_callee_saved_simd_constants_survive_a_call():
+    # movdqa/pxor into xmm10, call, then store: xmm10 is callee-saved, so the decoded string is still known
+    assert analyse(SIMD_ACROSS_CALL_XMM10_X64, arch="x64")["stack_strings"] == ["VirtualProtect"]
+    # the same through xmm1, which a call may clobber: nothing is claimed
+    assert analyse(SIMD_ACROSS_CALL_XMM1_X64, arch="x64")["stack_strings"] == []
+
+
+def test_deliberate_privileged_instruction_needs_its_setup_on_the_same_path():
+    # 'mov eax, VMXh' in one function does not excuse 'in eax, dx' in another, even when that
+    # function was decoded immediately before (call b; call a; ret; a: mov eax, VMXh; ret; b: in eax, dx; ret)
+    from capstone import CS_MODE_32
+
+    from lib.cuckoo.common.integrations.shellcode_check import _Descent
+
+    d = _Descent(RARE_OTHER_PATH_X86, CS_MODE_32, 1000)
+    d.run([0])
+    assert d.rare == 1
+
+
+def test_inline_string_check():
+    from lib.cuckoo.common.integrations.shellcode_check import _inline_string
+
+    assert _inline_string(b"kernel32.dll\x00")
+    assert _inline_string("winhttp.dll".encode("utf-16le") + b"\x00\x00")
+    assert not _inline_string(b"kernel32.dll")  # not terminated
+    assert not _inline_string(b"\x01\x02abcd\x00")  # control bytes
+    assert not _inline_string(b"... ,,, \x00")  # no word
+    # no backtracking blow-up on long near-misses
+    import time
+
+    start = time.perf_counter()
+    for gap in (b"a\x00" * 4096 + b"\x01", b" " * 8192 + b"\x00", b"ab " * 3000 + b"\x00"):
+        _inline_string(gap)
+    assert time.perf_counter() - start < 0.5
+
+
+def test_framework_registry_loads_once_under_concurrency(monkeypatch):
+    import threading
+
+    from lib.cuckoo.common.integrations import shellcode_frameworks as fwreg
+
+    calls = []
+    real = fwreg._discover
+
+    def slow_discover(package):
+        calls.append(package)
+        threading.Event().wait(0.05)
+        return real(package)
+
+    monkeypatch.setattr(fwreg, "_discover", slow_discover)
+    fwreg.reset()
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(fwreg.frameworks())) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    fwreg.reset()
+    assert calls == fwreg.PACKAGES  # discovered once
+    assert len({id(r) for r in results}) == 1 and [f.name for f in results[0]][:3] == ["Donut", "sRDI", "pe2shc"]

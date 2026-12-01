@@ -1344,18 +1344,18 @@ def do_remove():
             message = "Successfully deleted symlink"
         elif os.path.isdir(target_path):
             # Mark all directories and files as writable so they can be deleted.
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(FileNotFoundError):
                 os.chmod(target_path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
             for dirpath, dirnames, filenames in os.walk(target_path):
                 for dirname in dirnames:
                     path = os.path.join(dirpath, dirname)
                     if not os.path.islink(path):
-                        with contextlib.suppress(OSError):
+                        with contextlib.suppress(FileNotFoundError):
                             os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
                 for filename in filenames:
                     path = os.path.join(dirpath, filename)
                     if not os.path.islink(path):
-                        with contextlib.suppress(OSError):
+                        with contextlib.suppress(FileNotFoundError):
                             os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
 
             shutil.rmtree(target_path)

@@ -1374,3 +1374,90 @@ class TestServerResilienceAndConcurrency:
                 assert buf.getvalue() == "x" * 128
             finally:
                 buf.close()
+
+    def test_do_execute_windows_passes_raw_command_string(self, monkeypatch):
+        raw_cmd = r'"C:\Program Files\Python312\python.exe" "C:\Temp\my script.py"'
+        fake_proc = mock.MagicMock()
+        fake_proc.communicate.return_value = (b"ok", b"")
+        popen_mock = mock.Mock(return_value=fake_proc)
+
+        monkeypatch.setattr(agent.os, "name", "nt")
+        monkeypatch.setattr(agent.subprocess, "Popen", popen_mock)
+        monkeypatch.setattr(agent.request, "client_ip", "192.168.122.1")
+        monkeypatch.setattr(agent.request, "form", {"command": raw_cmd})
+
+        resp = agent.do_execute()
+        assert resp.status_code == 200
+        popen_mock.assert_called_once_with(raw_cmd, shell=False, cwd=None, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def test_do_post_timeout_closes_connection_and_returns_408(self):
+        handler = agent.MiniHTTPRequestHandler.__new__(agent.MiniHTTPRequestHandler)
+        handler.client_address = ("192.168.122.1", 54321)
+        handler.path = "/store"
+        handler.close_connection = False
+        handler.httpd = mock.MagicMock()
+        handler.httpd.is_client_allowed.return_value = True
+        handler._parse_form_and_files = mock.Mock(side_effect=socket.timeout("timed out"))
+        sent = []
+        handler._send_json_response = sent.append
+
+        handler.do_POST()
+        assert handler.close_connection is True
+        assert len(sent) == 1
+        assert sent[0].status_code == 408
+        assert agent.request.form == {}
+        assert agent.request.files == {}
+
+    def test_remove_readonly_root_dir_and_preserves_symlink_target_mode(self, tmp_path, monkeypatch):
+        external = tmp_path / "external_ro.txt"
+        external.write_text("keep")
+        os.chmod(external, stat.S_IREAD)
+
+        ro_root = tmp_path / "ro_root"
+        ro_root.mkdir()
+        (ro_root / "inner.txt").write_text("inner")
+        link_created = False
+        if hasattr(os, "symlink"):
+            try:
+                os.symlink(external, ro_root / "ext_link.txt")
+                link_created = True
+            except (OSError, NotImplementedError):
+                pass
+        os.chmod(ro_root, stat.S_IREAD | stat.S_IEXEC)
+
+        monkeypatch.setattr(agent.request, "form", {"path": str(ro_root)})
+        try:
+            resp = agent.do_remove()
+            assert resp.status_code == 200
+            assert not ro_root.exists()
+            assert external.exists()
+            if link_created and sys.platform != "win32":
+                assert not (os.stat(external).st_mode & stat.S_IWUSR)
+        finally:
+            if ro_root.exists():
+                os.chmod(ro_root, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+            if external.exists():
+                os.chmod(external, stat.S_IWRITE | stat.S_IREAD)
+
+    def test_default_spool_dir_falls_back_when_unwritable(self, monkeypatch):
+        monkeypatch.setattr(agent.os, "makedirs", mock.Mock(side_effect=PermissionError("denied")))
+        assert agent._default_spool_dir() is None
+
+        monkeypatch.setattr(agent.os, "makedirs", mock.Mock())
+        monkeypatch.setattr(agent.os, "access", mock.Mock(return_value=False))
+        assert agent._default_spool_dir() is None
+
+    def test_get_status_reaps_finished_async_exec_procs(self):
+        finished_proc = mock.MagicMock()
+        finished_proc.poll.return_value = 0
+        running_proc = mock.MagicMock()
+        running_proc.poll.return_value = None
+
+        agent._ASYNC_EXEC_PROCS[:] = [finished_proc, running_proc]
+        try:
+            resp = agent.get_status()
+            assert resp.status_code == 200
+            assert finished_proc not in agent._ASYNC_EXEC_PROCS
+            assert running_proc in agent._ASYNC_EXEC_PROCS
+        finally:
+            agent._ASYNC_EXEC_PROCS.clear()

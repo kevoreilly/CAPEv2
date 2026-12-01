@@ -84,6 +84,23 @@ if sys.platform == "win32":
 
 
 _LOG_SPOOL_MAX_BYTES = 256 * 1024
+_TIMEOUT_ERRORS = (socket.timeout, TimeoutError)
+_CONN_ERRORS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError)
+
+
+def _default_spool_dir() -> Optional[str]:
+    if sys.platform == "win32":
+        candidate = os.path.join(tempfile.gettempdir(), "agent_spool")
+    else:
+        uid = os.getuid() if hasattr(os, "getuid") else 0
+        candidate = f"/var/tmp/agent_spool_{uid}"
+    try:
+        os.makedirs(candidate, exist_ok=True)
+        if os.access(candidate, os.W_OK | os.X_OK):
+            return candidate
+    except OSError:
+        pass
+    return None
 
 
 class ThreadSafeStringIO(StringIO):
@@ -586,7 +603,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     def handle(self) -> None:
         try:
             super().handle()
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+        except _CONN_ERRORS:
             self.close_connection = True
 
     def _send_json_response(self, ret: "jsonify") -> None:
@@ -596,7 +613,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             ret.headers(self)
             self.end_headers()
             self.wfile.write(ret.json().encode())
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+        except _CONN_ERRORS:
             pass
 
     def _parse_form_and_files(self) -> Tuple[Dict[str, str], Dict[str, IO[bytes]]]:
@@ -651,7 +668,10 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         request.files = {}
         request.method = "GET"
 
-        self.httpd.handle(self)
+        try:
+            self.httpd.handle(self)
+        finally:
+            request.form = {}
 
     def do_POST(self):
         request.client_ip, request.client_port = self.client_address
@@ -662,7 +682,13 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
         try:
             request.form, request.files = self._parse_form_and_files()
-        except (_FormParseError, TimeoutError) as exc:
+        except _TIMEOUT_ERRORS as exc:
+            request.form = {}
+            request.files = {}
+            self.close_connection = True
+            self._send_json_response(json_error(408, f"Request timed out: {exc}"))
+            return
+        except _FormParseError as exc:
             request.form = {}
             request.files = {}
             self._send_json_response(json_error(400, f"Invalid form data: {exc}"))
@@ -684,7 +710,13 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
         try:
             request.form, request.files = self._parse_form_and_files()
-        except (_FormParseError, TimeoutError) as exc:
+        except _TIMEOUT_ERRORS as exc:
+            request.form = {}
+            request.files = {}
+            self.close_connection = True
+            self._send_json_response(json_error(408, f"Request timed out: {exc}"))
+            return
+        except _FormParseError as exc:
             request.form = {}
             request.files = {}
             self._send_json_response(json_error(400, f"Invalid form data: {exc}"))
@@ -786,7 +818,7 @@ class MiniHTTPServer:
                 elif isinstance(ret, send_file):
                     ret.write(obj, obj.wfile)
                 obj.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            except _CONN_ERRORS:
                 pass
 
             if request.shutdown_requested:
@@ -1100,6 +1132,7 @@ def close_mutex(hndl_mutex):
 @app.route("/status")
 def get_status():
     with _STATE_LOCK:
+        _reap_async_exec_procs()
         if state["status"] not in TERMINAL_STATUSES and state.get("async_subprocess") is not None:
             return get_subprocess_status()
         return json_success("Analysis status", status=str(state.get("status")), description=state.get("description"))
@@ -1311,13 +1344,19 @@ def do_remove():
             message = "Successfully deleted symlink"
         elif os.path.isdir(target_path):
             # Mark all directories and files as writable so they can be deleted.
+            with contextlib.suppress(OSError):
+                os.chmod(target_path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
             for dirpath, dirnames, filenames in os.walk(target_path):
                 for dirname in dirnames:
-                    with contextlib.suppress(OSError):
-                        os.chmod(os.path.join(dirpath, dirname), stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+                    path = os.path.join(dirpath, dirname)
+                    if not os.path.islink(path):
+                        with contextlib.suppress(OSError):
+                            os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
                 for filename in filenames:
-                    with contextlib.suppress(OSError):
-                        os.chmod(os.path.join(dirpath, filename), stat.S_IWRITE | stat.S_IREAD)
+                    path = os.path.join(dirpath, filename)
+                    if not os.path.islink(path):
+                        with contextlib.suppress(OSError):
+                            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
 
             shutil.rmtree(target_path)
             message = "Successfully deleted directory"
@@ -1359,11 +1398,11 @@ def do_execute():
     async_exec = "async" in request.form
     shell = "shell" in request.form
 
-    if shell:
+    if shell or os.name == "nt":
         command_to_execute: Union[str, list] = raw_command
     else:
         try:
-            command_to_execute = shlex.split(raw_command, posix=(os.name != "nt"))
+            command_to_execute = shlex.split(raw_command)
         except ValueError as ex:
             return json_error(400, f"Invalid command syntax: {ex}")
 
@@ -1542,10 +1581,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if not args.verbose:
-        if sys.platform == "win32":
-            spool_dir = os.path.join(tempfile.gettempdir(), "agent_spool")
-        else:
-            spool_dir = "/var/tmp/agent_spool"
+        spool_dir = _default_spool_dir()
         sys.stdout = ThreadSafeStringIO(spool_dir=spool_dir)
         sys.stderr = ThreadSafeStringIO(spool_dir=spool_dir)
 

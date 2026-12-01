@@ -9,6 +9,7 @@ README.md for the module contract.
 import importlib
 import logging
 import pkgutil
+import threading
 from typing import Any, Callable, NamedTuple
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ class Framework(NamedTuple):
 
 
 _registry = None
+_registry_lock = threading.Lock()
 
 
 def _discover(package):
@@ -60,7 +62,12 @@ def _discover(package):
 def frameworks():
     """Loaded framework modules in run order (lowest PRIORITY first, then NAME)."""
     global _registry
-    if _registry is None:
+    registry = _registry
+    if registry is not None:
+        return registry
+    with _registry_lock:  # web and processing threads may ask at once: load once
+        if _registry is not None:
+            return _registry
         loaded = {}
         for package in PACKAGES:
             for fw in _discover(package):
@@ -74,13 +81,14 @@ def frameworks():
                     continue
                 loaded[fw.name] = fw
         _registry = sorted(loaded.values(), key=lambda f: (f.priority, f.name))
-    return _registry
+        return _registry
 
 
 def reset():
     """Forget the loaded modules (tests; a running CAPE picks up added modules on restart)."""
     global _registry
-    _registry = None
+    with _registry_lock:
+        _registry = None
 
 
 def family(name):

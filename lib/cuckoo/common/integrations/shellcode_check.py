@@ -402,7 +402,15 @@ for _a, _b in (
 _BRANCH_PREFIXES = frozenset({"notrack", "bnd"})
 _RET_PREFIXES = frozenset({"rep", "repz", "repe", "repne", "repnz"})
 # a string (ASCII or UTF-16, NUL-terminated) placed after a call that passes its address
-_INLINE_STRING = re.compile(rb"[\x09\x0a\x0d\x20-\x7e\x00]*(?:[A-Za-z0-9]\x00?){4}[\x09\x0a\x0d\x20-\x7e\x00]*\x00")
+_STRING_BYTES = frozenset(b"\x09\x0a\x0d\x00" + bytes(range(0x20, 0x7F)))
+_STRING_WORD = re.compile(rb"(?:[A-Za-z0-9]\x00?){4}")
+
+
+def _inline_string(gap):
+    """A NUL-terminated ASCII or UTF-16 string: only text bytes, at least one 4-character word."""
+    return bool(gap) and not gap[-1] and _STRING_BYTES.issuperset(gap) and _STRING_WORD.search(gap) is not None
+
+
 _RIP_OPERAND = re.compile(r"\[rip(?: ([+-]) (0x[0-9a-f]+|\d+))?\]")
 # NOP sleds: long runs of one-byte instructions with no lasting effect, or of one repeated byte
 # that decodes as a harmless instruction (heap-spray 0x0c0c0c0c: or al, 0xc). They only nominate
@@ -1035,6 +1043,7 @@ def _printable4(v, width=4):
 STACK_STRING_MIN = 6  # ASCII characters
 WIDE_STRING_MIN = 5  # UTF-16 characters
 _SIMD_LOADS = frozenset("movdqa movdqu movaps movups lddqu vmovdqa vmovdqu vmovaps vmovups vlddqu".split())
+_VOLATILE_SIMD = frozenset({"0", "1", "2", "3", "4", "5"})
 _SIMD_XORS = frozenset("pxor xorps xorpd vpxor vxorps vxorpd".split())
 _FOLD = frozenset("xor add sub and or rol ror shl shr".split())
 _REG_TRACK_MNS = frozenset("mov movabs lea xor xchg xadd cmpxchg".split())
@@ -1336,6 +1345,7 @@ class _Descent:
         off = start
         padding_run = 0
         gate = 0  # instructions left in which a far return counts as heaven's gate
+        recent = deque(maxlen=6)  # the instructions just before this one on this path
         tail = None  # instructions since the last branch: junk if they run into undecodable bytes
         # (not from the entry itself: a decoder stub runs straight into what it has yet to decode)
         prev_cond = None  # (mnemonic, target, end offset) of the conditional branch just decoded
@@ -1376,10 +1386,11 @@ class _Descent:
                 else:
                     padding_run = 0
 
-                if mn in RARE_MNEMONICS and not _deliberate(mn, op, [self.insns[a][1:] for a in list(self.insns)[-7:-1]]):
+                if mn in RARE_MNEMONICS and not _deliberate(mn, op, recent):
                     self.rare += 1
                     stop = "bad"
                     break
+                recent.append((mn, op))
                 if mn == "push" and op in ("0x33", "0x23"):
                     gate = 6
                 elif gate:
@@ -1449,12 +1460,7 @@ class _Descent:
                         stop = "clean"
                         break
                     gap = self.buf[addr + size : tgt]
-                    if (
-                        6 <= len(gap) <= 512
-                        and not gap[-1]
-                        and _INLINE_STRING.fullmatch(gap)
-                        and not self._looks_like_code(addr + size)
-                    ):
+                    if 6 <= len(gap) <= 512 and _inline_string(gap) and not self._looks_like_code(addr + size):
                         stop = "clean"  # call over an inline string: the callee takes its address from the stack
                         break
                 if tgt is not None and mn in _COMPLEMENT:
@@ -3653,7 +3659,7 @@ class _Indicators:
             self._harvest_strings()
             for r in ("a", "c", "d", "r8", "r9", "r10", "r11"):
                 reg_consts.pop(r, None)
-            for r in [r for r in xmm_consts if r[-1] in "012345"]:
+            for r in [r for r in xmm_consts if r[3:] in _VOLATILE_SIMD]:  # xmm0-xmm5; xmm6-xmm15 are callee-saved
                 xmm_consts.pop(r, None)
         elif mn == "jmp" or mn[:3] == "ret":
             self._barrier = i  # constants set before this may be from another path

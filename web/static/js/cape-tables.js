@@ -1,5 +1,6 @@
 // Table column controls: "Columns" shows/hides columns, dragging a header reorders them, dragging a header's
 // right edge resizes it, and "Reset" restores the defaults. Choices are kept in the browser's localStorage.
+// base.html loads this script when [editable_tables] is enabled in web.conf.
 //
 // Applies to every table whose header row has at least 3 <th> and whose body rows all have that many cells
 // (no colspan/rowspan). data-cape-table="off" on a table or an ancestor opts out; data-cape-table="<name>"

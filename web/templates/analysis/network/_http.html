@@ -4,7 +4,7 @@
     </div>
 {% if network.http_ex or network.https_ex %}
 <div class="card-body">
-<table class="table table-dark table-striped table-bordered" style="table-layout: fixed;">
+<table data-cape-table="network-http" class="table table-dark table-striped table-bordered" style="table-layout: fixed;">
     <tr>
         <th>URI</th>
         <th>Details</th>
@@ -64,7 +64,7 @@
 </div>
 {% elif network.http %}
     <div class="card-body">
-    <table class="table table-dark table-striped table-bordered" style="table-layout: fixed;">
+    <table data-cape-table="network-http" class="table table-dark table-striped table-bordered" style="table-layout: fixed;">
         <tr>
             <th>URI</th>
             <th>Data</th>

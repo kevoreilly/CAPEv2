@@ -18,6 +18,43 @@ table.dataTable > thead > tr > th {
 table.dataTable > thead > tr > th:last-child > .cape-col-resize {
     display: none;
 }
+/* Column menu: a muted gear at the right end of the header row, added by cape-tables.js. */
+th.cape-col-menu-host {
+    padding-right: 2rem;
+}
+th.cape-col-menu-host > .dt-buttons {
+    /* Centred with flex, not transform: a transform would confine the menu's fixed click-catcher to this box. */
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0.25rem;
+    display: flex;
+    align-items: center;
+}
+.dt-buttons > .cape-col-menu {
+    margin: 0;
+    padding: 0.1rem 0.3rem;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    opacity: 0.45;
+}
+.dt-buttons > .cape-col-menu:hover,
+.dt-buttons > .cape-col-menu:focus-visible {
+    background: none;
+    opacity: 1;
+}
+.cape-col-menu .dt-button-down-arrow {
+    display: none;
+}
+/* The open menu doesn't dim the page, and its separator above "Reset" shows on the dark theme. */
+div.dt-button-background {
+    background: none;
+}
+div.dt-button-collection span.dt-button-spacer.bar {
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+}
 /* Narrowed columns wrap long values (URLs, hashes) instead of spilling into the next column. */
 table.cape-resized > tbody > tr > td {
     overflow-wrap: anywhere;

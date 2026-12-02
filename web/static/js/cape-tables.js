@@ -1,5 +1,6 @@
-// Table column controls: "Columns" shows/hides columns, dragging a header reorders them, dragging a header's
-// right edge resizes it, and "Reset" restores the defaults. Choices are kept in the browser's localStorage.
+// Table column controls: the gear at the right end of the header row shows/hides columns and has "Reset" to
+// restore the defaults, dragging a header reorders, dragging a header's right edge resizes. Choices are kept
+// in the browser's localStorage.
 // base.html loads this script when [editable_tables] is enabled in web.conf.
 //
 // Applies to every table whose header row has at least 3 <th> and whose body rows all have that many cells
@@ -76,13 +77,29 @@
             stateDuration: 0,
             stateSaveCallback: (settings, data) => store({ dt: data }),
             stateLoadCallback: () => load().dt || null,
-            layout: {
-                topStart: { buttons: [{ extend: "colvis", text: "Columns" }, { text: "Reset", action: reset }] },
-                topEnd: null,
-                bottomStart: null,
-                bottomEnd: null,
-            },
+            layout: { topStart: null, topEnd: null, bottomStart: null, bottomEnd: null },
         });
+
+        // The column menu is a gear at the right end of the header row rather than a row of its own.
+        const menu = new DataTable.Buttons(dt, {
+            buttons: [
+                {
+                    extend: "colvis",
+                    text: '<i class="fas fa-gear"></i>',
+                    titleAttr: "Columns",
+                    className: "cape-col-menu",
+                    align: "button-right",
+                    postfixButtons: [{ extend: "spacer", style: "bar" }, { text: "Reset", action: reset }],
+                },
+            ],
+        }).container()[0];
+        menu.addEventListener("mousedown", (e) => e.stopPropagation()); // a click on it must not start a ColReorder move
+
+        function placeMenu() {
+            const last = headers().at(-1);
+            for (const th of headers()) th.classList.toggle("cape-col-menu-host", th === last);
+            last.appendChild(menu);
+        }
 
         function fixLayout() {
             table.style.tableLayout = "fixed";
@@ -150,7 +167,12 @@
 
         applyWidths();
         addGrips();
-        dt.on("column-visibility", addGrips);
+        placeMenu();
+        dt.on("column-visibility", () => {
+            addGrips();
+            placeMenu();
+        });
+        dt.on("columns-reordered", placeMenu);
     }
 
     function scan() {

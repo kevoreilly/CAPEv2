@@ -1,20 +1,6 @@
-<script type="text/javascript">
-$(function () {
-	$('#search button[type=submit]').on('click', function(event) {
-		action = $('form#search').attr('action');
-		data = $('form#search').serialize();
-
-		$.post(action, data, function (data) {
-			$('#search-results').html(data);
-		});
-
-		event.preventDefault();
-	});
-});
-</script>
 {% if id %}
 	<div class="tab-pane" id="search">
-		<form id='search' class="form-inline" role="form" action="{% url "search_strace" id %}">
+		<form id='search' class="form-inline" role="form" action="{% url "search_strace" id %}" hx-post="{% url "search_strace" id %}" hx-target="#search-results" hx-swap="innerHTML">
 			{% csrf_token %}
 			<div class="form-group">
 				<label class="sr-only" for="form_search">Search term</label>

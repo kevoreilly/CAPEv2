@@ -94,22 +94,33 @@
                                                 {% with data_id="signature-calls-data_"|add:signature.name %}
                                                     {{ signature.calls | json_script:data_id }}
                                                     <script type="text/javascript">
-                                                        $(document).ready(function(){
-                                                            $("#signature_collapse_{{signature.name}}").one("show.bs.collapse", function() {
-                                                                $.ajax(
-                                                                    "{% url "signature-calls" task_id=analysis.info.id %}",
-                                                                    {
-                                                                        contentType: "application/json",
-                                                                        data: document.getElementById("{{data_id}}").textContent,
-                                                                        dataType: "html",
-                                                                        method: "POST",
-                                                                        success: function(responseText) {
-                                                                            $("#signature-calls_{{signature.name}}").html(responseText);
+                                                        (function() {
+                                                            var collapseEl = document.getElementById("signature_collapse_{{signature.name}}");
+                                                            if (!collapseEl) return;
+                                                            collapseEl.addEventListener("show.bs.collapse", function() {
+                                                                fetch("{% url "signature-calls" task_id=analysis.info.id %}", {
+                                                                    method: "POST",
+                                                                    headers: {
+                                                                        "Content-Type": "application/json",
+                                                                        "X-Requested-With": "XMLHttpRequest"
+                                                                    },
+                                                                    body: document.getElementById("{{data_id}}").textContent
+                                                                })
+                                                                    .then(function(response) {
+                                                                        if (!response.ok) {
+                                                                            throw new Error("HTTP " + response.status);
                                                                         }
-                                                                    }
-                                                                );
-                                                            });
-                                                        });
+                                                                        return response.text();
+                                                                    })
+                                                                    .then(function(responseText) {
+                                                                        var target = document.getElementById("signature-calls_{{signature.name}}");
+                                                                        if (target) {
+                                                                            target.innerHTML = responseText;
+                                                                        }
+                                                                    })
+                                                                    .catch(function() {});
+                                                            }, { once: true });
+                                                        })();
                                                     </script>
                                                 {% endwith %}
                                             {% endif %}

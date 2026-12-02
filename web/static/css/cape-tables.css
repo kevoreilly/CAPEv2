@@ -1,0 +1,20 @@
+/* Column resize grip added by cape-tables.js to each header cell. */
+table.dataTable > thead > tr > th {
+    position: relative;
+}
+.cape-col-resize {
+    position: absolute;
+    top: 0;
+    right: -4px;
+    width: 8px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 1;
+}
+table.dataTable > thead > tr > th:last-child > .cape-col-resize {
+    display: none;
+}
+/* Narrowed columns wrap long values (URLs, hashes) instead of spilling into the next column. */
+table.cape-resized > tbody > tr > td {
+    overflow-wrap: anywhere;
+}

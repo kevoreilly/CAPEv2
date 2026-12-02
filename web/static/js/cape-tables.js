@@ -1,36 +1,72 @@
-// Column picker for report tables. A <table data-cape-table="name"> gets a "Columns" button to show/hide
-// columns and draggable headers to reorder them; the choice is kept per table name in localStorage.
-// DataTables is loaded on first use, and tables arriving in htmx partials are picked up after each swap.
+// Table column controls: "Columns" shows/hides columns, dragging a header reorders them, dragging a header's
+// right edge resizes it, and "Reset" restores the defaults. Choices are kept in the browser's localStorage.
+//
+// Applies to every table whose header row has at least 3 <th> and whose body rows all have that many cells
+// (no colspan/rowspan). data-cape-table="off" on a table or an ancestor opts out; data-cape-table="<name>"
+// names the saved state, which otherwise is keyed by the header texts, so the same table on every report
+// shares one setting. DataTables (already shipped for Tracee) is loaded on first use, and tables added later
+// (htmx partials, scripts) are picked up as they appear.
 (function () {
+    const MIN_COLUMNS = 3;
+    const MIN_WIDTH = 40;
     const base = document.currentScript.src.replace(/js\/cape-tables\.js.*$/, "");
+    const rejected = new WeakMap(); // table -> row count when it was last found ineligible
     let loading = null;
+    let queued = false;
 
     function loadDataTables() {
-        if (window.DataTable) return Promise.resolve();
         if (!loading) {
-            const css = document.createElement("link");
-            css.rel = "stylesheet";
-            css.href = base + "css/datatables.min.css";
-            document.head.appendChild(css);
-            loading = new Promise((resolve, reject) => {
-                const js = document.createElement("script");
-                js.src = base + "js/datatables.min.js";
-                js.onload = resolve;
-                js.onerror = reject;
-                document.head.appendChild(js);
-            });
+            for (const href of ["css/datatables.min.css", "css/cape-tables.css"]) {
+                const css = document.createElement("link");
+                css.rel = "stylesheet";
+                css.href = base + href;
+                document.head.appendChild(css);
+            }
+            loading = window.DataTable
+                ? Promise.resolve()
+                : new Promise((resolve, reject) => {
+                      const js = document.createElement("script");
+                      js.src = base + "js/datatables.min.js";
+                      js.onload = resolve;
+                      js.onerror = reject;
+                      document.head.appendChild(js);
+                  });
         }
         return loading;
     }
 
+    function headerRow(table) {
+        const row = table.tHead ? table.tHead.rows[0] : table.rows[0];
+        return row && row.cells.length >= MIN_COLUMNS && [...row.cells].every((c) => c.tagName === "TH") ? row : null;
+    }
+
+    function eligible(table) {
+        if (table.classList.contains("dataTable") || table.closest('[data-cape-table="off"]')) return false;
+        if (rejected.get(table) === table.rows.length) return false;
+        const header = headerRow(table);
+        const body = header ? [...table.rows].filter((r) => r !== header && r.parentElement.tagName !== "TFOOT") : [];
+        const ok =
+            body.length > 0 &&
+            [header, ...body].every(
+                (r) => r.cells.length === header.cells.length && [...r.cells].every((c) => c.colSpan === 1 && c.rowSpan === 1)
+            );
+        if (!ok) rejected.set(table, table.rows.length);
+        return ok;
+    }
+
+    const label = (th) => th.textContent.trim().replace(/\s+/g, " ");
+
     function enhance(table) {
-        // Templates put the header row straight into the table; DataTables needs it in a <thead>.
-        if (!table.tHead && table.rows.length && table.rows[0].querySelector("th")) {
-            table.createTHead().appendChild(table.rows[0]);
-        }
-        if (!table.tHead) return;
-        const key = "cape-table:" + table.dataset.capeTable;
-        new DataTable(table, {
+        const header = headerRow(table);
+        // Many templates put the header row straight into <table>; DataTables needs it in a <thead>.
+        if (!table.tHead) table.createTHead().appendChild(header);
+        const key = "cape-table:" + (table.dataset.capeTable || [...header.cells].map(label).join("|"));
+        const load = () => JSON.parse(localStorage.getItem(key) || "{}");
+        const store = (part) => localStorage.setItem(key, JSON.stringify({ ...load(), ...part }));
+        const defaults = { layout: table.style.tableLayout, widths: new Map([...header.cells].map((th) => [th, th.style.width])) };
+        const headers = () => [...table.tHead.rows[0].cells];
+
+        const dt = new DataTable(table, {
             paging: false,
             searching: false,
             info: false,
@@ -39,22 +75,111 @@
             colReorder: true,
             stateSave: true,
             stateDuration: 0,
-            stateSaveCallback: (settings, data) => localStorage.setItem(key, JSON.stringify(data)),
-            stateLoadCallback: () => JSON.parse(localStorage.getItem(key) || "null"),
+            stateSaveCallback: (settings, data) => store({ dt: data }),
+            stateLoadCallback: () => load().dt || null,
             layout: {
-                topStart: { buttons: [{ extend: "colvis", text: "Columns" }] },
+                topStart: { buttons: [{ extend: "colvis", text: "Columns" }, { text: "Reset", action: reset }] },
                 topEnd: null,
                 bottomStart: null,
                 bottomEnd: null,
             },
         });
+
+        function fixLayout() {
+            table.style.tableLayout = "fixed";
+            table.classList.add("cape-resized");
+        }
+
+        function applyWidths() {
+            const widths = load().widths || {};
+            const cells = headers().filter((th) => widths[label(th)]);
+            if (!cells.length) return;
+            fixLayout();
+            for (const th of cells) th.style.width = widths[label(th)] + "%";
+        }
+
+        function startResize(event, th) {
+            const next = th.nextElementSibling;
+            if (!next) return;
+            event.preventDefault();
+            event.stopPropagation(); // a drag on the edge resizes; it must not start a ColReorder move
+            const cells = headers();
+            for (const c of cells) c.style.width = c.offsetWidth + "px"; // freeze the current layout
+            fixLayout();
+            const startX = event.clientX;
+            const a = th.offsetWidth;
+            const b = next.offsetWidth;
+            const move = (e) => {
+                const dx = Math.max(MIN_WIDTH - a, Math.min(b - MIN_WIDTH, e.clientX - startX));
+                th.style.width = a + dx + "px";
+                next.style.width = b - dx + "px";
+            };
+            const up = () => {
+                document.removeEventListener("mousemove", move);
+                document.removeEventListener("mouseup", up);
+                // Save as percentages so the widths hold at any window size.
+                const total = table.offsetWidth;
+                const widths = { ...(load().widths || {}) };
+                for (const c of cells) {
+                    widths[label(c)] = +((c.offsetWidth / total) * 100).toFixed(2);
+                    c.style.width = widths[label(c)] + "%";
+                }
+                store({ widths });
+            };
+            document.addEventListener("mousemove", move);
+            document.addEventListener("mouseup", up);
+        }
+
+        function addGrips() {
+            for (const th of headers()) {
+                if (th.querySelector(".cape-col-resize")) continue;
+                const grip = document.createElement("span");
+                grip.className = "cape-col-resize";
+                grip.addEventListener("mousedown", (e) => startResize(e, th));
+                th.appendChild(grip);
+            }
+        }
+
+        function reset() {
+            localStorage.removeItem(key);
+            dt.colReorder.reset();
+            dt.columns().visible(true);
+            table.style.tableLayout = defaults.layout;
+            table.classList.remove("cape-resized");
+            for (const [th, width] of defaults.widths) th.style.width = width;
+        }
+
+        applyWidths();
+        addGrips();
+        dt.on("column-visibility", addGrips);
     }
 
-    function init(root) {
-        const tables = root.querySelectorAll("table[data-cape-table]:not(.dataTable)");
-        if (tables.length) loadDataTables().then(() => tables.forEach(enhance));
+    function scan() {
+        queued = false;
+        const tables = [...document.querySelectorAll("table")].filter(eligible);
+        if (tables.length) {
+            loadDataTables().then(() =>
+                tables.forEach((t) => {
+                    if (t.classList.contains("dataTable")) return;
+                    try {
+                        enhance(t);
+                    } catch (err) {
+                        console.warn("cape-tables: skipped a table", err); // leave the table as it was
+                    }
+                })
+            );
+        }
     }
 
-    document.addEventListener("DOMContentLoaded", () => init(document));
-    document.addEventListener("htmx:afterSettle", (event) => init(event.target));
+    function queue() {
+        if (!queued) {
+            queued = true;
+            setTimeout(scan, 50); // one scan per burst of DOM changes
+        }
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+        scan();
+        new MutationObserver(queue).observe(document.body, { childList: true, subtree: true });
+    });
 })();

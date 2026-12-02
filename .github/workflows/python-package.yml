@@ -30,9 +30,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install pyattck
+      - name: Install mitre extra (pyattck)
         run: |
-          uv pip install git+https://github.com/CAPESandbox/pyattck
+          uv sync --locked --no-install-project --inexact --extra mitre
 
       - name: Run Ruff
         run: uv run ruff check . --output-format=github .

@@ -139,12 +139,20 @@ Include optional extras or dependency groups as needed:
 * Azure Blob / machinery: add ``--extra azure``
 * YARA parser (``plyara``): add ``--extra yara``
 * MCP server: add ``--extra mcp``
+* Screenshot deduplication (``ImageHash``): add ``--extra dedup``
+* ClamAV integration (``pyclamd``): add ``--extra clamav``
+* VBA call-graph generation (``vba2graph``): add ``--extra vba2graph``
+* Admin utilities (``deepdiff``, ``scp``): add ``--extra admin``
+* MITRE ATT&CK enrichment (``pyattck``): add ``--extra mitre``
+* SOCKS5 proxy manager (``socks5man``): add ``--extra socks5``
+* Macro & batch deobfuscation (``XLMMacroDeobfuscator``, ``batch_deobfuscator``): add ``--extra deobf``
+* PDF URL extraction (``pdfminer.six``): add ``--extra pdf``
 
 .. important::
 
    Always pass ``--inexact`` to ``uv sync`` on CAPE hosts. Without ``--inexact``, ``uv sync``
-   removes packages installed via ``uv pip install`` (such as ``libvirt-python``,
-   ``volatility3``, and ``extra/optional_dependencies.txt``).
+   removes packages installed via ``uv pip install`` (such as ``libvirt-python`` and
+   ``volatility3``).
 
 5. Reinstall native & optional packages
 ---------------------------------------
@@ -163,8 +171,7 @@ Inspect ``/tmp/cape-poetry-freeze.txt`` and reinstall any host-built or optional
         || sudo -Hu cape env PKG_CONFIG_PATH="$PKG_CONFIG_PATH" \
         /usr/local/bin/uv pip install --python /opt/CAPEv2/.venv/bin/python "libvirt-python<=${LIBVIRT_VER}"
 
-    # Optional: extra dependencies and Volatility 3 (only if used in your deployment)
-    sudo -Hu cape /usr/local/bin/uv pip install --python /opt/CAPEv2/.venv/bin/python -r extra/optional_dependencies.txt
+    # Optional: Volatility 3 (only if used in your deployment)
     sudo -Hu cape /usr/local/bin/uv pip install --python /opt/CAPEv2/.venv/bin/python git+https://github.com/volatilityfoundation/volatility3
 
 6. Update systemd service units

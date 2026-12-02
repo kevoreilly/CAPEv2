@@ -135,9 +135,27 @@ If you prefer ``pip`` directly, ``requirements.txt`` is still exported from ``uv
 Optional dependencies
 ~~~~~~~~~~~~~~~~~~~~~
 
+Optional feature dependencies are defined as named extras under ``[project.optional-dependencies]`` in ``pyproject.toml`` and locked in ``uv.lock``:
+
+* ``gcp`` — Google Cloud Storage / PubSub
+* ``s3`` — S3 / MinIO object storage (``boto3``)
+* ``azure`` — Azure Blob / machinery
+* ``yara`` — YARA parser (``plyara``)
+* ``mcp`` — MCP server (``fastmcp``, ``httpx``)
+* ``dedup`` — Screenshot deduplication (``ImageHash``)
+* ``clamav`` — ClamAV integration (``pyclamd``)
+* ``vba2graph`` — VBA call-graph generation (``graphviz``, ``networkx``, ``pydot``, ``regex``)
+* ``admin`` — Admin utilities (``deepdiff``, ``scp``)
+* ``mitre`` — MITRE ATT&CK enrichment (``pyattck``)
+* ``socks5`` — SOCKS5 proxy manager (``socks5man``)
+* ``deobf`` — Macro & batch deobfuscation (``XLMMacroDeobfuscator``, ``batch_deobfuscator``)
+* ``pdf`` — PDF URL extraction (``pdfminer.six``)
+
+Install only the extras you need (or pass ``--all-extras``):
+
 .. code:: bash
 
-   sudo -u cape uv pip install --python /opt/CAPEv2/.venv/bin/python -r extra/optional_dependencies.txt
+   sudo -u cape uv sync --locked --no-install-project --inexact --extra mitre --extra deobf
 
 
 **ATTENTION!** ``cape`` user

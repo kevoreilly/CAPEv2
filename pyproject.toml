@@ -92,7 +92,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-maco = ["maco"]
 gcp = ["google-cloud-storage", "google-cloud-pubsub"]
 s3 = ["boto3"]
 yara = ["plyara"]
@@ -106,6 +105,17 @@ azure = [
     "azure-mgmt-storage",
     "azure-storage-blob",
 ]
+dedup = ["ImageHash"]
+clamav = ["pyclamd"]
+vba2graph = ["graphviz>=0.8.4", "networkx>=2.1", "pydot>=1.2.4", "regex"]
+admin = ["deepdiff", "scp"]
+mitre = ["pyattck @ git+https://github.com/CAPESandbox/pyattck/"]
+socks5 = ["socks5man @ git+https://github.com/CAPESandbox/socks5man"]
+deobf = [
+    "XLMMacroDeobfuscator @ git+https://github.com/DissectMalware/XLMMacroDeobfuscator.git",
+    "batch_deobfuscator @ git+https://github.com/DissectMalware/batch_deobfuscator",
+]
+pdf = ["pdfminer.six"]
 
 [dependency-groups]
 dist = [

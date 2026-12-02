@@ -1,6 +1,6 @@
-// Table column controls: the gear at the right end of the header row shows/hides columns and has "Reset" to
-// restore the defaults, dragging a header reorders, dragging a header's right edge resizes. Choices are kept
-// in the browser's localStorage.
+// Table column controls: a gear next to the card's title (or at the right end of the header row) shows/hides
+// columns and has "Reset" to restore the defaults, dragging a header reorders, dragging a header's right edge
+// resizes. Choices are kept in the browser's localStorage.
 // base.html loads this script when [editable_tables] is enabled in web.conf.
 //
 // Applies to every table whose header row has at least 3 <th> and whose body rows all have that many cells
@@ -56,6 +56,16 @@
 
     const label = (th) => th.textContent.trim().replace(/\s+/g, " ");
 
+    // The heading of the card the table sits in, if the table is the card's only one and the heading isn't a
+    // link or a collapse toggle; the column menu goes next to it.
+    function cardTitle(table) {
+        const card = table.closest(".card");
+        const header = card && [...card.children].find((c) => c.classList.contains("card-header"));
+        const title = header && header.querySelector("h1, h2, h3, h4, h5, h6");
+        if (!title || card.querySelectorAll("table").length > 1 || title.querySelector("a, button, [data-bs-toggle]")) return null;
+        return title;
+    }
+
     function enhance(table) {
         const header = headerRow(table);
         // Many templates put the header row straight into <table>; DataTables needs it in a <thead>.
@@ -80,7 +90,8 @@
             layout: { topStart: null, topEnd: null, bottomStart: null, bottomEnd: null },
         });
 
-        // The column menu is a gear at the right end of the header row rather than a row of its own.
+        // The column menu is a gear next to the card's title, or else at the right end of the header row.
+        const title = cardTitle(table);
         const menu = new DataTable.Buttons(dt, {
             buttons: [
                 {
@@ -88,7 +99,7 @@
                     text: '<i class="fas fa-gear"></i>',
                     titleAttr: "Columns",
                     className: "cape-col-menu",
-                    align: "button-right",
+                    align: title ? "button-left" : "button-right",
                     postfixButtons: [{ extend: "spacer", style: "bar" }, { text: "Reset", action: reset }],
                 },
             ],
@@ -96,6 +107,7 @@
         menu.addEventListener("mousedown", (e) => e.stopPropagation()); // a click on it must not start a ColReorder move
 
         function placeMenu() {
+            if (title) return title.appendChild(menu);
             const last = headers().at(-1);
             for (const th of headers()) th.classList.toggle("cape-col-menu-host", th === last);
             last.appendChild(menu);

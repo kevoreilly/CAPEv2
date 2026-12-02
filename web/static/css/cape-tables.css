@@ -18,7 +18,13 @@ table.dataTable > thead > tr > th {
 table.dataTable > thead > tr > th:last-child > .cape-col-resize {
     display: none;
 }
-/* Column menu: a muted gear at the right end of the header row, added by cape-tables.js. */
+/* Column menu: a muted gear next to the card's title, or else at the right end of the header row. */
+.card-header :is(h1, h2, h3, h4, h5, h6) > .dt-buttons {
+    display: inline-flex;
+    vertical-align: middle;
+    margin-left: 0.4rem;
+    font-size: 0.8em;
+}
 th.cape-col-menu-host {
     padding-right: 2rem;
 }

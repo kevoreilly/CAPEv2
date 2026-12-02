@@ -58,13 +58,14 @@
 
     const label = (th) => th.textContent.trim().replace(/\s+/g, " ");
 
-    // The heading of the card the table sits in, if the table is the card's only one and the heading isn't a
-    // link or a collapse toggle; the column menu goes next to it.
+    // The heading of the card the table sits in, if the table is the card's only one (tables nested inside a cell
+    // don't count) and the heading isn't a link or a collapse toggle; the column menu goes next to it.
     function cardTitle(table) {
         const card = table.closest(".card");
         const header = card && [...card.children].find((c) => c.classList.contains("card-header"));
         const title = header && header.querySelector("h1, h2, h3, h4, h5, h6");
-        if (!title || card.querySelectorAll("table").length > 1 || title.querySelector("a, button, [data-bs-toggle]")) return null;
+        const tables = card ? [...card.querySelectorAll("table")].filter((t) => !t.parentElement.closest("table")) : [];
+        if (!title || tables.length > 1 || title.querySelector("a, button, [data-bs-toggle]")) return null;
         return title;
     }
 

@@ -1,3 +1,7 @@
+/* DataTables CSS in a cascade layer: unlayered rules (style.css, Bootstrap) always win over it, so CAPE's
+   own table look stays, e.g. behavior rows coloured by API category, which DataTables would reset. */
+@import url("datatables.min.css") layer(datatables);
+
 /* Column resize grip added by cape-tables.js to each header cell. */
 table.dataTable > thead > tr > th {
     position: relative;

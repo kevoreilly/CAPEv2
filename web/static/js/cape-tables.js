@@ -16,12 +16,10 @@
 
     function loadDataTables() {
         if (!loading) {
-            for (const href of ["css/datatables.min.css", "css/cape-tables.css"]) {
-                const css = document.createElement("link");
-                css.rel = "stylesheet";
-                css.href = base + href;
-                document.head.appendChild(css);
-            }
+            const css = document.createElement("link"); // imports datatables.min.css itself
+            css.rel = "stylesheet";
+            css.href = base + "css/cape-tables.css";
+            document.head.appendChild(css);
             loading = window.DataTable
                 ? Promise.resolve()
                 : new Promise((resolve, reject) => {

@@ -1292,6 +1292,7 @@ search_term_map = {
     "options": "info.options",
     "tags_tasks": "info.id",
     "user_tasks": "info.user_id",
+    "submitter": "info.user_id",
     "package": "info.package",
     "ttp": "ttps.ttp",
     "malscore": "malscore",
@@ -1433,6 +1434,13 @@ def _build_es_user_filter(privs: bool, user_id: int):
     return user_filter
 
 
+def _user_id_by_username(username: str) -> int:
+    """Return the Django user id for username, or 0 when there is no such user."""
+    from django.contrib.auth import get_user_model
+
+    return get_user_model().objects.filter(username=username).values_list("id", flat=True).first() or 0
+
+
 def perform_search(
     term: str, value: str, search_limit: int = 0, user_id: int = 0, privs: bool = False, web: bool = True, projection: dict = None
 ):
@@ -1475,6 +1483,13 @@ def perform_search(
     elif term in ("surisid", "id"):
         with suppress(Exception):
             query_val = int(value)
+    elif term == "submitter":
+        # Task owner by username: staff may search anyone, other users only themselves.
+        owner_id = _user_id_by_username(value)
+        if not owner_id or (not privs and owner_id != user_id):
+            return []
+        # The Elasticsearch branch matches on value, so it needs the id too.
+        query_val = value = owner_id
     elif term in ("ids", "options", "tags_tasks", "user_tasks"):
         try:
             ids = []

@@ -18,8 +18,8 @@ table.dataTable > thead > tr > th {
 table.dataTable > thead > tr > th:last-child > .cape-col-resize {
     display: none;
 }
-/* Column menu: a muted gear next to the card's title, or else at the right end of the header row. */
-.card-header :is(h1, h2, h3, h4, h5, h6) > .dt-buttons {
+/* Column menu: a muted gear in a slot (the card's title, or one the page names), else at the end of the header row. */
+.cape-col-menu-slot > .dt-buttons {
     display: inline-flex;
     vertical-align: middle;
     margin-left: 0.4rem;
@@ -57,6 +57,12 @@ th.cape-col-menu-host > .dt-buttons {
 /* The open menu doesn't dim the page, and its separator above "Reset" shows on the dark theme. */
 div.dt-button-background {
     background: none;
+}
+div.dt-button-collection {
+    /* The same menu text wherever the gear sits (a heading, a small link row, a header cell). */
+    font-size: 1rem;
+    font-weight: 400;
+    text-align: left;
 }
 div.dt-button-collection span.dt-button-spacer.bar {
     border-bottom-color: rgba(255, 255, 255, 0.15);

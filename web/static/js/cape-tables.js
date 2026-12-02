@@ -6,13 +6,15 @@
 // Applies to every table whose header row has at least 3 <th> and whose body rows all have that many cells
 // (no colspan/rowspan). data-cape-table="off" on a table or an ancestor opts out; data-cape-table="<name>"
 // names the saved state, which otherwise is keyed by the header texts, so the same table on every report
-// shares one setting. DataTables (already shipped for Tracee) is loaded on first use, and tables added later
+// shares one setting. data-cape-table-menu="<selector>" on an ancestor puts the gear in the element that
+// selector names. DataTables (already shipped for Tracee) is loaded on first use, and tables added later
 // (htmx partials, scripts) are picked up as they appear.
 (function () {
     const MIN_COLUMNS = 3;
     const MIN_WIDTH = 40;
     const base = document.currentScript.src.replace(/js\/cape-tables\.js.*$/, "");
     const rejected = new WeakMap(); // table -> row count when it was last found ineligible
+    const outsideMenus = new Map(); // column menu placed outside its table -> the table, to drop it once the table is gone
     let loading = null;
     let queued = false;
 
@@ -66,6 +68,13 @@
         return title;
     }
 
+    // Where the column menu goes outside the table: the element named by data-cape-table-menu="<selector>" on an
+    // ancestor of the table (for tables a page reloads, e.g. the behavior calls), else next to the card's title.
+    function menuSlot(table) {
+        const named = table.closest("[data-cape-table-menu]");
+        return (named && document.querySelector(named.dataset.capeTableMenu)) || cardTitle(table);
+    }
+
     function enhance(table) {
         const header = headerRow(table);
         // Many templates put the header row straight into <table>; DataTables needs it in a <thead>.
@@ -90,8 +99,8 @@
             layout: { topStart: null, topEnd: null, bottomStart: null, bottomEnd: null },
         });
 
-        // The column menu is a gear next to the card's title, or else at the right end of the header row.
-        const title = cardTitle(table);
+        // The column menu is a gear in the table's menu slot, or else at the right end of the header row.
+        const slot = menuSlot(table);
         const menu = new DataTable.Buttons(dt, {
             buttons: [
                 {
@@ -99,7 +108,7 @@
                     text: '<i class="fas fa-gear"></i>',
                     titleAttr: "Columns",
                     className: "cape-col-menu",
-                    align: title ? "button-left" : "button-right",
+                    align: slot ? "button-left" : "button-right",
                     postfixButtons: [{ extend: "spacer", style: "bar" }, { text: "Reset", action: reset }],
                 },
             ],
@@ -107,7 +116,7 @@
         menu.addEventListener("mousedown", (e) => e.stopPropagation()); // a click on it must not start a ColReorder move
 
         function placeMenu() {
-            if (title) return title.appendChild(menu);
+            if (slot) return slot.appendChild(menu);
             const last = headers().at(-1);
             for (const th of headers()) th.classList.toggle("cape-col-menu-host", th === last);
             last.appendChild(menu);
@@ -177,6 +186,11 @@
             for (const [th, width] of defaults.widths) th.style.width = width;
         }
 
+        if (slot) {
+            for (const old of slot.querySelectorAll(":scope > .dt-buttons")) old.remove(); // a reloaded table's menu
+            slot.classList.add("cape-col-menu-slot");
+            outsideMenus.set(menu, table);
+        }
         applyWidths();
         addGrips();
         placeMenu();
@@ -189,6 +203,12 @@
 
     function scan() {
         queued = false;
+        for (const [menu, table] of outsideMenus) {
+            if (!table.isConnected) {
+                menu.remove();
+                outsideMenus.delete(menu);
+            }
+        }
         const tables = [...document.querySelectorAll("table")].filter(eligible);
         if (tables.length) {
             loadDataTables().then(() =>

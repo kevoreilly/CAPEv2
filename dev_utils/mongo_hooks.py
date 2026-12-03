@@ -1,4 +1,5 @@
 import itertools
+import json
 import logging
 from contextlib import suppress
 
@@ -25,6 +26,7 @@ FILES_COLL = "files"
 FILE_KEY = "sha256"
 TASK_IDS_KEY = "_task_ids"
 FILE_REF_KEY = "file_ref"
+ANALYSIS_CHUNKS_COLL = "analysis_chunks"
 
 
 def normalize_file(file_dict, task_id):
@@ -86,9 +88,15 @@ def normalize_files(report):
     reference to it (along with the detonation-dependent fields) in the
     report.
     """
+    task_id = report.get("info", {}).get("id")
+    if not task_id:
+        # Partial updates (e.g. {"target": ...} rewritten under a chunked section) carry no
+        # info.id; leave their file dicts as they are.
+        return report
+
     requests = []
     for file_dict in collect_file_dicts(report):
-        request = normalize_file(file_dict, report["info"]["id"])
+        request = normalize_file(file_dict, task_id)
         if request:
             requests.append(request)
 
@@ -123,6 +131,50 @@ def normalize_files(report):
             log.error("Retry of 'normalize_files' failed: %s", retry_exc)
 
     return report
+
+
+def _is_chunk_pointer(node):
+    return isinstance(node, dict) and node.get("__chunked__") is True and node.get("collection") == ANALYSIS_CHUNKS_COLL
+
+
+def _rehydrate_chunk_pointer(pointer):
+    part_ids = pointer.get("parts") or []
+    if not part_ids:
+        return None
+    docs = list(mongo_find(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": part_ids}}, {"_id": 1, "seq": 1, "data": 1}, sort=[("seq", 1)]))
+    by_id = {d["_id"]: d for d in docs}
+    payload = b"".join(bytes(by_id[_id]["data"]) for _id in part_ids if _id in by_id)
+    return json.loads(payload.decode("utf-8"))
+
+
+def _rehydrate_inplace(node):
+    if isinstance(node, dict):
+        for key, value in list(node.items()):
+            if _is_chunk_pointer(value):
+                node[key] = _rehydrate_chunk_pointer(value)
+            else:
+                _rehydrate_inplace(value)
+    elif isinstance(node, list):
+        for idx, value in enumerate(node):
+            if _is_chunk_pointer(value):
+                node[idx] = _rehydrate_chunk_pointer(value)
+            else:
+                _rehydrate_inplace(value)
+
+
+# Registered before the denormalize hooks so they see the rebuilt sections.
+@mongo_hook(mongo_find_one, "analysis")
+def rehydrate_analysis_chunks(report):
+    _rehydrate_inplace(report)
+    return report
+
+
+@mongo_hook(mongo_find, "analysis")
+def rehydrate_analysis_chunks_many(reports):
+    # A generator, so denormalize_files_from_reports keeps streaming the cursor in batches.
+    for report in reports:
+        _rehydrate_inplace(report)
+        yield report
 
 
 @mongo_hook(mongo_find, "analysis")
@@ -230,11 +282,27 @@ def collect_file_dicts(report) -> itertools.chain:
     # ToDo extend to self extract
     file_dicts = []
     target_file = report.get("target", {}).get("file", None)
-    if target_file:
+    if target_file and not _is_chunk_pointer(target_file):
         file_dicts.append([target_file])
-    file_dicts.append(report.get("dropped", None) or [])
-    file_dicts.append(report.get("CAPE", {}).get("payloads", None) or [])
-    file_dicts.append(report.get("procdump", None) or [])
-    if report.get("suricata", {}).get("files", []):
-        file_dicts.append(list(filter(None, [file_info.get("file_info", []) for file_info in report.get("suricata", {}).get("files", [])])))
+
+    dropped = report.get("dropped", None)
+    if dropped and not _is_chunk_pointer(dropped):
+        file_dicts.append(dropped)
+
+    cape = report.get("CAPE", {})
+    if cape and not _is_chunk_pointer(cape):
+        payloads = cape.get("payloads", None)
+        if payloads and not _is_chunk_pointer(payloads):
+            file_dicts.append(payloads)
+
+    procdump = report.get("procdump", None)
+    if procdump and not _is_chunk_pointer(procdump):
+        file_dicts.append(procdump)
+
+    suricata = report.get("suricata", {})
+    if suricata and not _is_chunk_pointer(suricata):
+        files = suricata.get("files", [])
+        if files and not _is_chunk_pointer(files):
+            file_dicts.append(list(filter(None, [file_info.get("file_info", []) for file_info in files])))
+
     return itertools.chain.from_iterable(file_dicts)

@@ -5,6 +5,7 @@
 import base64
 import collections
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -32,10 +33,12 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import api_view, authentication_classes
 
 MONGO_DOCUMENT_TOO_LARGE_ERRORS = ()
+MONGO_OPERATION_FAILURE_ERRORS = ()
 try:
-    from pymongo.errors import DocumentTooLarge
+    from pymongo.errors import DocumentTooLarge, OperationFailure
 
     MONGO_DOCUMENT_TOO_LARGE_ERRORS = (DocumentTooLarge,)
+    MONGO_OPERATION_FAILURE_ERRORS = (OperationFailure,)
 except ImportError:
     pass
 
@@ -50,6 +53,7 @@ from lib.cuckoo.common.utils import delete_folder, get_cape_external_dir, yara_d
 from lib.cuckoo.common.web_utils import category_all_files, force_int, my_rate_minutes, my_rate_seconds, perform_search, rateblock, statistics
 from lib.cuckoo.core.database import Database, TasksMixIn
 from lib.cuckoo.core.data.task import TASK_PENDING, Task
+from modules.reporting.mongodb import CHUNKABLE_NON_QUERY_FIELDS
 from modules.reporting.report_doc import CHUNK_CALL_SIZE
 from lib.cuckoo.common.hunting import load_hunt_map
 
@@ -202,7 +206,15 @@ except Exception:
 if enabledconf["mongodb"]:
     from bson.objectid import ObjectId
 
-    from dev_utils.mongodb import mongo_aggregate, mongo_delete_data, mongo_find, mongo_find_one, mongo_update_one
+    from dev_utils.mongodb import (
+        mongo_aggregate,
+        mongo_delete_data,
+        mongo_delete_many,
+        mongo_find,
+        mongo_find_one,
+        mongo_insert_one,
+        mongo_update_one,
+    )
 
 es_as_db = False
 essearch = False
@@ -232,6 +244,115 @@ anon_not_viewable_func_list = (
     "statistics_data",
     "vtupload",
 )
+
+ANALYSIS_CHUNKS_COLL = "analysis_chunks"
+
+
+def _is_mongo_doc_too_large(exc: Exception) -> bool:
+    if isinstance(exc, MONGO_DOCUMENT_TOO_LARGE_ERRORS):
+        return True
+    if isinstance(exc, MONGO_OPERATION_FAILURE_ERRORS) and getattr(exc, "code", None) in (10334, 15):
+        return True
+    msg = str(exc)
+    return "BSONObjectTooLarge" in msg or "BSONObj size" in msg
+
+
+def _store_chunked_analysis_field(task_id: int, field_path: str, value):
+    raw = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    chunk_size = int(getattr(reporting_cfg.mongodb, "analysis_chunks_bytes", 2 * 1024 * 1024))
+    part_ids = []
+    total = (len(raw) + chunk_size - 1) // chunk_size
+
+    try:
+        for seq in range(total):
+            part = raw[seq * chunk_size : (seq + 1) * chunk_size]
+            part_doc = {
+                "task_id": int(task_id),
+                "path": field_path,
+                "seq": seq,
+                "total": total,
+                "codec": "json-v1",
+                "sha256": digest,
+                "data": part,
+            }
+            part_ids.append(mongo_insert_one(ANALYSIS_CHUNKS_COLL, part_doc).inserted_id)
+    except Exception:
+        if part_ids:
+            mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": part_ids}})
+        raise
+
+    return {
+        "__chunked__": True,
+        "collection": ANALYSIS_CHUNKS_COLL,
+        "codec": "json-v1",
+        "parts": part_ids,
+        "path": field_path,
+        "sha256": digest,
+        "orig_bytes": len(raw),
+        "stored_bytes": len(raw),
+    }
+
+
+def _cleanup_chunk_orphans_for_field(task_id: int, field_path: str, keep_part_ids=None):
+    query = {"task_id": int(task_id), "path": field_path}
+    if keep_part_ids:
+        query["_id"] = {"$nin": list(keep_part_ids)}
+    mongo_delete_many(ANALYSIS_CHUNKS_COLL, query)
+
+
+def _chunked_parent_section(doc_id, field_path: str, value):
+    """$set on a sub-path of a chunked section lands inside the pointer and is lost on rehydration.
+    If a parent of field_path is chunked, return that parent's path and its rehydrated content with
+    value applied, so the whole section is rewritten; otherwise return field_path and value unchanged.
+    """
+    from dev_utils.mongo_hooks import _is_chunk_pointer, _rehydrate_chunk_pointer
+
+    parts = field_path.split(".")
+    if len(parts) == 1:
+        return field_path, value
+    projection = {".".join(parts[:i] + [f]): 1 for i in range(1, len(parts)) for f in ("__chunked__", "collection", "parts")}
+    node = mongo_find_one("analysis", {"_id": ObjectId(doc_id)}, projection, no_hooks=True) or {}
+    for i in range(1, len(parts)):
+        node = node.get(parts[i - 1]) if isinstance(node, dict) else None
+        if _is_chunk_pointer(node):
+            section = _rehydrate_chunk_pointer(node)
+            parent = section
+            for part in parts[i:-1]:
+                parent = parent.setdefault(part, {})
+            parent[parts[-1]] = value
+            return ".".join(parts[:i]), section
+    return field_path, value
+
+
+def _safe_update_analysis_field(doc_id, task_id: int, field_path: str, value):
+    """$set one analysis field; if that makes the document too large and the field is chunkable,
+    store the value in analysis_chunks and $set a pointer to it instead."""
+    field_path, value = _chunked_parent_section(doc_id, field_path, value)
+    first_exc = None
+    try:
+        mongo_update_one("analysis", {"_id": ObjectId(doc_id)}, {"$set": {field_path: value}})
+        _cleanup_chunk_orphans_for_field(task_id=task_id, field_path=field_path)
+        return
+    except Exception as exc:
+        first_exc = exc
+        if not _is_mongo_doc_too_large(exc):
+            raise
+
+    root_field = field_path.split(".")[0]
+    is_chunkable = getattr(reporting_cfg.mongodb, "chunk_large_docs", True) and (
+        field_path in CHUNKABLE_NON_QUERY_FIELDS or root_field in CHUNKABLE_NON_QUERY_FIELDS
+    )
+    if not is_chunkable:
+        raise first_exc
+
+    pointer = _store_chunked_analysis_field(task_id=task_id, field_path=field_path, value=value)
+    try:
+        mongo_update_one("analysis", {"_id": ObjectId(doc_id)}, {"$set": {field_path: pointer}})
+        _cleanup_chunk_orphans_for_field(task_id=task_id, field_path=field_path, keep_part_ids=pointer["parts"])
+    except Exception:
+        mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": pointer["parts"]}})
+        raise
 
 
 # Conditional decorator for web authentication
@@ -4343,7 +4464,8 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
 
     if details is not False:
         # Use no_hooks=True to avoid running heavy hooks just to get the _id for update
-        projection = {"_id": 1, category: 1}
+        # Read target.file through "target": a sub-path of a chunked target comes back empty
+        projection = {"_id": 1, category.split(".")[0]: 1}
         if service == "kesakode":
             projection["similarity"] = 1
         buf = (
@@ -4369,6 +4491,11 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
                     return render(request, "analysis/generic/_file_info.html", preview)
                 return redirect("submission_status", task_id=task_id)
             return render(request, "error.html", {"error": f"Task {task_id} not found in results database"})
+
+        # no_hooks=True above skips the rehydrate hook, so rebuild chunked sections here
+        from dev_utils.mongo_hooks import rehydrate_analysis_chunks
+
+        buf = rehydrate_analysis_chunks(buf)
 
         servicedata = {}
         if category == "CAPE":
@@ -4418,8 +4545,17 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
                 if updated_sim is not None:
                     update_doc["similarity"] = updated_sim
             try:
-                mongo_update_one("analysis", {"_id": ObjectId(buf["_id"])}, {"$set": update_doc})
-            except MONGO_DOCUMENT_TOO_LARGE_ERRORS:
+                _safe_update_analysis_field(doc_id=buf["_id"], task_id=int(task_id), field_path=category, value=servicedata)
+                if "similarity" in update_doc:
+                    mongo_update_one("analysis", {"_id": ObjectId(buf["_id"])}, {"$set": {"similarity": update_doc["similarity"]}})
+            except Exception as e:
+                if not _is_mongo_doc_too_large(e):
+                    return render(
+                        request,
+                        "error.html",
+                        {"error": f"Failed to store generated {service} data."},
+                        status=500,
+                    )
                 return render(
                     request,
                     "error.html",
@@ -4430,13 +4566,6 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
                         )
                     },
                     status=413,
-                )
-            except Exception:
-                return render(
-                    request,
-                    "error.html",
-                    {"error": f"Failed to store generated {service} data."},
-                    status=500,
                 )
         del details
 

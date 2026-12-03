@@ -1,0 +1,236 @@
+"""Oversized reports: MongoDB.run() must store them (chunked or lossy) instead of dropping them."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from bson import BSON
+from pymongo.errors import DocumentTooLarge
+
+import lib.cuckoo.common.hooks as hooks_mod
+import modules.reporting.mongodb as mongodb_mod
+from lib.cuckoo.common.exceptions import CuckooReportError
+
+# Stand-in for MongoDB's 16MB cap, enforced the way pymongo does: client-side DocumentTooLarge.
+LIMIT = 20000
+
+
+@pytest.fixture
+def db(monkeypatch):
+    stored = {"analysis": [], "analysis_chunks": [], "deletes": []}
+
+    def insert_one(coll, doc):
+        if len(BSON.encode(doc)) > LIMIT:
+            raise DocumentTooLarge(f"BSON document too large ({len(BSON.encode(doc))} bytes)")
+        stored[coll].append(doc)
+        return SimpleNamespace(inserted_id=len(stored[coll]))
+
+    monkeypatch.setattr(mongodb_mod, "mongo_insert_one", insert_one)
+    monkeypatch.setattr(mongodb_mod, "mongo_delete_data", lambda ids: None)
+    monkeypatch.setattr(mongodb_mod, "mongo_delete_many", lambda coll, query: stored["deletes"].append((coll, query)))
+    monkeypatch.setattr(mongodb_mod, "get_json_document", lambda results, path: results)
+    monkeypatch.setattr(mongodb_mod, "insert_calls", lambda report, mongodb: [])
+    monkeypatch.setattr(mongodb_mod.MongoDB, "_ensure_schema", classmethod(lambda cls: None))
+    monkeypatch.setattr(hooks_mod, "run_report_hooks", lambda *a, **k: None)
+    monkeypatch.setitem(mongodb_mod.reporting_conf.mongodb, "dump_iocs", False)
+    return stored
+
+
+def big_report():
+    return {"info": {"id": 4242}, "strings": ["A" * 10000] * 3, "network": {"hosts": ["1.2.3.4"]}}
+
+
+def run(options, report=None):
+    reporter = mongodb_mod.MongoDB()
+    reporter.options = options
+    reporter.run(report or big_report())
+
+
+def test_chunking_off_fix_large_docs_on_stores_report_without_largest_key(db):
+    run({"chunk_large_docs": False, "fix_large_docs": True})
+    assert len(db["analysis"]) == 1
+    doc = db["analysis"][0]
+    assert "strings" not in doc
+    assert doc["network"]["hosts"] == ["1.2.3.4"]
+
+
+def test_both_off_raises_instead_of_storing(db):
+    with pytest.raises(CuckooReportError):
+        run({"chunk_large_docs": False, "fix_large_docs": False})
+    assert db["analysis"] == []
+
+
+def test_chunking_on_moves_largest_section_to_chunks(db):
+    run({"chunk_large_docs": True, "chunk_large_docs_target_bytes": 10000, "chunk_large_docs_min_section_bytes": 1000, "analysis_chunks_bytes": 8000})
+    doc = db["analysis"][0]
+    assert doc["strings"]["__chunked__"] is True
+    assert b"".join(part["data"] for part in db["analysis_chunks"]).count(b"A" * 10000) == 3
+    assert doc["network"]["hosts"] == ["1.2.3.4"]
+
+
+CHUNK_OPTS = {"chunk_large_docs_target_bytes": 10000, "chunk_large_docs_min_section_bytes": 1000, "analysis_chunks_bytes": 8000}
+
+
+def report_with_unchunkable_bulk():
+    # procmemory is not chunkable, so chunking strings alone cannot bring the report under the limit
+    report = big_report()
+    report["procmemory"] = [{"pid": 1, "strings": "B" * 30000}]
+    return report
+
+
+def test_chunking_runs_out_then_fix_large_docs_trims_the_rest(db):
+    run({"chunk_large_docs": True, "fix_large_docs": True, **CHUNK_OPTS}, report_with_unchunkable_bulk())
+    doc = db["analysis"][0]
+    assert doc["strings"]["__chunked__"] is True
+    assert b"".join(part["data"] for part in db["analysis_chunks"]).count(b"A" * 10000) == 3
+    assert doc["procmemory"] == [{"pid": 1}]
+    assert doc["network"]["hosts"] == ["1.2.3.4"]
+
+
+def test_chunking_runs_out_without_fix_large_docs_raises_and_drops_chunks(db):
+    with pytest.raises(CuckooReportError):
+        run({"chunk_large_docs": True, "fix_large_docs": False, **CHUNK_OPTS}, report_with_unchunkable_bulk())
+    assert db["analysis"] == []
+    assert ("analysis_chunks", {"task_id": 4242}) in db["deletes"]
+
+
+def test_field_update_chunks_on_client_side_too_large(monkeypatch):
+    updates, chunks = [], []
+
+    def update_one(coll, query, update, **kwargs):
+        if len(BSON.encode(update)) > LIMIT:
+            raise DocumentTooLarge("BSON document too large")
+        updates.append(update)
+
+    monkeypatch.setattr(mongodb_mod, "mongo_update_one", update_one)
+    monkeypatch.setattr(mongodb_mod, "mongo_insert_one", lambda coll, doc: chunks.append(doc) or SimpleNamespace(inserted_id=len(chunks)))
+    monkeypatch.setattr(mongodb_mod, "mongo_delete_many", lambda coll, query: None)
+
+    reporter = mongodb_mod.MongoDB()
+    reporter.options = {"chunk_large_docs": False}
+    with pytest.raises(DocumentTooLarge):
+        reporter._set_analysis_field_with_chunk_fallback(obj_id=1, task_id=4242, field_path="strings", value=["A" * 10000] * 3)
+    assert chunks == []
+
+    reporter.options = {"chunk_large_docs": True}
+    reporter._set_analysis_field_with_chunk_fallback(obj_id=1, task_id=4242, field_path="strings", value=["A" * 10000] * 3)
+    assert updates[0]["$set"]["strings"]["__chunked__"] is True
+    assert chunks
+
+
+def project(doc, projection):
+    """MongoDB inclusion projection over nested dicts (no arrays), enough for these tests."""
+    out = {}
+    for key in projection:
+        if key == "_id":
+            continue
+        src, dst, parts = doc, out, key.split(".")
+        for part in parts[:-1]:
+            if not isinstance(src.get(part), dict):
+                break
+            src, dst = src[part], dst.setdefault(part, {})
+        else:
+            if parts[-1] in src:
+                dst[parts[-1]] = src[parts[-1]]
+    return out
+
+
+@pytest.fixture
+def results_db(monkeypatch):
+    import dev_utils.mongo_hooks  # noqa: F401 - registers the rehydrate hooks
+    import dev_utils.mongodb as dm
+
+    raw = json.dumps({"hosts": ["1.2.3.4"], "dns": ["a.example"]}).encode()
+    chunks = [{"_id": 10, "seq": 0, "data": raw[:20]}, {"_id": 11, "seq": 1, "data": raw[20:]}]
+    pointer = {"__chunked__": True, "collection": "analysis_chunks", "parts": [10, 11], "path": "network"}
+    docs = {
+        1: {"info": {"id": 1}, "network": pointer},
+        2: {"info": {"id": 2}, "network": {"hosts": ["5.6.7.8"], "dns": ["b.example"]}},
+    }
+    db = SimpleNamespace(
+        analysis=SimpleNamespace(
+            find_one=lambda query, projection, **kw: project(docs[query["info.id"]], projection),
+            find=lambda query, **kw: [project(doc, kw["projection"]) for doc in docs.values()],
+        ),
+        analysis_chunks=SimpleNamespace(find=lambda query, **kw: [c for c in chunks if c["_id"] in query["_id"]["$in"]]),
+    )
+    monkeypatch.setattr(dm, "results_db", db)
+    return dm
+
+
+def test_subpath_projection_of_chunked_section_is_rehydrated(results_db):
+    doc = results_db.mongo_find_one("analysis", {"info.id": 1}, {"network.hosts": 1, "_id": 0})
+    assert doc["network"]["hosts"] == ["1.2.3.4"]
+
+
+def test_subpath_projection_of_plain_section_is_unchanged(results_db):
+    doc = results_db.mongo_find_one("analysis", {"info.id": 2}, {"network.hosts": 1, "_id": 0})
+    assert doc == {"network": {"hosts": ["5.6.7.8"]}}
+
+
+def test_find_rehydrates_chunked_sections_of_every_report(results_db):
+    docs = list(results_db.mongo_find("analysis", {}, {"network.hosts": 1, "_id": 0}))
+    assert [doc["network"]["hosts"] for doc in docs] == [["1.2.3.4"], ["5.6.7.8"]]
+
+
+def test_normalize_files_leaves_partial_updates_without_info_alone():
+    from dev_utils.mongo_hooks import normalize_files
+
+    update = {"target": {"file": {"sha256": "a" * 64, "name": "sample.exe"}}}
+    assert normalize_files(update) == {"target": {"file": {"sha256": "a" * 64, "name": "sample.exe"}}}
+
+
+def test_exclusion_projection_is_left_alone():
+    import dev_utils.mongodb as dm
+
+    assert dm._project_chunk_pointers({"behavior.processes.calls": 0}) == {"behavior.processes.calls": 0}
+
+
+def test_admin_remove_deletes_calls_of_chunked_processes(monkeypatch):
+    import runpy
+    import sys
+
+    import pymongo
+
+    import dev_utils.mongodb as dm
+    from lib.cuckoo.common.config import Config
+
+    raw = json.dumps([{"calls": ["0" * 24, "1" * 24]}]).encode()
+    pointer = {"__chunked__": True, "collection": "analysis_chunks", "parts": [10], "path": "behavior.processes"}
+    deleted = {"calls": [], "analysis_chunks": [], "analysis": []}
+    db = SimpleNamespace(
+        analysis=SimpleNamespace(
+            find=lambda query, projection: [{"_id": "2" * 24, "behavior": {"processes": dict(pointer)}}],
+            delete_one=lambda query: deleted["analysis"].append(query),
+        ),
+        analysis_chunks=SimpleNamespace(
+            find=lambda query, **kw: [{"_id": 10, "seq": 0, "data": raw}],
+            delete_many=lambda query: deleted["analysis_chunks"].append(query),
+        ),
+        calls=SimpleNamespace(delete_one=lambda query: deleted["calls"].append(query)),
+    )
+    monkeypatch.setitem(Config("reporting").mongodb, "enabled", True)
+    monkeypatch.setitem(Config("reporting").elasticsearchdb, "enabled", False)
+    monkeypatch.setattr(pymongo, "MongoClient", lambda *a, **k: {Config("reporting").mongodb.db: db})
+    monkeypatch.setattr(dm, "results_db", db)
+    monkeypatch.setattr(sys, "argv", ["admin.py", "4242"])
+
+    runpy.run_path("utils/admin.py")
+    assert len(deleted["calls"]) == 2
+    assert deleted["analysis_chunks"] == [{"task_id": 4242}]
+    assert len(deleted["analysis"]) == 1
+
+
+def test_other_operation_failure_is_logged_not_swallowed(db, monkeypatch, caplog):
+    from pymongo.errors import OperationFailure
+
+    stages = []
+    monkeypatch.setattr(hooks_mod, "run_report_hooks", lambda report, task=None, stage=None: stages.append(stage))
+    monkeypatch.setattr(mongodb_mod, "mongo_insert_one", lambda coll, doc: (_ for _ in ()).throw(OperationFailure("not primary", code=10107)))
+
+    reporter = mongodb_mod.MongoDB()
+    reporter.options = {}
+    reporter.run({"info": {"id": 4242}})
+
+    assert "Failed to store report in MongoDB for Task 4242" in caplog.text
+    assert "post_mongodb" not in stages

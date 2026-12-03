@@ -63,6 +63,84 @@ if hasattr(reporting_conf, "mongodb") and hasattr(reporting_conf.mongodb, "chunk
     if isinstance(cfg_val, str) and cfg_val.strip():
         CHUNKABLE_NON_QUERY_FIELDS = tuple(f.strip() for f in cfg_val.split(",") if f.strip())
 
+# analysis fields read by perform_search (search_term_map), the statistics aggregations and hunt (hunt.json).
+# A chunked section keeps a copy of the ones under it, so those queries still match the task.
+# tests/test_mongodb_chunking.py checks this list against search_term_map and hunt.json.
+CHUNK_SEARCH_PATHS = (
+    "CAPE.configs", "CAPE.payloads.cape_type", "CAPE.payloads.die", "CAPE.payloads.extracted_files.cape_type",
+    "CAPE.payloads.extracted_files.die", "CAPE.payloads.extracted_files.magika.label",
+    "CAPE.payloads.extracted_files.trid", "CAPE.payloads.magika.label", "CAPE.payloads.selfextract",
+    "CAPE.payloads.trid", "behavior.summary.executed_commands", "behavior.summary.files", "behavior.summary.keys",
+    "behavior.summary.mutexes", "behavior.summary.resolved_apis", "custom_statistics.extracted",
+    "custom_statistics.name", "custom_statistics.time", "detections.family", "dropped.cape_type", "dropped.die",
+    "dropped.extracted_files.cape_type", "dropped.extracted_files.die", "dropped.extracted_files.magika.label",
+    "dropped.extracted_files.trid", "dropped.magika.label", "dropped.selfextract", "dropped.sha256", "dropped.trid",
+    "extracted.sha256", "network.domains.domain", "network.hosts.asn", "network.hosts.asn_name", "network.hosts.ip",
+    "network.http.uri", "network.smtp_ex.dport", "network.smtp_ex.sport", "network.tcp.dport", "network.tcp.sport",
+    "network.udp.dport", "network.udp.sport", "procdump.cape_type", "procdump.cape_yara.name", "procdump.die",
+    "procdump.extracted_files.cape_type", "procdump.extracted_files.die", "procdump.extracted_files.magika.label",
+    "procdump.extracted_files.trid", "procdump.magika.label", "procdump.selfextract", "procdump.sha256",
+    "procdump.trid", "procdump.yara.name", "procmemory.cape_type", "procmemory.cape_yara.name", "procmemory.die",
+    "procmemory.extracted_files.cape_type", "procmemory.extracted_files.die", "procmemory.extracted_files.magika.label",
+    "procmemory.extracted_files.trid", "procmemory.magika.label", "procmemory.trid", "procmemory.yara.name",
+    "signatures.description", "signatures.name", "static.pe.imphash", "statistics.processing.extracted",
+    "statistics.processing.name", "statistics.processing.time", "statistics.reporting.extracted",
+    "statistics.reporting.name", "statistics.reporting.time", "statistics.signatures.extracted",
+    "statistics.signatures.name", "statistics.signatures.time", "suricata.alerts.sid", "suricata.alerts.signature",
+    "suricata.http.hostname", "suricata.http.referrer", "suricata.http.ua", "suricata.http.uri",
+    "suricata.tls.fingerprint", "suricata.tls.issuer", "suricata.tls.ja3.hash", "suricata.tls.ja3.string",
+    "suricata.tls.subject", "target.file.cape_type", "target.file.die", "target.file.extracted_files.cape_type",
+    "target.file.extracted_files.die", "target.file.extracted_files.magika.label", "target.file.extracted_files.trid",
+    "target.file.file_ref", "target.file.magika.label", "target.file.name", "target.file.selfextract",
+    "target.file.trid", "target.file.type", "target.url", "ttps.ttp", "virustotal.results.sig",
+)
+# Cap on that copy per section; fields that would push it past this are left out (and not searchable while chunked).
+SEARCH_COPY_MAX_BYTES = 1 * MEGABYTE
+
+
+def _project_path(node, parts):
+    """Copy of node keeping only the dotted path parts; lists keep their length so copies can be merged."""
+    if not parts:
+        return node
+    if isinstance(node, list):
+        return [_project_path(item, parts) for item in node]
+    if isinstance(node, dict) and parts[0] in node:
+        return {parts[0]: _project_path(node[parts[0]], parts[1:])}
+    return {}
+
+
+def _merge_projections(a, b):
+    if isinstance(a, dict) and isinstance(b, dict):
+        merged = dict(a)
+        for key, value in b.items():
+            merged[key] = _merge_projections(merged[key], value) if key in merged else value
+        return merged
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [_merge_projections(x, y) for x, y in zip(a, b)]
+    return b
+
+
+def with_search_copy(dotted_path, value, pointer):
+    """What to store at dotted_path once value is chunked: the pointer, plus a copy of the CHUNK_SEARCH_PATHS
+    fields under it. A list section becomes [{pointer, copy of item 0}, copy of item 1, ...] so $unwind still works.
+    """
+    prefix = f"{dotted_path}."
+    copy = None
+    for path in CHUNK_SEARCH_PATHS:
+        if not path.startswith(prefix):
+            continue
+        projected = _project_path(value, path[len(prefix):].split("."))
+        merged = projected if copy is None else _merge_projections(copy, projected)
+        if len(BSON.encode({"v": merged})) > SEARCH_COPY_MAX_BYTES:
+            log.warning("Chunked section '%s': '%s' is too large to keep searchable", dotted_path, path)
+            continue
+        copy = merged
+    if isinstance(copy, dict) and copy:
+        return {**copy, **pointer}
+    if isinstance(copy, list) and copy and isinstance(copy[0], dict):
+        return [{**copy[0], **pointer}, *copy[1:]]
+    return pointer
+
 
 class MongoDB(Report):
     """Stores report in MongoDB."""
@@ -161,7 +239,7 @@ class MongoDB(Report):
 
     def _store_chunked_section(self, report, task_id, dotted_path, value):
         pointer = self._build_chunk_pointer(task_id=task_id, dotted_path=dotted_path, value=value)
-        self._set_path(report, dotted_path, pointer)
+        self._set_path(report, dotted_path, with_search_copy(dotted_path, value, pointer))
         self._cleanup_chunk_orphans(task_id=task_id, dotted_path=dotted_path, keep_part_ids=pointer["parts"])
 
     def _set_analysis_field_with_chunk_fallback(self, obj_id, task_id, field_path, value, info=None):
@@ -182,14 +260,14 @@ class MongoDB(Report):
 
         pointer = self._build_chunk_pointer(task_id=task_id, dotted_path=field_path, value=value)
         try:
-            mongo_update_one("analysis", {"_id": obj_id}, {"$set": {field_path: pointer, **extra}}, bypass_document_validation=True)
+            mongo_update_one("analysis", {"_id": obj_id}, {"$set": {field_path: with_search_copy(field_path, value, pointer), **extra}}, bypass_document_validation=True)
             self._cleanup_chunk_orphans(task_id=task_id, dotted_path=field_path, keep_part_ids=pointer["parts"])
         except Exception:
             self._delete_chunk_part_ids(pointer["parts"])
             raise
 
     def _insert_analysis_non_lossy(self, report):
-        from dev_utils.mongo_hooks import normalize_files
+        from dev_utils.mongo_hooks import _is_chunk_pointer, normalize_files
 
         # Normalize first so the size checks see the report as it will be stored.
         report = normalize_files(report)
@@ -204,7 +282,7 @@ class MongoDB(Report):
                 sized = []
                 for path in candidates:
                     value = self._get_path(report, path)
-                    if value is None or (isinstance(value, dict) and value.get("__chunked__")):
+                    if value is None or _is_chunk_pointer(value):
                         continue
                     sec_size = self._bson_size({"v": value})
                     if sec_size >= min_section:
@@ -310,7 +388,7 @@ class MongoDB(Report):
                             value=processtree,
                         )
                         behavior_with_pointer = dict(report[key])
-                        behavior_with_pointer["processtree"] = pointer
+                        behavior_with_pointer["processtree"] = with_search_copy("behavior.processtree", processtree, pointer)
                         try:
                             mongo_update_one(
                                 "analysis",

@@ -134,10 +134,15 @@ def normalize_files(report):
 
 
 def _is_chunk_pointer(node):
+    """A chunked section is a pointer dict, or for a list section a list whose first item carries the pointer."""
+    if isinstance(node, list) and node:
+        node = node[0]
     return isinstance(node, dict) and node.get("__chunked__") is True and node.get("collection") == ANALYSIS_CHUNKS_COLL
 
 
 def _rehydrate_chunk_pointer(pointer):
+    if isinstance(pointer, list):
+        pointer = pointer[0]
     part_ids = pointer.get("parts") or []
     if not part_ids:
         return None
@@ -281,8 +286,10 @@ def collect_file_dicts(report) -> itertools.chain:
     """
     # ToDo extend to self extract
     file_dicts = []
-    target_file = report.get("target", {}).get("file", None)
-    if target_file and not _is_chunk_pointer(target_file):
+    target = report.get("target", {})
+    target_file = target.get("file", None)
+    # a chunked target only holds the search copy of target.file, not the file itself
+    if target_file and not _is_chunk_pointer(target_file) and not _is_chunk_pointer(target):
         file_dicts.append([target_file])
 
     dropped = report.get("dropped", None)

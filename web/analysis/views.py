@@ -53,7 +53,7 @@ from lib.cuckoo.common.utils import delete_folder, get_cape_external_dir, yara_d
 from lib.cuckoo.common.web_utils import category_all_files, force_int, my_rate_minutes, my_rate_seconds, perform_search, rateblock, statistics
 from lib.cuckoo.core.database import Database, TasksMixIn
 from lib.cuckoo.core.data.task import TASK_PENDING, Task
-from modules.reporting.mongodb import CHUNKABLE_NON_QUERY_FIELDS
+from modules.reporting.mongodb import CHUNKABLE_NON_QUERY_FIELDS, with_search_copy
 from modules.reporting.report_doc import CHUNK_CALL_SIZE
 from lib.cuckoo.common.hunting import load_hunt_map
 
@@ -348,7 +348,7 @@ def _safe_update_analysis_field(doc_id, task_id: int, field_path: str, value):
 
     pointer = _store_chunked_analysis_field(task_id=task_id, field_path=field_path, value=value)
     try:
-        mongo_update_one("analysis", {"_id": ObjectId(doc_id)}, {"$set": {field_path: pointer}})
+        mongo_update_one("analysis", {"_id": ObjectId(doc_id)}, {"$set": {field_path: with_search_copy(field_path, value, pointer)}})
         _cleanup_chunk_orphans_for_field(task_id=task_id, field_path=field_path, keep_part_ids=pointer["parts"])
     except Exception:
         mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": pointer["parts"]}})

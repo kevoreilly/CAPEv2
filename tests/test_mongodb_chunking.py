@@ -234,3 +234,78 @@ def test_other_operation_failure_is_logged_not_swallowed(db, monkeypatch, caplog
 
     assert "Failed to store report in MongoDB for Task 4242" in caplog.text
     assert "post_mongodb" not in stages
+
+
+POINTER = {"__chunked__": True, "collection": "analysis_chunks", "parts": [10], "path": "network"}
+
+
+def test_chunked_dict_section_keeps_its_searched_fields():
+    network = {"hosts": [{"ip": "1.2.3.4", "asn": "AS1", "raw": "A" * 100}], "domains": [{"domain": "a.example", "ip": "1.2.3.4"}]}
+    stored = mongodb_mod.with_search_copy("network", network, POINTER)
+    assert stored["__chunked__"] is True
+    assert stored["hosts"] == [{"ip": "1.2.3.4", "asn": "AS1"}]
+    assert stored["domains"] == [{"domain": "a.example"}]
+
+
+def test_chunked_list_section_stays_a_list_for_unwind():
+    signatures = [{"name": "sig_a", "description": "A", "data": ["x"] * 50}, {"name": "sig_b", "description": "B"}]
+    pointer = dict(POINTER, path="signatures")
+    stored = mongodb_mod.with_search_copy("signatures", signatures, pointer)
+    assert stored == [{"name": "sig_a", "description": "A", **pointer}, {"name": "sig_b", "description": "B"}]
+
+
+def test_section_without_searched_fields_is_a_plain_pointer():
+    assert mongodb_mod.with_search_copy("strings", ["A"] * 10, POINTER) is POINTER
+
+
+def test_search_copy_over_the_cap_is_left_out(monkeypatch):
+    monkeypatch.setattr(mongodb_mod, "SEARCH_COPY_MAX_BYTES", 200)
+    network = {"hosts": [{"ip": "1.2.3.4"}], "domains": [{"domain": "d" * 300}]}
+    stored = mongodb_mod.with_search_copy("network", network, POINTER)
+    assert stored["hosts"] == [{"ip": "1.2.3.4"}]
+    assert "domains" not in stored
+
+
+def test_chunked_report_is_still_searchable(db):
+    report = {"info": {"id": 4242}, "network": {"hosts": [{"ip": "1.2.3.4", "asn": "AS1", "raw": "A" * 30000}]}}
+    run({"chunk_large_docs": True, **CHUNK_OPTS}, report)
+    network = db["analysis"][0]["network"]
+    assert network["__chunked__"] is True
+    assert network["hosts"] == [{"ip": "1.2.3.4", "asn": "AS1"}]
+
+
+def test_list_section_pointer_is_rehydrated(monkeypatch):
+    import dev_utils.mongo_hooks as mh
+    import dev_utils.mongodb as dm
+
+    signatures = [{"name": "sig_a", "data": ["x"]}, {"name": "sig_b"}]
+    chunks = [{"_id": 10, "seq": 0, "data": json.dumps(signatures).encode()}]
+    monkeypatch.setattr(dm, "results_db", SimpleNamespace(analysis_chunks=SimpleNamespace(find=lambda query, **kw: chunks)))
+    pointer = dict(POINTER, path="signatures")
+    report = {"info": {"id": 1}, "signatures": mongodb_mod.with_search_copy("signatures", signatures, pointer)}
+    assert mh._is_chunk_pointer(report["signatures"])
+    assert mh.rehydrate_analysis_chunks(report)["signatures"] == signatures
+
+
+def test_chunked_target_search_copy_is_not_normalized_as_a_file():
+    from dev_utils.mongo_hooks import collect_file_dicts
+
+    target = {"category": "file", "file": {"file_ref": "a" * 64, "name": "sample.exe"}}
+    report = {"info": {"id": 1}, "target": mongodb_mod.with_search_copy("target", target, dict(POINTER, path="target"))}
+    assert report["target"]["file"] == {"file_ref": "a" * 64, "name": "sample.exe"}
+    assert list(collect_file_dicts(report)) == []
+
+
+def test_search_paths_cover_search_terms_and_hunt():
+    import lib.cuckoo.common.web_utils as web_utils
+
+    needed = set()
+    for term, paths in web_utils.search_term_map.items():
+        if term not in web_utils.files_searches:  # these query the files collection
+            needed.update([paths] if isinstance(paths, str) else paths)
+    with open("conf/default/hunt.json") as fh:
+        needed.update(entry["db_group"].lstrip("$") for entry in json.load(fh).values() if entry.get("db_group"))
+    # whole-object terms would copy the entire section; info is never chunked
+    needed -= {"suricata.http", "suricata.tls"}
+    needed = {path for path in needed if "." in path and not path.startswith("info.")}
+    assert needed <= set(mongodb_mod.CHUNK_SEARCH_PATHS)

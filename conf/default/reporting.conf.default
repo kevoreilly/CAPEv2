@@ -130,6 +130,9 @@ chunk_large_docs_target_bytes = 14680064
 chunk_large_docs_min_section_bytes = 1048576
 # Chunk payload fragment size (bytes).
 analysis_chunks_bytes = 2097152
+# Max size (bytes) of the searchable copy kept next to each chunked section. Fields that would
+# push it past this aren't searchable while their section is chunked.
+chunk_search_copy_max_bytes = 1048576
 # Default timeout for MongoDB queries in milliseconds
 query_timeout = 20000
 # Stricter timeout for regex queries in milliseconds

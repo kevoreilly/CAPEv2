@@ -94,8 +94,9 @@ CHUNK_SEARCH_PATHS = (
     "target.file.file_ref", "target.file.magika.label", "target.file.name", "target.file.selfextract",
     "target.file.trid", "target.file.type", "target.url", "ttps.ttp", "virustotal.results.sig",
 )
-# Cap on that copy per section; fields that would push it past this are left out (and not searchable while chunked).
-SEARCH_COPY_MAX_BYTES = 1 * MEGABYTE
+# Cap on that copy per section (reporting.conf chunk_search_copy_max_bytes); fields that would push it past this
+# are left out (and not searchable while chunked).
+SEARCH_COPY_MAX_BYTES = int(reporting_conf.mongodb.get("chunk_search_copy_max_bytes", 1 * MEGABYTE))
 
 
 def _project_path(node, parts):

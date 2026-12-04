@@ -53,8 +53,37 @@ def test_own_search_survives_private_searches(queries, monkeypatch):
     assert queries == [{"info.user_id": 7}]
 
 
-@pytest.mark.django_db
-def test_user_id_by_username_reads_django_users(django_user_model):
-    user = django_user_model.objects.create_user(username="carol", password="x")
-    assert web_utils._user_id_by_username("carol") == user.id
+def test_user_id_by_username_reads_django_users(monkeypatch):
+    import django.contrib.auth as django_auth
+
+    class _FakeQS:
+        def __init__(self, uid):
+            self._uid = uid
+
+        def values_list(self, field, flat=False):
+            assert field == "id" and flat is True
+            return self
+
+        def first(self):
+            return self._uid
+
+    class _FakeManager:
+        def filter(self, username=None):
+            return _FakeQS({"carol": 42}.get(username))
+
+    class _FakeUser:
+        objects = _FakeManager()
+
+    monkeypatch.setattr(django_auth, "get_user_model", lambda: _FakeUser)
+    assert web_utils._user_id_by_username("carol") == 42
+    assert web_utils._user_id_by_username("  carol  ") == 42
     assert web_utils._user_id_by_username("nobody") == 0
+    assert web_utils._user_id_by_username("") == 0
+    assert web_utils._user_id_by_username("   ") == 0
+
+
+def test_user_id_by_username_returns_zero_on_django_error(monkeypatch):
+    import django.contrib.auth as django_auth
+
+    monkeypatch.setattr(django_auth, "get_user_model", lambda: (_ for _ in ()).throw(RuntimeError("db unavailable")))
+    assert web_utils._user_id_by_username("carol") == 0

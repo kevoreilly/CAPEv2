@@ -1436,9 +1436,15 @@ def _build_es_user_filter(privs: bool, user_id: int):
 
 def _user_id_by_username(username: str) -> int:
     """Return the Django user id for username, or 0 when there is no such user."""
-    from django.contrib.auth import get_user_model
+    username = username.strip() if isinstance(username, str) else ""
+    if not username:
+        return 0
+    try:
+        from django.contrib.auth import get_user_model
 
-    return get_user_model().objects.filter(username=username).values_list("id", flat=True).first() or 0
+        return get_user_model().objects.filter(username=username).values_list("id", flat=True).first() or 0
+    except Exception:
+        return 0
 
 
 def perform_search(

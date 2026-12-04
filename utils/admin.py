@@ -18,6 +18,8 @@ if repconf.mongodb.enabled:
     import pymongo
     from bson.objectid import ObjectId
 
+    from dev_utils.mongo_hooks import rehydrate_analysis_chunks
+
     results_db = pymongo.MongoClient(
         repconf.mongodb.host,
         port=repconf.mongodb.port,
@@ -70,11 +72,14 @@ def remove(task_id):
             # Delete dups too.
             for analysis in analyses:
                 if repconf.mongodb.enabled:
+                    # behavior.processes may be a pointer into analysis_chunks
+                    rehydrate_analysis_chunks(analysis)
                     # Delete calls.
                     for process in analysis.get("behavior", {}).get("processes", []):
                         for call in process["calls"]:
                             results_db.calls.delete_one({"_id": ObjectId(call)})
                     # Delete analysis data.
+                    results_db.analysis_chunks.delete_many({"task_id": int(task_id)})
                     results_db.analysis.delete_one({"_id": ObjectId(analysis["_id"])})
                 elif repconf.elasticsearchdb.enabled:
                     delete_analysis_and_related_calls(analysis["info"]["id"])

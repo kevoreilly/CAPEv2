@@ -344,6 +344,10 @@ enabled = no
 # Show CAPE version and running Git commit hash on the submission page and footer
 enabled = no
 
+[editable_tables]
+# Let users show/hide, reorder and resize table columns; choices are saved in the browser
+enabled = no
+
 [hunt]
 # Proactively discover new emerging campaigns by grouping undetected analyses by shared indicators
 enabled = no

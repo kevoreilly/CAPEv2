@@ -34,9 +34,15 @@ from rest_framework.decorators import api_view, authentication_classes
 
 MONGO_DOCUMENT_TOO_LARGE_ERRORS = ()
 MONGO_OPERATION_FAILURE_ERRORS = ()
+BSON_BINARY = None
+BSON_JSON_UTIL = None
 try:
+    from bson import json_util as _bson_json_util
+    from bson.binary import Binary as _bson_binary
     from pymongo.errors import DocumentTooLarge, OperationFailure
 
+    BSON_BINARY = _bson_binary
+    BSON_JSON_UTIL = _bson_json_util
     MONGO_DOCUMENT_TOO_LARGE_ERRORS = (DocumentTooLarge,)
     MONGO_OPERATION_FAILURE_ERRORS = (OperationFailure,)
 except ImportError:
@@ -258,11 +264,13 @@ def _is_mongo_doc_too_large(exc: Exception) -> bool:
 
 
 def _store_chunked_analysis_field(task_id: int, field_path: str, value):
-    raw = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    dumps = BSON_JSON_UTIL.dumps if BSON_JSON_UTIL is not None else json.dumps
+    raw = dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
-    chunk_size = int(getattr(reporting_cfg.mongodb, "analysis_chunks_bytes", 2 * 1024 * 1024))
+    raw_chunk_size = int(reporting_cfg.mongodb.get("analysis_chunks_bytes", 2 * 1024 * 1024))
+    chunk_size = max(1, min(raw_chunk_size, 15 * 1024 * 1024))
     part_ids = []
-    total = (len(raw) + chunk_size - 1) // chunk_size
+    total = max(1, (len(raw) + chunk_size - 1) // chunk_size)
 
     try:
         for seq in range(total):
@@ -274,7 +282,7 @@ def _store_chunked_analysis_field(task_id: int, field_path: str, value):
                 "total": total,
                 "codec": "json-v1",
                 "sha256": digest,
-                "data": part,
+                "data": BSON_BINARY(part) if BSON_BINARY is not None else part,
             }
             part_ids.append(mongo_insert_one(ANALYSIS_CHUNKS_COLL, part_doc).inserted_id)
     except Exception:
@@ -310,29 +318,33 @@ def _chunked_parent_section(doc_id, field_path: str, value):
 
     parts = field_path.split(".")
     if len(parts) == 1:
-        return field_path, value
+        return field_path, value, False
     projection = {".".join(parts[:i] + [f]): 1 for i in range(1, len(parts)) for f in ("__chunked__", "collection", "parts")}
     node = mongo_find_one("analysis", {"_id": ObjectId(doc_id)}, projection, no_hooks=True) or {}
     for i in range(1, len(parts)):
         node = node.get(parts[i - 1]) if isinstance(node, dict) else None
         if _is_chunk_pointer(node):
             section = _rehydrate_chunk_pointer(node)
+            if not isinstance(section, dict):
+                raise RuntimeError(f"Failed to rehydrate chunked section '{'.'.join(parts[:i])}'")
             parent = section
             for part in parts[i:-1]:
                 parent = parent.setdefault(part, {})
             parent[parts[-1]] = value
-            return ".".join(parts[:i]), section
-    return field_path, value
+            return ".".join(parts[:i]), section, True
+    return field_path, value, False
 
 
 def _safe_update_analysis_field(doc_id, task_id: int, field_path: str, value):
     """$set one analysis field; if that makes the document too large and the field is chunkable,
     store the value in analysis_chunks and $set a pointer to it instead."""
-    field_path, value = _chunked_parent_section(doc_id, field_path, value)
+    field_path, value, was_chunked = _chunked_parent_section(doc_id, field_path, value)
+    chunking_enabled = bool(reporting_cfg.mongodb.get("chunk_large_docs", False))
     first_exc = None
     try:
         mongo_update_one("analysis", {"_id": ObjectId(doc_id)}, {"$set": {field_path: value}})
-        _cleanup_chunk_orphans_for_field(task_id=task_id, field_path=field_path)
+        if was_chunked or chunking_enabled:
+            _cleanup_chunk_orphans_for_field(task_id=task_id, field_path=field_path)
         return
     except Exception as exc:
         first_exc = exc
@@ -340,7 +352,7 @@ def _safe_update_analysis_field(doc_id, task_id: int, field_path: str, value):
             raise
 
     root_field = field_path.split(".")[0]
-    is_chunkable = getattr(reporting_cfg.mongodb, "chunk_large_docs", True) and (
+    is_chunkable = chunking_enabled and (
         field_path in CHUNKABLE_NON_QUERY_FIELDS or root_field in CHUNKABLE_NON_QUERY_FIELDS
     )
     if not is_chunkable:

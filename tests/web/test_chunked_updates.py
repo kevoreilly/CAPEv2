@@ -57,7 +57,23 @@ def test_update_under_plain_target_is_unchanged(mongo):
 def test_top_level_update_skips_the_lookup(mongo, monkeypatch):
     _, writes = mongo
     monkeypatch.setattr(views, "mongo_find_one", lambda *a, **k: pytest.fail("no lookup needed for a root field"), raising=False)
+    monkeypatch.setitem(views.reporting_cfg.mongodb, "chunk_large_docs", False)
 
     views._safe_update_analysis_field(doc_id=DOC_ID, task_id=4242, field_path="CAPE", value={"payloads": []})
 
     assert writes["updates"] == [{"$set": {"CAPE": {"payloads": []}}}]
+    assert writes["deletes"] == []
+
+
+def test_web_chunk_large_docs_defaults_to_false_when_missing(mongo, monkeypatch):
+    from pymongo.errors import DocumentTooLarge
+
+    monkeypatch.setattr(
+        views,
+        "mongo_update_one",
+        lambda *a, **k: (_ for _ in ()).throw(DocumentTooLarge("too large")),
+        raising=False,
+    )
+    monkeypatch.delitem(views.reporting_cfg.mongodb, "chunk_large_docs", raising=False)
+    with pytest.raises(DocumentTooLarge):
+        views._safe_update_analysis_field(doc_id=DOC_ID, task_id=4242, field_path="CAPE", value={"payloads": []})

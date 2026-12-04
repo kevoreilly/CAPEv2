@@ -263,14 +263,20 @@ def _project_chunk_pointers(projection):
     ("network.hosts") returns nothing. Also project the pointer fields under every parent
     path, so the rehydrate hook can rebuild the section; on unchunked data they match nothing.
     """
-    if not isinstance(projection, dict) or any(v != 1 for k, v in projection.items() if k != "_id"):
+    if not isinstance(projection, dict) or not projection or any(v not in (1, True) for k, v in projection.items() if k != "_id"):
         return projection
+    projected_keys = {k for k, v in projection.items() if k != "_id" and v in (1, True)}
     extra = {}
-    for key in projection:
+    for key in projected_keys:
         parts = key.split(".")
         for i in range(1, len(parts)):
+            prefix = ".".join(parts[:i])
+            # Skip if this prefix (or any of its ancestors) is already projected whole,
+            # otherwise MongoDB rejects the projection with a Path collision error.
+            if any(".".join(parts[:j]) in projected_keys for j in range(1, i + 1)):
+                continue
             for field in ("__chunked__", "collection", "parts"):
-                extra[".".join(parts[:i] + [field])] = 1
+                extra[f"{prefix}.{field}"] = 1
     return {**projection, **extra}
 
 

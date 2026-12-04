@@ -4,7 +4,6 @@
 
 import gc
 import hashlib
-import json
 import logging
 from contextlib import suppress
 from lib.cuckoo.common.iocs import dump_iocs
@@ -14,7 +13,7 @@ from modules.reporting.report_doc import ensure_valid_utf8, get_json_document, i
 from lib.cuckoo.common.config import Config
 
 try:
-    from bson import BSON
+    from bson import BSON, json_util
     from bson.binary import Binary
     from pymongo.errors import DocumentTooLarge, InvalidDocument, OperationFailure
 
@@ -70,13 +69,15 @@ CHUNK_SEARCH_PATHS = (
     "CAPE.configs", "CAPE.payloads.cape_type", "CAPE.payloads.die", "CAPE.payloads.extracted_files.cape_type",
     "CAPE.payloads.extracted_files.die", "CAPE.payloads.extracted_files.magika.label",
     "CAPE.payloads.extracted_files.trid", "CAPE.payloads.magika.label", "CAPE.payloads.selfextract",
-    "CAPE.payloads.trid", "behavior.summary.executed_commands", "behavior.summary.files", "behavior.summary.keys",
+    "CAPE.payloads.trid", "behavior.processes.process_id", "behavior.summary.executed_commands",
+    "behavior.summary.files", "behavior.summary.keys",
     "behavior.summary.mutexes", "behavior.summary.resolved_apis", "custom_statistics.extracted",
     "custom_statistics.name", "custom_statistics.time", "detections.family", "dropped.cape_type", "dropped.die",
     "dropped.extracted_files.cape_type", "dropped.extracted_files.die", "dropped.extracted_files.magika.label",
     "dropped.extracted_files.trid", "dropped.magika.label", "dropped.selfextract", "dropped.sha256", "dropped.trid",
     "extracted.sha256", "network.domains.domain", "network.hosts.asn", "network.hosts.asn_name", "network.hosts.ip",
-    "network.http.uri", "network.smtp_ex.dport", "network.smtp_ex.sport", "network.tcp.dport", "network.tcp.sport",
+    "network.http.uri", "network.pcap_sha256", "network.smtp_ex.dport", "network.smtp_ex.sport", "network.tcp.dport",
+    "network.tcp.sport",
     "network.udp.dport", "network.udp.sport", "procdump.cape_type", "procdump.cape_yara.name", "procdump.die",
     "procdump.extracted_files.cape_type", "procdump.extracted_files.die", "procdump.extracted_files.magika.label",
     "procdump.extracted_files.trid", "procdump.magika.label", "procdump.selfextract", "procdump.sha256",
@@ -206,11 +207,12 @@ class MongoDB(Report):
         mongo_delete_many(ANALYSIS_CHUNKS_COLL, query)
 
     def _build_chunk_pointer(self, task_id, dotted_path, value):
-        raw = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        raw = json_util.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         digest = hashlib.sha256(raw).hexdigest()
-        chunk_size = int(self.options.get("analysis_chunks_bytes", 2 * MEGABYTE))
+        raw_chunk_size = int(self.options.get("analysis_chunks_bytes", 2 * MEGABYTE))
+        chunk_size = max(1, min(raw_chunk_size, 15 * MEGABYTE))
         chunk_ids = []
-        total = (len(raw) + chunk_size - 1) // chunk_size
+        total = max(1, (len(raw) + chunk_size - 1) // chunk_size)
         try:
             for seq in range(total):
                 part = raw[seq * chunk_size : (seq + 1) * chunk_size]
@@ -242,6 +244,7 @@ class MongoDB(Report):
         pointer = self._build_chunk_pointer(task_id=task_id, dotted_path=dotted_path, value=value)
         self._set_path(report, dotted_path, with_search_copy(dotted_path, value, pointer))
         self._cleanup_chunk_orphans(task_id=task_id, dotted_path=dotted_path, keep_part_ids=pointer["parts"])
+        return pointer
 
     def _set_analysis_field_with_chunk_fallback(self, obj_id, task_id, field_path, value, info=None):
         # info is included so that mongo hooks (like normalize_files) can get the task_id
@@ -249,14 +252,15 @@ class MongoDB(Report):
         first_exc = None
         try:
             mongo_update_one("analysis", {"_id": obj_id}, {"$set": {field_path: value, **extra}}, bypass_document_validation=True)
-            self._cleanup_chunk_orphans(task_id=task_id, dotted_path=field_path)
+            if self.options.get("chunk_large_docs", False):
+                self._cleanup_chunk_orphans(task_id=task_id, dotted_path=field_path)
             return
         except (InvalidDocument, OperationFailure) as exc:
             first_exc = exc
             if not self._is_doc_too_large(exc):
                 raise
 
-        if not self.options.get("chunk_large_docs", True) or field_path not in CHUNKABLE_NON_QUERY_FIELDS:
+        if not self.options.get("chunk_large_docs", False) or field_path not in CHUNKABLE_NON_QUERY_FIELDS:
             raise first_exc
 
         pointer = self._build_chunk_pointer(task_id=task_id, dotted_path=field_path, value=value)
@@ -279,7 +283,8 @@ class MongoDB(Report):
 
         created = []
         try:
-            while self._bson_size(report) > target_size:
+            current_size = self._bson_size(report)
+            while current_size > target_size:
                 sized = []
                 for path in candidates:
                     value = self._get_path(report, path)
@@ -293,12 +298,12 @@ class MongoDB(Report):
                     log.warning(
                         "Report for task %s is too large (%s bytes), but no chunkable sections remain to be processed.",
                         task_id,
-                        self._bson_size(report),
+                        current_size,
                     )
                     # Keep the chunks: run() can still trim the rest with fix_large_docs.
                     return False
 
-                log.debug("Large report chunking candidates for task %s (current size: %s bytes):", task_id, self._bson_size(report))
+                log.debug("Large report chunking candidates for task %s (current size: %s bytes):", task_id, current_size)
                 for s, p, _ in sorted(sized, key=lambda x: x[0], reverse=True):
                     log.debug("  - %s: %s bytes", p, s)
 
@@ -306,12 +311,12 @@ class MongoDB(Report):
                 log.info("Chunking largest section for task %s: '%s' (%s bytes)", task_id, path, sec_size)
 
                 before_ids = set(created)
-                self._store_chunked_section(report, task_id, path, value)
-                ptr = self._get_path(report, path)
-                created.extend(ptr.get("parts", []))
+                pointer = self._store_chunked_section(report, task_id, path, value)
+                created.extend(pointer.get("parts", []))
                 if set(created) == before_ids:
                     log.error("Failed to chunk section '%s' for task %s, it seems to have produced no parts.", path, task_id)
                     raise CuckooReportError(f"Failed chunking section: {path}")
+                current_size = self._bson_size(report)
 
             mongo_insert_one("analysis", report)
             return True
@@ -378,7 +383,7 @@ class MongoDB(Report):
                         )
                     except (InvalidDocument, OperationFailure) as exc:
                         # "behavior" is not chunkable as a whole; move just its processtree out
-                        if not self._is_doc_too_large(exc) or not self.options.get("chunk_large_docs", True):
+                        if not self._is_doc_too_large(exc) or not self.options.get("chunk_large_docs", False):
                             raise
                         processtree = report[key].get("processtree")
                         if processtree is None:
@@ -493,6 +498,16 @@ class MongoDB(Report):
             # Check for error codes indicating the BSON object was too large
             # (10334 BSONObjectTooLarge) or the maximum nested object depth was
             # exceeded (15 Overflow).
+            if e.code == 10334 and self.options.get("chunk_large_docs", False):
+                log.warning("Got MongoDB OperationFailure (code %d); switching to chunked storage: %s", e.code, e)
+                stored = False
+                try:
+                    stored = self._insert_analysis_non_lossy(report)
+                except Exception as chunk_err:
+                    log.exception("Chunked storage failed for Task %s: %s", report["info"]["id"], chunk_err)
+                if stored:
+                    run_report_hooks(report, task=self.task, stage="post_mongodb")
+                    return
             if e.code in (10334, 15):
                 log.warning("Got MongoDB OperationFailure (code %d); pruning behavior.processtree children", e.code)
                 processtree = report.get("behavior", {}).get("processtree") or []
@@ -516,9 +531,14 @@ class MongoDB(Report):
                 return
 
             stored = False
-            if self.options.get("chunk_large_docs", True):
+            if self.options.get("chunk_large_docs", False):
                 log.warning("Large analysis document detected; switching to chunked storage: %s", e)
-                stored = self._insert_analysis_non_lossy(report)
+                try:
+                    stored = self._insert_analysis_non_lossy(report)
+                except Exception as chunk_err:
+                    if not self.options.get("fix_large_docs"):
+                        raise
+                    log.exception("Chunked storage failed for Task %s; falling back to fix_large_docs: %s", report["info"]["id"], chunk_err)
             if not stored and self.options.get("fix_large_docs"):
                 parent_key, psize = self.debug_dict_size(report)[0]
                 log.warning("Largest parent key: %s (%d MB)", parent_key, int(psize) // MEGABYTE)

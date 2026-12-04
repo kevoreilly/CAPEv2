@@ -1,11 +1,12 @@
+import hashlib
 import itertools
-import json
 import logging
 from contextlib import suppress
 
 from pymongo import UpdateOne, errors
 from pymongo.errors import InvalidDocument, BulkWriteError
 import bson
+from bson import json_util
 
 from dev_utils.mongodb import (
     mongo_bulk_write,
@@ -148,8 +149,25 @@ def _rehydrate_chunk_pointer(pointer):
         return None
     docs = list(mongo_find(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": part_ids}}, {"_id": 1, "seq": 1, "data": 1}, sort=[("seq", 1)]))
     by_id = {d["_id"]: d for d in docs}
-    payload = b"".join(bytes(by_id[_id]["data"]) for _id in part_ids if _id in by_id)
-    return json.loads(payload.decode("utf-8"))
+    missing = [_id for _id in part_ids if _id not in by_id]
+    if missing:
+        log.error(
+            "Missing %d/%d chunk parts for '%s'; skipping rehydration",
+            len(missing),
+            len(part_ids),
+            pointer.get("path", "<unknown>"),
+        )
+        return None
+    payload = b"".join(bytes(by_id[_id]["data"]) for _id in part_ids)
+    expected_sha256 = pointer.get("sha256")
+    if expected_sha256 and hashlib.sha256(payload).hexdigest() != expected_sha256:
+        log.error("Chunk SHA256 mismatch for '%s'; skipping rehydration", pointer.get("path", "<unknown>"))
+        return None
+    try:
+        return json_util.loads(payload.decode("utf-8"))
+    except Exception as exc:
+        log.error("Failed to decode chunked section '%s': %s", pointer.get("path", "<unknown>"), exc)
+        return None
 
 
 def _rehydrate_inplace(node):

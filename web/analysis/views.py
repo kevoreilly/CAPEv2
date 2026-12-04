@@ -3130,6 +3130,10 @@ def report(request, task_id):
                 continue
             existent_tasks[record["info"]["id"]] = record.get("detections")
 
+    # overview/_info.html shows the task owner; only get_analysis_info() set it before, so the badge never rendered here
+    if settings.WEB_AUTHENTICATION and enabledconf.get("display_submitter"):
+        report["info"]["submitter_username"] = _get_username_by_id(report["info"].get("user_id"))
+
     # process log per task if enabled:
     process_log_path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "process.log")
     if web_cfg.general.expose_process_log and path_exists(process_log_path):

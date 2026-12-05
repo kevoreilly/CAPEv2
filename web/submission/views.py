@@ -554,6 +554,8 @@ def index(request, task_id=None, resubmit_hash=None):
 
         task_category, samples = _resolve_submission_target(request)
         list_of_tasks = []
+        if task_category == "dlnexec" and not settings.DLNEXEC:
+            return render(request, "error.html", {"error": "Download and Execute submission is disabled."})
         if task_category in ("url", "dlnexec"):
             if not samples:
                 return render(request, "error.html", {"error": "You specified an invalid URL!"})

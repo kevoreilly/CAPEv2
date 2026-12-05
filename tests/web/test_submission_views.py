@@ -454,4 +454,39 @@ class TestSubmissionViews(SimpleTestCase):
         decoded = urlsafe_b64decode(captured["ctx"]["session_data"].encode()).decode()
         self.assertTrue(decoded.endswith("|worker-win11|10.0.0.9"))
 
+    def test_submission_post_dlnexec_blocked_when_disabled(self):
+        from unittest.mock import patch
+
+        from django.test import override_settings
+
+        with (
+            override_settings(DLNEXEC=False),
+            patch("submission.views.process_new_dlnexec_task") as mock_dlnexec,
+        ):
+            for payload in (
+                {"active_tab": "dlnexec", "dlnexec": "http://169.254.169.254/latest/meta-data/"},
+                {"dlnexec": "http://127.0.0.1/secret"},
+            ):
+                resp = self.client.post("/submit/", data=payload)
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn("Download and Execute submission is disabled.", resp.content.decode())
+            mock_dlnexec.assert_not_called()
+
+    def test_submission_post_dlnexec_allowed_when_enabled(self):
+        from unittest.mock import patch
+
+        from django.test import override_settings
+
+        with (
+            override_settings(DLNEXEC=True),
+            patch("submission.views.process_new_dlnexec_task", return_value=(False, False, False)) as mock_dlnexec,
+        ):
+            resp = self.client.post(
+                "/submit/",
+                data={"active_tab": "dlnexec", "dlnexec": "https://example.com/sample.exe"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            mock_dlnexec.assert_called_once()
+
+
 

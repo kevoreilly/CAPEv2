@@ -12,6 +12,11 @@ authenticator app setup, recovery codes, re-authentication). Without it they ren
     {% endfor %}
 </div>
 {% endif %}
+{% if settings.WEB_MFA %}
+<div class="container" style="max-width: 600px;">
+    {% include "mfa/webauthn/_error_alert.html" %}
+</div>
+{% endif %}
 {% endblock header %}
 
 {% block extra_scripts %}

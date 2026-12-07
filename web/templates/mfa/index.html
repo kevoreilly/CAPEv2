@@ -84,31 +84,29 @@
                 <span class="badge bg-secondary">inactive</span>
             {% endif %}
         </div>
+        {% with total_count=authenticators.recovery_codes.generate_codes|length unused_count=authenticators.recovery_codes.get_unused_codes|length %}
         <div class="card-body text-light">
-            {% with total_count=authenticators.recovery_codes.generate_codes|length unused_count=authenticators.recovery_codes.get_unused_codes|length %}
-                {% if authenticators.recovery_codes %}
-                    <p class="mb-0">
-                        {% blocktranslate count unused_count=unused_count %}There is {{ unused_count }} out of {{ total_count }} recovery codes available.{% plural %}There are {{ unused_count }} out of {{ total_count }} recovery codes available.{% endblocktranslate %}
-                    </p>
-                {% else %}
-                    <p class="mb-0">{% translate "No recovery codes set up." %}</p>
-                {% endif %}
-            {% endwith %}
+            {% if authenticators.recovery_codes %}
+                <p class="mb-0">
+                    {% blocktranslate count unused_count=unused_count %}There is {{ unused_count }} out of {{ total_count }} recovery codes available.{% plural %}There are {{ unused_count }} out of {{ total_count }} recovery codes available.{% endblocktranslate %}
+                </p>
+            {% else %}
+                <p class="mb-0">{% translate "No recovery codes set up." %}</p>
+            {% endif %}
         </div>
         {% if is_mfa_enabled %}
         <div class="card-footer border-secondary bg-transparent d-flex gap-2">
-            {% with total_count=authenticators.recovery_codes.generate_codes|length unused_count=authenticators.recovery_codes.get_unused_codes|length %}
-                {% if authenticators.recovery_codes and unused_count > 0 and not MFA_RECOVERY_CODES_SHOW_ONCE %}
-                    {% url 'mfa_view_recovery_codes' as view_url %}
-                    <a href="{{ view_url }}" class="btn btn-primary">{% translate "View" %}</a>
-                    {% url 'mfa_download_recovery_codes' as download_url %}
-                    <a href="{{ download_url }}" class="btn btn-outline-secondary">{% translate "Download" %}</a>
-                {% endif %}
-            {% endwith %}
+            {% if authenticators.recovery_codes and unused_count > 0 and not MFA_RECOVERY_CODES_SHOW_ONCE %}
+                {% url 'mfa_view_recovery_codes' as view_url %}
+                <a href="{{ view_url }}" class="btn btn-primary">{% translate "View" %}</a>
+                {% url 'mfa_download_recovery_codes' as download_url %}
+                <a href="{{ download_url }}" class="btn btn-outline-secondary">{% translate "Download" %}</a>
+            {% endif %}
             {% url 'mfa_generate_recovery_codes' as generate_url %}
             <a href="{{ generate_url }}" class="btn btn-outline-secondary">{% translate "Generate New Codes" %}</a>
         </div>
         {% endif %}
+        {% endwith %}
     </div>
     {% endif %}
 </div>

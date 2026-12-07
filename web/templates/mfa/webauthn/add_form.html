@@ -55,5 +55,23 @@
     }
 }
     </script>
+    <script>
+    // Pressing Enter in Key Name submits the form natively before webauthn.js populates credential;
+    // route empty-credential submits through the Register Key click handler instead.
+    (function () {
+        var form = document.getElementById("add_webauthn_form");
+        if (!form) {
+            return;
+        }
+        form.addEventListener("submit", function (event) {
+            var cred = document.getElementById("id_credential");
+            var addBtn = document.getElementById("mfa_webauthn_add");
+            if (cred && !cred.value && addBtn) {
+                event.preventDefault();
+                addBtn.click();
+            }
+        });
+    })();
+    </script>
 </div>
 {% endblock %}

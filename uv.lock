@@ -577,7 +577,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "cython", specifier = "==3.0.11" },
     { name = "django", specifier = ">=5.2.17" },
-    { name = "django-allauth", extras = ["mfa"], specifier = ">=65.14.1" },
+    { name = "django-allauth", extras = ["mfa"], specifier = ">=65.15.0" },
     { name = "django-crispy-forms", specifier = "==2.3" },
     { name = "django-csp", specifier = "==3.8" },
     { name = "django-extensions", specifier = "==3.2.3" },

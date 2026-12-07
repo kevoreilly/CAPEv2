@@ -5,6 +5,7 @@ enabled = no
 # uv run --no-sync python manage.py createsuperuser
 # ReCaptcha protected admin login
 captcha = no
+# Legacy django-otp two-factor for Django admin only (independent of mfa below).
 2fa = no
 # Passkey sign-in and per-user two-factor authentication (security keys, authenticator
 # apps, recovery codes) via django-allauth. Users enroll under User > Two-factor authentication.

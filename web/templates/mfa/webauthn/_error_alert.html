@@ -4,15 +4,27 @@
 <div id="webauthn_error" class="alert alert-danger mt-3 d-none" role="alert"></div>
 <script>
 // allauth's webauthn.js only logs failed ceremonies to the console; show them to the user.
-document.addEventListener("allauth.error", function (event) {
-    if (!(event.detail.tags || []).includes("webauthn")) {
+(function () {
+    var box = document.getElementById("webauthn_error");
+    if (!box) {
         return;
     }
-    var exception = event.detail.exception;
-    var box = document.getElementById("webauthn_error");
-    box.textContent = exception && exception.name === "NotAllowedError"
-        ? "{{ webauthn_cancelled|escapejs }}"
-        : "{{ webauthn_failed|escapejs }} " + exception;
-    box.classList.remove("d-none");
-});
+    document.addEventListener("click", function (event) {
+        if (event.target && event.target.closest("#passkey_login, #mfa_webauthn_add, #mfa_webauthn_authenticate, #mfa_webauthn_reauthenticate")) {
+            box.classList.add("d-none");
+            box.textContent = "";
+        }
+    }, true);
+    document.addEventListener("allauth.error", function (event) {
+        var detail = event.detail || {};
+        if (!(detail.tags || []).includes("webauthn")) {
+            return;
+        }
+        var exception = detail.exception;
+        box.textContent = exception && exception.name === "NotAllowedError"
+            ? "{{ webauthn_cancelled|escapejs }}"
+            : "{{ webauthn_failed|escapejs }} " + exception;
+        box.classList.remove("d-none");
+    });
+})();
 </script>

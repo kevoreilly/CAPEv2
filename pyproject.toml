@@ -65,7 +65,7 @@ dependencies = [
     # "ImageHash==4.3.1",
     "LnkParse3==1.5.0",
     "cachetools>=5.5.1",
-    "django-allauth[mfa]>=65.14.1",  # https://django-allauth.readthedocs.io/en/latest/configuration.html
+    "django-allauth[mfa]>=65.15.0",  # https://django-allauth.readthedocs.io/en/latest/configuration.html
     # "socks5man @ git+https://github.com/CAPESandbox/socks5man.git@7b335d027297b67abdf28f38cc7d5d42c9d810b5",
     "binGraph @ https://github.com/CAPESandbox/binGraph/archive/refs/tags/4.0.tar.gz",
     "psycopg[binary]>=3.2.4",

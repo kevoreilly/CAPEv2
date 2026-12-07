@@ -480,6 +480,7 @@ if WEB_MFA:
     INSTALLED_APPS.append("allauth.mfa")
     MFA_PASSKEY_LOGIN_ENABLED = True
     MFA_SUPPORTED_TYPES = ["totp", "webauthn", "recovery_codes"]
+    MFA_TOTP_ISSUER = OTP_TOTP_ISSUER
     MFA_FORMS = {"add_webauthn": "web.mfa_forms.PasswordlessAddWebAuthnForm"}
     # allauth refuses MFA while a user has an unverified email address. Addresses are only
     # verified when email_confirmation is on, so allow it otherwise.

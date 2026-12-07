@@ -43,6 +43,14 @@
                         <i class="fas fa-key me-1"></i> {% trans "Sign In" %}
                     </button>
                 </div>
+                {% if settings.WEB_MFA %}
+                <div class="d-grid mt-2">
+                    <button type="button" id="passkey_login" form="mfa_login" class="btn btn-outline-info text-white">
+                        <i class="fas fa-fingerprint me-1"></i> {% trans "Sign in with a passkey" %}
+                    </button>
+                </div>
+                {% include "mfa/webauthn/_error_alert.html" %}
+                {% endif %}
                 <div class="text-center mt-2">
                     <a href="/accounts/password/reset/" class="text-danger small">{% trans "Forgot password?" %}</a>
                 </div>
@@ -56,3 +64,9 @@
     </div>
 </div>
 {% endblock content %}
+
+{% block extra_scripts %}
+{% if settings.WEB_MFA %}
+    {% include "mfa/webauthn/snippets/login_script.html" %}
+{% endif %}
+{% endblock extra_scripts %}

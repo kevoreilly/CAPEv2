@@ -368,6 +368,7 @@ else:
     }
 
 TWOFA = web_cfg.web_auth.get("2fa", False)
+WEB_MFA = web_cfg.web_auth.get("mfa", False)
 
 NOCAPTCHA = web_cfg.web_auth.get("captcha", False)
 # create your keys here -> https://www.google.com/recaptcha/about/
@@ -390,6 +391,7 @@ AUTHENTICATION_BACKENDS = (
 
 SETTINGS_EXPORT = [
     "WEB_AUTHENTICATION",
+    "WEB_MFA",
     "WEB_OAUTH",
     "ZIPPED_DOWNLOAD_ALL",
     "NETWORK_PROC_MAP",
@@ -473,6 +475,15 @@ SOCIALACCOUNT_LOGIN_ON_GET = True
 # SOCIALACCOUNT_ONLY = True
 # ACCOUNT_SIGNUP_FORM_CLASS = None
 # ACCOUNT_DEFAULT_HTTP_PROTOCOL = "https"
+
+if WEB_MFA:
+    INSTALLED_APPS.append("allauth.mfa")
+    MFA_PASSKEY_LOGIN_ENABLED = True
+    MFA_SUPPORTED_TYPES = ["totp", "webauthn", "recovery_codes"]
+    MFA_FORMS = {"add_webauthn": "web.mfa_forms.PasswordlessAddWebAuthnForm"}
+    # allauth refuses MFA while a user has an unverified email address. Addresses are only
+    # verified when email_confirmation is on, so allow it otherwise.
+    MFA_ALLOW_UNVERIFIED_EMAIL = not web_cfg.registration.get("email_confirmation", False)
 
 #### AllAuth end
 

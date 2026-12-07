@@ -6,6 +6,12 @@ enabled = no
 # ReCaptcha protected admin login
 captcha = no
 2fa = no
+# Passkey sign-in and per-user two-factor authentication (security keys, authenticator
+# apps, recovery codes) via django-allauth. Users enroll under User > Two-factor authentication.
+# WebAuthn needs HTTPS (or localhost). Admin logins then also go through the site login.
+# See docs/book/src/usage/web.rst. After enabling, run from the web folder:
+# uv run --no-sync python manage.py migrate
+mfa = no
 # To enable Oauth check https://django-allauth.readthedocs.io and web/web/settings.py.
 # Allow only SSO for users with a specific email domain. Leave blank to allow any.
 social_auth_email_domain =

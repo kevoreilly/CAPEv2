@@ -1,0 +1,18 @@
+{% load i18n %}
+{% translate "The passkey request was cancelled or timed out." as webauthn_cancelled %}
+{% translate "Passkey error:" as webauthn_failed %}
+<div id="webauthn_error" class="alert alert-danger mt-3 d-none" role="alert"></div>
+<script>
+// allauth's webauthn.js only logs failed ceremonies to the console; show them to the user.
+document.addEventListener("allauth.error", function (event) {
+    if (!(event.detail.tags || []).includes("webauthn")) {
+        return;
+    }
+    var exception = event.detail.exception;
+    var box = document.getElementById("webauthn_error");
+    box.textContent = exception && exception.name === "NotAllowedError"
+        ? "{{ webauthn_cancelled|escapejs }}"
+        : "{{ webauthn_failed|escapejs }} " + exception;
+    box.classList.remove("d-none");
+});
+</script>

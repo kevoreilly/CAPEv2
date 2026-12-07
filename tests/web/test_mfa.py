@@ -124,3 +124,43 @@ def test_mfa_enabled_wires_passkey_login_and_admin(tmp_path):
         assert 'id="webauthn_error"' in html
         """,
     )
+
+
+def test_allauth_mfa_step_uses_the_site_layout(tmp_path):
+    _run_with_web_conf(
+        tmp_path,
+        "[web_auth]\nenabled = yes\nmfa = yes\n[registration]\nemail_confirmation = no\n",
+        """
+        settings.DATABASES["default"]["NAME"] = ":memory:"
+        from django.core.management import call_command
+
+        call_command("migrate", verbosity=0, interactive=False)
+
+        from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret
+        from django.contrib.auth import get_user_model
+        from django.test import Client
+        from django.urls import reverse
+
+        user = get_user_model().objects.create_user("bob", password="unused-pw-123")
+        TOTP.activate(user, generate_totp_secret())
+
+        # A user with a second factor is sent to allauth's own mfa/authenticate.html after the password.
+        client = Client()
+        response = client.post(reverse("account_login"), {"login": "bob", "password": "unused-pw-123"})
+        assert response.status_code == 302
+        assert response["Location"] == reverse("mfa_authenticate")
+        body = client.get(reverse("mfa_authenticate")).content.decode()
+        assert 'name="code"' in body
+        assert "CAPE" in body and 'class="navbar' in body, "allauth page rendered without the site layout"
+        """,
+    )
+
+
+@pytest.mark.django_db
+def test_allauth_pages_without_a_site_template_use_the_site_layout(client, django_user_model):
+    # account/reauthenticate.html comes from allauth itself; CAPE does not override it.
+    client.force_login(django_user_model.objects.create_user("carol", password="unused-pw-123"))
+    response = client.get("/accounts/reauthenticate/")
+    assert response.status_code == 200
+    assert b'class="navbar' in response.content
+    assert b'name="password"' in response.content

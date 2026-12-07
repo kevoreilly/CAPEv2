@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% comment %}
+Layout for the django-allauth pages the site does not override (the two-factor step at sign-in,
+authenticator app setup, recovery codes, re-authentication). Without it they render as bare HTML.
+{% endcomment %}
+{% block header %}
+{{ block.super }}
+{% if messages %}
+<div class="container mt-3" style="max-width: 600px;">
+    {% for m in messages %}
+    <div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags|default:'info' }}{% endif %}">{{ m }}</div>
+    {% endfor %}
+</div>
+{% endif %}
+{% endblock header %}
+
+{% block extra_scripts %}
+{% block extra_body %}{% endblock extra_body %}
+{% endblock extra_scripts %}

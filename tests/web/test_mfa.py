@@ -129,9 +129,13 @@ def test_mfa_enabled_wires_passkey_login_and_admin(tmp_path):
         assert "Security Keys / Passkeys" in body
         assert 'href="/accounts/2fa/"' in body
 
+        # MFA enrollment views require an explicit reauthentication record in allauth >=65.21.
+        reauth_response = client.post(reverse("account_reauthenticate"), {"password": "unused-pw-123"})
+        assert reauth_response.status_code == 302
+
         # Hit the real AddWebAuthnView so MFA_FORMS["add_webauthn"] and fido2 registration are verified end-to-end.
         add_response = client.get(reverse("mfa_add_webauthn"))
-        assert add_response.status_code == 200
+        assert add_response.status_code == 200, (add_response.status_code, add_response.get("Location"))
         add_html = add_response.content.decode()
         assert 'id="id_passwordless" class="form-check-input" checked' in add_html
         assert 'id="webauthn_error"' in add_html
@@ -139,7 +143,7 @@ def test_mfa_enabled_wires_passkey_login_and_admin(tmp_path):
 
         # TOTP activation renders the transparent-background QR SVG inside a white quiet-zone container.
         totp_response = client.get(reverse("mfa_activate_totp"))
-        assert totp_response.status_code == 200
+        assert totp_response.status_code == 200, (totp_response.status_code, totp_response.get("Location"))
         totp_html = totp_response.content.decode()
         assert "data:image/svg+xml;base64," in totp_html
         assert 'class="bg-white p-3 rounded"' in totp_html

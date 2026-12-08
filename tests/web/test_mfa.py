@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = REPO_ROOT / "web"
 
 
-def _run_with_web_conf(tmp_path, web_conf: str, code: str):
+def _run_with_web_conf(tmp_path, web_conf: str, code: str, *, setup: bool = True):
     """Run `code` in a fresh Django process whose web.conf overrides are `web_conf`."""
     custom_dir = tmp_path / "isolated_custom" / "conf"
     custom_dir.mkdir(parents=True, exist_ok=True)
@@ -30,9 +30,9 @@ def _run_with_web_conf(tmp_path, web_conf: str, code: str):
         "import lib.cuckoo.common.config as cfg_mod\n"
         f"cfg_mod.CUSTOM_CONF_DIR = {str(custom_dir)!r}\n"
         "import django\n"
-        "django.setup()\n"
-        "from django.conf import settings\n"
     )
+    if setup:
+        prelude += "django.setup()\nfrom django.conf import settings\n"
     proc = subprocess.run(
         [sys.executable, "-c", prelude + textwrap.dedent(code)],
         cwd=str(WEB_DIR),
@@ -47,6 +47,35 @@ def _run_with_web_conf(tmp_path, web_conf: str, code: str):
 def test_mfa_is_off_by_default():
     assert settings.WEB_MFA is False
     assert "allauth.mfa" not in settings.INSTALLED_APPS
+    assert not hasattr(settings, "TWOFA")
+    assert not hasattr(settings, "OTP_TOTP_ISSUER")
+
+
+def test_legacy_twofa_setting_behavior(tmp_path):
+    # Upgraded web.conf files with legacy `2fa = no` keep starting cleanly.
+    _run_with_web_conf(
+        tmp_path / "disabled",
+        "[web_auth]\n2fa = no\n",
+        """
+        assert not hasattr(settings, "TWOFA")
+        """,
+    )
+    # Legacy `2fa = yes` fails fast instead of silently dropping admin 2FA.
+    _run_with_web_conf(
+        tmp_path / "enabled",
+        "[web_auth]\n2fa = yes\n",
+        """
+        from django.core.exceptions import ImproperlyConfigured
+
+        try:
+            django.setup()
+        except ImproperlyConfigured as exc:
+            assert "mfa = yes" in str(exc), str(exc)
+        else:
+            raise AssertionError("Expected ImproperlyConfigured for [web_auth] 2fa = yes")
+        """,
+        setup=False,
+    )
 
 
 def test_login_page_has_no_passkey_button_when_mfa_is_off(tmp_path):
@@ -99,7 +128,7 @@ def test_mfa_enabled_wires_passkey_login_and_admin(tmp_path):
         assert "allauth.mfa" in settings.INSTALLED_APPS
         assert settings.MFA_PASSKEY_LOGIN_ENABLED is True
         assert settings.MFA_ALLOW_UNVERIFIED_EMAIL is True
-        assert settings.MFA_TOTP_ISSUER == settings.OTP_TOTP_ISSUER
+        assert settings.MFA_TOTP_ISSUER == "CAPE Sandbox"
         errors = [e for e in checks.run_checks() if e.level >= checks.ERROR]
         assert not errors, errors
 
@@ -108,7 +137,7 @@ def test_mfa_enabled_wires_passkey_login_and_admin(tmp_path):
         from django.test import Client
         from django.urls import reverse
 
-        assert get_adapter().get_totp_issuer() == settings.OTP_TOTP_ISSUER
+        assert get_adapter().get_totp_issuer() == "CAPE Sandbox"
 
         client = Client()
         body = client.get(reverse("account_login")).content.decode()

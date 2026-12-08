@@ -2475,7 +2475,7 @@ import django
 from django.conf import settings
 settings.configure(WEB_AUTHENTICATION=False, CUCKOO_PATH=".", COMMENTS=True, ANON_VIEW=False, ALLOW_DL_REPORTS_TO_ALL=False,
     MOLOCH_ENABLED=False, MOLOCH_BASE="", MOLOCH_NODE="", HUNT_ENABLED=False, REPROCESS_TASKS=False, ZIP_PWD=b"infected",
-    TEMP_PATH="/tmp", STATIC_URL="/static/", RATELIMIT_ERROR_MSG="", NOCAPTCHA=True, TWOFA=False,
+    TEMP_PATH="/tmp", STATIC_URL="/static/", RATELIMIT_ERROR_MSG="", NOCAPTCHA=True,
     INSTALLED_APPS=["django.contrib.auth", "django.contrib.contenttypes"],
     DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}})
 django.setup()

@@ -822,6 +822,25 @@ class TestAgent:
         js = r.json()
         assert js["message"] == "Agent has already been pinned to an IP!"
 
+    def test_pinning_token_guards_status(self):
+        token = "a" * 64
+        r = requests.get(f"{BASE_URL}/pinning", headers={"X-CAPE-Auth-Token": token})
+        assert r.status_code == 200
+
+        # Without the task token, or with the wrong one, the status can't be set.
+        r = requests.post(f"{BASE_URL}/status", data={"status": "complete"})
+        assert r.status_code == 403
+        r = requests.post(f"{BASE_URL}/status", data={"status": "complete"}, headers={"X-CAPE-Auth-Token": "b" * 64})
+        assert r.status_code == 403
+        _ = self.confirm_status(str(agent.Status.INIT))
+
+        r = requests.post(f"{BASE_URL}/status", data={"status": "exception"}, headers={"X-CAPE-Auth-Token": token})
+        assert r.status_code == 200
+        _ = self.confirm_status(str(agent.Status.EXCEPTION))
+
+        # The token stays out of the environment that /environ returns and child processes inherit.
+        assert token not in json.dumps(requests.get(f"{BASE_URL}/environ").json())
+
 
 class TestBrowserExtension:
     """Test the /browser_extension handler, which stores the requests logged by the browser extension."""

@@ -7,6 +7,7 @@ import base64
 import contextlib
 import enum
 import errno
+import hmac
 import http.server
 import ipaddress
 import json
@@ -48,7 +49,7 @@ if sys.version_info[:2] < (3, 6):
 #if sys.maxsize > 2**32 and sys.platform == "win32":
 #    sys.exit("You should install python3 x86! not x64")
 
-AGENT_VERSION = "0.27"
+AGENT_VERSION = "0.28"
 AGENT_FEATURES = [
     "execpy",
     "execute",
@@ -615,6 +616,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         request.form = {}
         request.files = {}
         request.method = "GET"
+        request.headers = self.headers
 
         self.httpd.handle(self)
 
@@ -623,6 +625,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         request.form = {}
         request.files = {}
         request.method = "POST"
+        request.headers = self.headers
         if not self.httpd.is_client_allowed(self.path, request.method):
             return
         try:
@@ -917,6 +920,14 @@ class _RequestContext:
         self._local.method = value
 
     @property
+    def headers(self) -> Any:
+        return getattr(self._local, "headers", {})
+
+    @headers.setter
+    def headers(self, value: Any) -> None:
+        self._local.headers = value
+
+    @property
     def in_handle(self) -> bool:
         return bool(getattr(self._local, "in_handle", False))
 
@@ -1104,6 +1115,12 @@ def put_status():
 
     description = request.form.get("description")
     with _STATE_LOCK:
+        # Once the host has provisioned a task token at pinning, only callers holding it (the
+        # analyzer) may set the status, so other in-guest code can't end the analysis early.
+        token = state.get("auth_token")
+        if token and not hmac.compare_digest(request.headers.get("X-CAPE-Auth-Token") or "", token):
+            return json_error(403, "Unauthorized")
+
         # If the new status is terminal, unset the async subprocess so /status reports
         # the final analysis state rather than the child process state.
         if status in TERMINAL_STATUSES:
@@ -1432,6 +1449,11 @@ def do_pinning():
             return json_error(500, "Agent has already been pinned to an IP!")
 
         state["client_ip"] = request.client_ip
+        # Kept in agent memory only: never put it in os.environ, which the analyzer and the
+        # sample inherit and which /environ returns.
+        token = request.headers.get("X-CAPE-Auth-Token")
+        if token:
+            state["auth_token"] = token
     return json_success("Successfully pinned Agent", client_ip=request.client_ip)
 
 

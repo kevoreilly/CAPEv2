@@ -384,6 +384,14 @@ key =
 [script_log_processing]
 enabled = yes
 
+# Report section js_log from the js_console auxiliary module.
+[js_log_processing]
+enabled = no
+# Events kept, earliest first, across all Node.js/Bun/Deno processes.
+max_entries = 5000
+# Bytes of events kept, so the section stays well within MongoDB's 16 MB document limit.
+max_size = 4194304
+
 [html_scraper]
 enabled = no
 

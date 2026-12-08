@@ -2919,6 +2919,7 @@ def report(request, task_id):
             "statistics": 1,
             "shots": 1,
             "debug": 1,
+            "js_log": 1,
             "behavior.summary": 1,
             "network.domains": 1,
             "network.dns": 1,
@@ -3509,6 +3510,13 @@ def file(request, category, task_id, dlfile):
             path = buf
             if not path_exists(path):
                 path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "selfextracted", file_name)
+    elif category == "js_log":
+        # One log per Node.js/Bun/Deno process, named by js_console's interceptor.
+        if not re.fullmatch(r"js_console_\d+_[a-z0-9]+", file_name):
+            return render(request, "error.html", {"error": "Invalid JS log name"})
+        file_name += ".log"
+        path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "aux", "js_console", file_name)
+        cd = "text/plain"
     elif category == "networkzip":
         buf = os.path.join(CUCKOO_ROOT, "storage", "analyses", task_id, "network", file_name)
         path = buf

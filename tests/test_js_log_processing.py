@@ -286,3 +286,34 @@ def test_merge_network_skips_hostile_values(tmp_path, log_dir):
     # The string request_id isn't joined, but its host still counts as contacted.
     assert [d["domain"] for d in network["domains"]] == ["ok.example"]
     assert network["domains"][0]["process_name"] is None
+
+
+def test_merge_network_bounds_what_a_sample_can_add(tmp_path, log_dir, monkeypatch):
+    import modules.processing.js_log_processing as jlp
+
+    monkeypatch.setattr(jlp, "MAX_MERGED", 3)
+    monkeypatch.setattr(jlp, "MAX_HTTP_TEXT", 400)
+    events = [{"ts": "0", "event": "init"}]
+    # Polling one URL takes one entry, so later URLs still get in; the first poll's response is kept.
+    events += [{"ts": "1", "event": "http_request", "request_id": i, "url": "http://poll.example/"} for i in range(50)]
+    events += [{"ts": "1", "event": "http_response", "request_id": 0, "status": 200, "headers": {}}]
+    events += [{"ts": "2", "event": "http_request", "request_id": 100, "url": "http://new.example/"}]
+    # 300 bytes of header: past the text budget, so not added.
+    events += [{"ts": "3", "event": "http_request", "request_id": 101, "url": "http://big.example/", "headers": {"h": "x" * 300}}]
+    _write_log(log_dir, "js_console_" + "9" * 30 + "_x.log", events)
+    results = {"network": {}}
+
+    _run(tmp_path, results, merge_network=True)
+
+    http = results["network"]["http"]
+    assert [h["host"] for h in http] == ["poll.example", "new.example"]
+    # A pid BSON can't store is dropped.
+    assert http[0]["process_id"] is None
+    ex = _run_ex(tmp_path)
+    assert [(h["host"], h["status"]) for h in ex] == [("poll.example", 200), ("new.example", 0)]
+
+
+def _run_ex(tmp_path):
+    results = {"network": {"http_ex": [{"host": "other", "uri": "/"}]}}
+    _run(tmp_path, results, merge_network=True)
+    return [h for h in results["network"]["http_ex"] if h.get("source") == "js_log"]

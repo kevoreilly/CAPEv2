@@ -22,10 +22,12 @@ MAX_DEPTH = 8
 # Distinct event names counted; any others are counted under "_other".
 MAX_EVENT_TYPES = 100
 # Bounds on what merge_network adds to the network section: entries per list, answers per
-# domain, headers per request, and the longest URL or result text read.
+# domain, headers per request, bytes of request and response text, and the longest URL or
+# result text read. The text is stored twice (network.http and *_ex), so 2 MB at most.
 MAX_MERGED = 1000
-MAX_ANSWERS = 32
+MAX_ANSWERS = 8
 MAX_HEADERS = 50
+MAX_HTTP_TEXT = 1024 * 1024
 MAX_STR = 2048
 HOSTNAME = re.compile(r"[a-z0-9_-]{1,63}(?:\.[a-z0-9_-]{1,63}){0,126}")
 IP_TOKEN = re.compile(r"[0-9A-Fa-f:.]{2,45}")
@@ -96,7 +98,9 @@ class _NetworkEvents:
         self.procs = {}  # log name -> process fields
         self.dns = {}  # domain -> {"proc", "answers"}
         self.domains = {}  # domain -> process fields, also from URLs and connections
-        self.http = {}  # (log name, request_id) -> request; request_id restarts in each process
+        self.http = {}  # (host, path) -> its first request, so a polled URL takes one entry
+        self.request_ids = {}  # (log name, request_id) -> (host, path); request_id restarts in each process
+        self.http_text = 0
         self.tcp = {}  # (ip, port) -> process fields
 
     def add(self, log_name, event):
@@ -104,7 +108,8 @@ class _NetworkEvents:
         if kind == "init":
             exec_path = event.get("exec_path")
             name = ntpath.basename(exec_path)[:255] if isinstance(exec_path, str) else None
-            self.procs.setdefault(log_name, {"process_id": int(log_name.split("_")[2]), "process_name": name})
+            pid = int(log_name.split("_")[2])  # digits only, but as many as the sample likes
+            self.procs.setdefault(log_name, {"process_id": pid if pid < 2**32 else None, "process_name": name})
             return
         proc = self.procs.get(log_name, {"process_id": None, "process_name": None})
         if kind == "dns_query":
@@ -124,11 +129,15 @@ class _NetworkEvents:
             self._url(log_name, event, proc)
         elif kind == "http_response":
             request_id = event.get("request_id")
-            request = self.http.get((log_name, request_id)) if isinstance(request_id, int) else None
-            if request is not None:
+            key = self.request_ids.pop((log_name, request_id), None) if isinstance(request_id, int) else None
+            if key:
+                request = self.http[key]
                 request["status"] = _port(event.get("status")) or 0  # 1-65535 covers every status code
-                request["response"] = f"HTTP/1.1 {request['status']} {_text(event.get('status_text', ''), 128)}\r\n"
-                request["response"] += _header_lines(event.get("headers"))
+                response = f"HTTP/1.1 {request['status']} {_text(event.get('status_text', ''), 128)}\r\n"
+                response += _header_lines(event.get("headers"))
+                if self.http_text + len(response) <= MAX_HTTP_TEXT:
+                    request["response"] = response
+                    self.http_text += len(response)
         elif kind in ("tcp_connect", "tcp_endpoints"):
             host = event.get("remote_address") if kind == "tcp_endpoints" else event.get("host")
             port = _port(event.get("remote_port") if kind == "tcp_endpoints" else event.get("port"))
@@ -161,18 +170,24 @@ class _NetworkEvents:
         request_id = event.get("request_id")
         if event.get("event") != "http_request" or parts.scheme not in ("http", "https") or not isinstance(request_id, int):
             return
-        if (log_name, request_id) in self.http or len(self.http) >= MAX_MERGED:
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        key = (host, path)
+        if key in self.http or len(self.http) >= MAX_MERGED:
             return
         method = _text(event.get("method") or "GET", 16).upper()
-        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-        self.http[(log_name, request_id)] = {
+        text = f"{method} {path} HTTP/1.1\r\nHost: {_text(parts.netloc, 255)}\r\n" + _header_lines(event.get("headers"))
+        if self.http_text + len(text) > MAX_HTTP_TEXT:
+            return
+        self.http_text += len(text)
+        self.request_ids[(log_name, request_id)] = key
+        self.http[key] = {
             "host": host,
             "port": port,
             "protocol": "https" if secure else "http",
             "uri": parts._replace(fragment="").geturl(),
             "path": path,
             "method": method,
-            "request": f"{method} {path} HTTP/1.1\r\nHost: {_text(parts.netloc, 255)}\r\n" + _header_lines(event.get("headers")),
+            "request": text,
             **proc,
         }
 

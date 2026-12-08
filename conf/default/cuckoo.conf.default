@@ -304,3 +304,11 @@ azure_account_url =
 azure_credential =
 # Root path when `backend = local` (shared NFS / filesystem mount)
 local_root =
+
+[agent_security]
+# Give each task a random token: the host hands it to the guest agent at pinning and the analyzer
+# reads it from analysis.conf. The agent then accepts status updates only with that token, so
+# other code in the guest can't end the analysis early by posting a final status. The token still
+# sits on the guest's disk, so this raises the bar rather than isolating the analyzer.
+# Agents older than 0.28 ignore the token.
+agent_auth = no

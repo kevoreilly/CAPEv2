@@ -504,7 +504,8 @@ class GuestManager:
         # Pin the Agent to our IP address so that it is not accessible by
         # other Virtual Machines etc.
         if "pinning" in features:
-            self.get("/pinning")
+            token = options.get("token")
+            self.get("/pinning", headers={"X-CAPE-Auth-Token": token} if token else None)
 
         # Obtain the environment variables.
         self.query_environ()

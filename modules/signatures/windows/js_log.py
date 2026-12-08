@@ -12,9 +12,15 @@ NETWORK_RECEIVE = ("http_response", "http_response_body", "tcp_receive", "ws_rec
 
 
 def _events(results):
+    """The first events and, if the log was cut, the last ones, in time order."""
     js_log = results.get("js_log") or {}
-    events = js_log.get("events") if isinstance(js_log, dict) else None
-    return [e for e in events or [] if isinstance(e, dict)]
+    if not isinstance(js_log, dict):
+        return []
+    events = []
+    for key in ("events", "last_events"):
+        if isinstance(js_log.get(key), list):
+            events += js_log[key]
+    return [e for e in events if isinstance(e, dict)]
 
 
 def _command_line(event):

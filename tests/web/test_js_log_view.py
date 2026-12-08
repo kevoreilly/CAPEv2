@@ -56,3 +56,22 @@ class TestJsLogDownload(SimpleTestCase):
         assert ok.status_code == 200
         assert b"".join(ok.streaming_content if ok.streaming else [ok.content]) == b'{"event": "init"}\n'
         assert b"Invalid JS log name" in bad.content
+
+
+def test_js_log_panel_renders_counts_and_last_events():
+    from django.template.loader import render_to_string
+
+    js_log = {
+        "processes": [{"pid": 1, "log": "js_console_1_a", "runtime": "node", "argv": ["node", "x.js"]}],
+        "events": [{"ts": "T1", "pid": 1, "event": "console", "message": "first"}],
+        "last_events": [{"ts": "T9", "pid": 1, "event": "items", "message": "<last>"}],
+        "event_counts": [{"event": "items", "count": 3}, {"event": "console", "count": 1}],
+        "buffers": [],
+        "total_events": 4,
+        "truncated": True,
+    }
+    html = render_to_string("analysis/overview/_js_log.html", {"analysis": {"info": {"id": 5}, "js_log": js_log}})
+
+    assert "items: 3" in html and "console: 1" in html
+    assert "the last 1" in html
+    assert "&lt;last&gt;" in html

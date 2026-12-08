@@ -129,7 +129,8 @@ The following is a list of the existing packages in alphabetical order:
         ``Deno.connect``), WebSocket and ``socket.io`` traffic, child processes (``child_process``, ``Bun.spawn``,
         ``Deno.Command``), file writes and console output. The report shows them in the JS Log panel of the overview, the
         ``js_spawns_process``, ``js_download_execute`` and ``js_eval_large_code`` signatures read them, and large or binary
-        payloads are saved as dropped files. The interceptor removes ``NODE_OPTIONS`` and ``BUN_OPTIONS`` from the script's
+        payloads are saved as dropped files. Past the ``max_entries``/``max_size`` caps in ``[js_log_processing]``, the
+        report keeps the first events, the last ``tail_entries`` and a count per event type. The interceptor removes ``NODE_OPTIONS`` and ``BUN_OPTIONS`` from the script's
         environment and adds them back for every child process it sees started. Task options for the ``js_console`` module:
 
             * ``js_timer_max_ms``: cut ``setTimeout``/``setInterval`` delays longer than this many milliseconds, to get past sleeps. ``0`` leaves timers alone. Default: ``1000``.

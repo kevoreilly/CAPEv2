@@ -85,20 +85,49 @@ def test_logs_merge_in_time_order_and_link_buffers(tmp_path, log_dir):
     assert result["truncated"] is False
 
 
-# max_size 280: the first init (about 85 bytes) and two console events (80 each) fit.
-@pytest.mark.parametrize("options", [{"max_entries": "2"}, {"max_size": "280"}])
-def test_caps_keep_earliest_events_and_every_process(tmp_path, log_dir, options):
+def _loop_logs(log_dir):
     events = [{"ts": "2026-01-01T00:00:00.000Z", "pid": 1, "event": "init"}]
-    events += [{"ts": f"2026-01-01T00:00:0{i}.000Z", "pid": 1, "event": "console", "message": str(i)} for i in range(1, 6)]
+    events += [{"ts": f"2026-01-01T00:00:0{i}.000Z", "pid": 1, "event": "console", "message": str(i)} for i in range(1, 8)]
     _write_log(log_dir, "js_console_1_a.log", events)
     _write_log(log_dir, "js_console_2_b.log", [{"ts": "2026-01-01T00:00:09.000Z", "pid": 2, "event": "init"}])
 
+
+# Each console event is 80 bytes and the first init 85. max_size 800: 600 for the first events,
+# so the entry cap applies; 200 for the last, which holds two.
+@pytest.mark.parametrize(
+    "options, first, last",
+    [
+        ({"max_entries": "2", "max_size": "800"}, ["1", "2"], ["6", "7"]),
+        ({"max_entries": "2", "max_size": "800", "tail_entries": "1"}, ["1", "2"], ["7"]),
+        ({"max_entries": "2", "tail_entries": "0"}, ["1", "2"], []),
+        # Without an entry cap, 360 bytes: 270 for the first events (the init and two), 90 for one last.
+        ({"max_size": "360"}, ["1", "2"], ["7"]),
+    ],
+)
+def test_caps_keep_first_and_last_events_and_every_process(tmp_path, log_dir, options, first, last):
+    _loop_logs(log_dir)
+
     result = _run(tmp_path, **options)
 
-    assert [e["message"] for e in result["events"]] == ["1", "2"]
+    assert [e["message"] for e in result["events"]] == first
+    assert [e["message"] for e in result["last_events"]] == last
     assert [p["pid"] for p in result["processes"]] == [1, 2]
-    assert result["total_events"] == 7
+    assert result["event_counts"] == [{"event": "console", "count": 7}]
+    assert result["total_events"] == 9
     assert result["truncated"] is True
+
+
+def test_event_counts_cap_distinct_names(tmp_path, log_dir):
+    events = [{"ts": "0", "pid": 1, "event": "init"}]
+    events += [{"ts": "1", "pid": 1, "event": f"e{i}"} for i in range(150)]
+    events += [{"ts": "2", "pid": 1, "event": "$x.y"}]
+    _write_log(log_dir, "js_console_1_a.log", events)
+
+    counts = {c["event"]: c["count"] for c in _run(tmp_path)["event_counts"]}
+
+    assert len(counts) == 101
+    assert counts["_other"] == 51
+    assert "e0" in counts and "e99" in counts and "e100" not in counts
 
 
 def test_hostile_logs_are_contained(tmp_path, log_dir):

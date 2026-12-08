@@ -391,6 +391,9 @@ enabled = no
 max_entries = 5000
 # Bytes of events kept, so the section stays well within MongoDB's 16 MB document limit.
 max_size = 4194304
+# Once the caps are hit, also keep up to this many of the last events (within a quarter of
+# max_size, taken from it). 0 keeps only the earliest. Counts per event type are always kept.
+tail_entries = 500
 
 [html_scraper]
 enabled = no

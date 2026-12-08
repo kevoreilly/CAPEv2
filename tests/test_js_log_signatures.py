@@ -45,3 +45,14 @@ def test_eval_large_code_and_hostile_fields():
     )
     for cls in (JsSpawnsProcess, JsDownloadExecute, JsEvalLargeCode):
         cls(hostile).run()
+
+
+def test_signatures_see_last_events_of_a_cut_log():
+    results = {
+        "js_log": {
+            "events": [{"pid": 1, "event": "http_response", "status": 200}, {"pid": 1, "event": "file_write", "path": "a.exe"}],
+            "last_events": [{"pid": 1, "event": "process_spawn", "command": "a.exe", "args": []}],
+        }
+    }
+    assert JsDownloadExecute(results).run() is True
+    assert JsSpawnsProcess(results).run() is True

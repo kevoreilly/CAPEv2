@@ -405,6 +405,14 @@ rps = 1/s
 rpm = 4/m
 mcp = no
 
+# Retrieve the js_log section (Node.js/Bun/Deno activity from the js_console module) of a task
+[taskjslog]
+enabled = no
+auth_only = yes
+rps = 1/s
+rpm = 4/m
+mcp = no
+
 # Configure the ability to download CAPE procdump files.
 [procdumpfiles]
 enabled = no

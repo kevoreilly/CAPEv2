@@ -3025,6 +3025,43 @@ def tasks_config(request, task_id, cape_name=False):
 
 
 @csrf_exempt
+@api_view(["GET"])
+def tasks_jslog(request, task_id):
+    """The js_log section of a task; ?event=<name> keeps only events of that type."""
+    if not apiconf.taskjslog.get("enabled"):
+        return Response({"error": True, "error_value": "JS log API is disabled"})
+    check = validate_task(task_id)
+    if check["error"]:
+        return Response(check)
+
+    if check.get("tlp", "") in ("red", "Red"):
+        return Response({"error": True, "error_value": "Task has a TLP of RED"})
+
+    rtid = check.get("rtid", 0)
+    if rtid:
+        task_id = rtid
+
+    buf = {}
+    if repconf.mongodb.get("enabled"):
+        buf = mongo_find_one("analysis", {"info.id": int(task_id)}, {"js_log": 1}, sort=[("_id", -1)])
+    if repconf.jsondump.get("enabled") and not (buf or {}).get("js_log"):
+        jfile = os.path.join(CUCKOO_ROOT, "storage", "analyses", "%s" % task_id, "reports", "report.json")
+        if os.path.normpath(jfile).startswith(ANALYSIS_BASE_PATH) and path_exists(jfile):
+            with open(jfile, "r") as jdata:
+                buf = json.load(jdata)
+
+    js_log = (buf or {}).get("js_log")
+    if not isinstance(js_log, dict) or not js_log:
+        return Response({"error": True, "error_value": "JS log for task {} does not exist.".format(task_id)})
+
+    event = request.query_params.get("event")
+    if event:
+        for key in ("events", "last_events"):
+            js_log[key] = [e for e in js_log.get(key) or [] if isinstance(e, dict) and e.get("event") == event]
+    return Response({"error": False, "js_log": js_log})
+
+
+@csrf_exempt
 @api_view(["POST"])
 # should be securized by checking category, this is just an example how easy to extend webgui with external tools
 def post_processing(request, category, task_id):

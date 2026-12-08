@@ -75,3 +75,44 @@ def test_js_log_panel_renders_counts_and_last_events():
     assert "items: 3" in html and "console: 1" in html
     assert "the last 1" in html
     assert "&lt;last&gt;" in html
+
+
+@pytest.mark.usefixtures("db", "tmp_cuckoo_root")
+class TestJsLogApi(SimpleTestCase):
+    js_log = {
+        "events": [{"event": "console"}, {"event": "http_request", "url": "http://a/"}],
+        "last_events": [{"event": "http_request", "url": "http://b/"}, "junk"],
+    }
+
+    def test_disabled_by_default(self):
+        resp = self.client.get("/apiv2/tasks/get/jslog/1/")
+        assert resp.json() == {"error": True, "error_value": "JS log API is disabled"}
+
+    def test_reads_only_js_log_from_mongo_and_filters_by_event(self):
+        with (
+            patch.dict("apiv2.views.apiconf.taskjslog", {"enabled": True}),
+            patch.dict("apiv2.views.repconf.mongodb", {"enabled": True}),
+            patch.dict("apiv2.views.repconf.jsondump", {"enabled": False}),
+            patch("apiv2.views.validate_task", return_value={"error": False}),
+            patch("apiv2.views.mongo_find_one", return_value={"js_log": dict(self.js_log)}, create=True) as find,
+        ):
+            resp = self.client.get("/apiv2/tasks/get/jslog/1/?event=http_request")
+            assert find.call_args.args[2] == {"js_log": 1}
+            body = resp.json()
+            assert body["error"] is False
+            assert [e["url"] for e in body["js_log"]["events"] + body["js_log"]["last_events"]] == ["http://a/", "http://b/"]
+
+            find.return_value = {}
+            assert self.client.get("/apiv2/tasks/get/jslog/1/").json()["error"] is True
+
+
+def test_network_http_marks_js_log_entries():
+    from django.template.loader import render_to_string
+
+    entry = {"protocol": "https", "host": "evil.example", "uri": "/gate", "request": "GET /gate HTTP/1.1", "source": "js_log"}
+    html = render_to_string("analysis/network/_http.html", {"network": {"http_ex": [], "https_ex": [entry]}, "id": 1})
+    assert "https://evil.example/gate" in html and ">js</span>" in html
+    html = render_to_string(
+        "analysis/network/_http.html", {"network": {"http": [{"uri": "http://a/", "source": "js_log"}]}, "id": 1}
+    )
+    assert ">js</span>" in html

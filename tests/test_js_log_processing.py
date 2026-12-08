@@ -15,8 +15,8 @@ def _write_log(directory, name, events, extra=""):
         f.write(extra)
 
 
-def _run(tmp_path, **options):
-    module = JsLogProcessing()
+def _run(tmp_path, results=None, **options):
+    module = JsLogProcessing(results)
     module.set_path(str(tmp_path))
     module.set_options(options)
     return module.run()
@@ -163,3 +163,126 @@ def test_hostile_logs_are_contained(tmp_path, log_dir):
     assert event["n"] == str(2**70)
     assert result["buffers"] == []
     assert result["malformed_lines"] == 1
+
+
+def _network_logs(log_dir):
+    """Two processes; request_id 1 in each, the second process's request answered."""
+    init = {"event": "init", "exec_path": r"C:\node\node.exe"}
+    _write_log(
+        log_dir,
+        "js_console_10_a.log",
+        [
+            {"ts": "1", **init},
+            {"ts": "2", "event": "dns_query", "host": "Evil.Example."},
+            {
+                "ts": "3",
+                "event": "dns_result",
+                "host": "evil.example",
+                "result": {"text": '[[{"address":"203.0.113.5","family":4}]]'},
+            },
+            {
+                "ts": "4",
+                "event": "http_request",
+                "request_id": 1,
+                "method": "post",
+                "url": "https://evil.example/gate?x=1#frag",
+                "headers": {"user-agent": "a\r\nX-Injected: 1"},
+            },
+            {"ts": "5", "event": "tcp_endpoints", "remote_address": "203.0.113.5", "remote_port": 443},
+            {"ts": "6", "event": "http_request", "request_id": 2, "url": "http://seen.example/known"},
+            {"ts": "7", "event": "ws_connect", "url": "wss://ws.example:8443/s"},
+        ],
+    )
+    _write_log(
+        log_dir,
+        "js_console_11_b.log",
+        [
+            {"ts": "1", "event": "init", "exec_path": r"C:\bun\bun.exe"},
+            {"ts": "8", "event": "http_request", "request_id": 1, "url": "http://198.51.100.7:8080/p"},
+            {"ts": "9", "event": "http_response", "request_id": 1, "status": 200, "status_text": "OK", "headers": {"server": "x"}},
+            {"ts": "9", "event": "tcp_connect", "host": "198.51.100.9", "port": "25"},
+        ],
+    )
+
+
+def _pcap_network():
+    return {
+        "dns": [{"request": "known.example", "answers": []}],
+        "domains": [{"domain": "known.example", "ip": "192.0.2.1"}, {"domain": "seen.example", "ip": "192.0.2.2"}],
+        "http": [{"host": "seen.example", "uri": "http://seen.example/known", "path": "/known"}],
+        "http_ex": [{"host": "seen.example", "uri": "/known", "protocol": "http"}],
+        "tcp": [{"dst": "203.0.113.5", "dport": 443}],
+    }
+
+
+def test_merge_network_is_off_by_default(tmp_path, log_dir):
+    _network_logs(log_dir)
+    results = {"network": _pcap_network()}
+    _run(tmp_path, results)
+    assert results["network"] == _pcap_network()
+    # No PCAP, no network section to add to.
+    results = {}
+    _run(tmp_path, results, merge_network=True)
+    assert results == {}
+
+
+def test_merge_network_adds_what_the_pcap_lacks(tmp_path, log_dir):
+    _network_logs(log_dir)
+    results = {"network": _pcap_network()}
+
+    # The caps on js_log don't limit what is merged.
+    _run(tmp_path, results, merge_network=True, max_entries=1)
+    network = results["network"]
+
+    js = {key: [e for e in network[key] if e.get("source") == "js_log"] for key in network}
+    assert js["dns"] == [
+        {
+            "request": "evil.example",
+            "type": "A",
+            "answers": [{"type": "A", "data": "203.0.113.5"}],
+            "source": "js_log",
+            "process_id": 10,
+            "process_name": "node.exe",
+        }
+    ]
+    assert [(d["domain"], d["ip"]) for d in js["domains"]] == [("evil.example", "203.0.113.5"), ("ws.example", "")]
+    assert [(h["uri"], h["method"], h["process_id"]) for h in js["http"]] == [
+        ("https://evil.example/gate?x=1", "POST", 10),
+        ("http://198.51.100.7:8080/p", "GET", 11),
+    ]
+    # A header value can't add lines of its own.
+    assert js["http"][0]["data"] == "POST /gate?x=1 HTTP/1.1\r\nHost: evil.example\r\nuser-agent: a X-Injected: 1\r\n"
+    # The PCAP has *_ex lists, so the page shows those: the requests go there too, with the response
+    # of the request with the same id in the same process only.
+    (https,) = js["https_ex"]
+    assert (https["host"], https["uri"], https["status"], https["response"]) == ("evil.example", "/gate?x=1", 0, "")
+    (http,) = js["http_ex"]
+    assert (http["host"], http["dport"], http["status"]) == ("198.51.100.7", 8080, 200)
+    assert http["response"] == "HTTP/1.1 200 OK\r\nserver: x\r\n"
+    assert sorted((t["dst"], t["dport"]) for t in js["tcp"]) == [("198.51.100.7", 8080), ("198.51.100.9", 25)]
+
+
+def test_merge_network_skips_hostile_values(tmp_path, log_dir):
+    _write_log(
+        log_dir,
+        "js_console_5_x.log",
+        [
+            {"ts": "1", "event": "init", "exec_path": {"not": "a str"}},
+            {"ts": "2", "event": "dns_query", "host": "a" * 300},
+            {"ts": "2", "event": "dns_query", "host": "bad host/../x"},
+            {"ts": "2", "event": "dns_query", "host": "10.0.0.1"},
+            {"ts": "3", "event": "http_request", "request_id": "1", "url": "http://ok.example/"},
+            {"ts": "3", "event": "http_request", "request_id": 2, "url": "http://bad.example:99999/"},
+            {"ts": "3", "event": "http_request", "request_id": 3, "url": ["x"]},
+            {"ts": "4", "event": "tcp_connect", "host": "999.1.1.1", "port": 80},
+            {"ts": "4", "event": "tcp_endpoints", "remote_address": "192.0.2.9", "remote_port": "70000"},
+            {"ts": "5", "event": "http_response", "request_id": [1], "status": 200},
+        ],
+    )
+    results = {"network": {}}
+    _run(tmp_path, results, merge_network=True)
+    network = results["network"]
+    assert "dns" not in network and "http" not in network and "tcp" not in network
+    # The string request_id isn't joined, but its host still counts as contacted.
+    assert [d["domain"] for d in network["domains"]] == ["ok.example"]
+    assert network["domains"][0]["process_name"] is None

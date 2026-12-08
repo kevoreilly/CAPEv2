@@ -130,7 +130,10 @@ The following is a list of the existing packages in alphabetical order:
         ``Deno.Command``), file writes and console output. The report shows them in the JS Log panel of the overview, the
         ``js_spawns_process``, ``js_download_execute`` and ``js_eval_large_code`` signatures read them, and large or binary
         payloads are saved as dropped files. Past the ``max_entries``/``max_size`` caps in ``[js_log_processing]``, the
-        report keeps the first events, the last ``tail_entries`` and a count per event type. The interceptor removes ``NODE_OPTIONS`` and ``BUN_OPTIONS`` from the script's
+        report keeps the first events, the last ``tail_entries`` and a count per event type. With ``merge_network = yes``
+        there, the DNS lookups, HTTP(S) requests and TCP connections the scripts made are added to the network section
+        (marked ``js``) when the PCAP doesn't already have them. ``/apiv2/tasks/get/jslog/<task_id>/`` returns the section,
+        once ``[taskjslog]`` is enabled in ``api.conf``. The interceptor removes ``NODE_OPTIONS`` and ``BUN_OPTIONS`` from the script's
         environment and adds them back for every child process it sees started. Task options for the ``js_console`` module:
 
             * ``js_timer_max_ms``: cut ``setTimeout``/``setInterval`` delays longer than this many milliseconds, to get past sleeps. ``0`` leaves timers alone. Default: ``1000``.

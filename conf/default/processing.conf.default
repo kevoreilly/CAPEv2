@@ -394,6 +394,11 @@ max_size = 4194304
 # Once the caps are hit, also keep up to this many of the last events (within a quarter of
 # max_size, taken from it). 0 keeps only the earliest. Counts per event type are always kept.
 tail_entries = 500
+# Add the DNS lookups, HTTP(S) requests (without bodies) and TCP connections the scripts logged,
+# when not already there from the PCAP, to the network section, marked source js_log. HTTPS
+# requests made with fetch/https are otherwise only seen encrypted. The log is written in the
+# guest, so a sample can forge these entries.
+merge_network = no
 
 [html_scraper]
 enabled = no

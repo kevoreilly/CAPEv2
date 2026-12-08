@@ -20,6 +20,12 @@ if settings.TWOFA:
 
     admin.site.__class__ = OTPAdminSite
 
+if settings.WEB_MFA:
+    from allauth.account.decorators import secure_admin_login
+
+    # Send admin logins through allauth so the second factor applies there too.
+    admin.site.login = secure_admin_login(admin.site.login)
+
 admin.site.site_header = "CAPE Administration"
 admin.site.site_title = "CAPE Administration"
 

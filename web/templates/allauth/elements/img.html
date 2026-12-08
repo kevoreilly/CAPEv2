@@ -1,0 +1,3 @@
+<img src="{{ attrs.src }}"
+     {% if attrs.alt %}alt="{{ attrs.alt }}"{% endif %}{% if attrs.tags and "qr" in attrs.tags %}
+     class="bg-white p-3 rounded"{% endif %}>

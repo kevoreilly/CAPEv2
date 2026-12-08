@@ -15,11 +15,6 @@ if settings.NOCAPTCHA:
 else:
     from django.contrib import admin
 
-if settings.TWOFA:
-    from django_otp.admin import OTPAdminSite
-
-    admin.site.__class__ = OTPAdminSite
-
 if settings.WEB_MFA:
     from allauth.account.decorators import secure_admin_login
 

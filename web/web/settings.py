@@ -235,14 +235,11 @@ MIDDLEWARE = [
     "web.headers.CuckooHeaders",
     #'web.middleware.ExceptionMiddleware',
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    # 'django_otp.middleware.OTPMiddleware',
     # in case you want custom auth, place logic in web/web/middleware/custom_auth.py
     # "web.middleware.CustomAuth",
     "web.middleware.DBTransactionMiddleware",
     "allauth.account.middleware.AccountMiddleware",
 ]
-
-OTP_TOTP_ISSUER = "CAPE Sandbox"
 
 # Header/protection related
 X_FRAME_OPTIONS = "DENY"
@@ -272,8 +269,6 @@ INSTALLED_APPS = [
     "apiv2",
     "users",
     "django_extensions",
-    # 'django_otp',
-    # 'django_otp.plugins.otp_totp',
     # allauth
     "django.contrib.sites",
     "allauth",
@@ -367,7 +362,11 @@ else:
         "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     }
 
-TWOFA = web_cfg.web_auth.get("2fa", False)
+if web_cfg.web_auth.get("2fa", False):
+    raise ImproperlyConfigured(
+        "[web_auth] 2fa (django-otp) has been removed; use [web_auth] mfa = yes instead. Check conf/web.conf."
+    )
+
 WEB_MFA = web_cfg.web_auth.get("mfa", False)
 
 NOCAPTCHA = web_cfg.web_auth.get("captcha", False)
@@ -480,7 +479,7 @@ if WEB_MFA:
     INSTALLED_APPS.append("allauth.mfa")
     MFA_PASSKEY_LOGIN_ENABLED = True
     MFA_SUPPORTED_TYPES = ["totp", "webauthn", "recovery_codes"]
-    MFA_TOTP_ISSUER = OTP_TOTP_ISSUER
+    MFA_TOTP_ISSUER = "CAPE Sandbox"
     MFA_FORMS = {"add_webauthn": "web.mfa_forms.PasswordlessAddWebAuthnForm"}
     # allauth refuses MFA while a user has an unverified email address. Addresses are only
     # verified when email_confirmation is on, so allow it otherwise.

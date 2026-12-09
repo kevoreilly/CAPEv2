@@ -21,7 +21,8 @@ def mongo(monkeypatch):
     def find_one(coll, query, projection, **kwargs):
         # MongoDB returns the requested pointer fields of a chunked target, and nothing for a plain one
         target = stored["target"]
-        return {"target": {k: target[k] for k in ("__chunked__", "collection", "parts") if k in target}}
+        requested = {k.split(".", 1)[1] for k in projection if k.startswith("target.")}
+        return {"target": {k: target[k] for k in requested if k in target}}
 
     raw = json.dumps(TARGET).encode()
     # views binds these only when mongodb is enabled in reporting.conf
@@ -77,3 +78,18 @@ def test_web_chunk_large_docs_defaults_to_false_when_missing(mongo, monkeypatch)
     monkeypatch.delitem(views.reporting_cfg.mongodb, "chunk_large_docs", raising=False)
     with pytest.raises(DocumentTooLarge):
         views._safe_update_analysis_field(doc_id=DOC_ID, task_id=4242, field_path="CAPE", value={"payloads": []})
+
+
+def test_update_under_chunked_target_verifies_pointer_sha256(mongo):
+    stored, writes = mongo
+    stored["target"] = {
+        "__chunked__": True,
+        "collection": "analysis_chunks",
+        "parts": [10],
+        "path": "target",
+        "sha256": "0" * 64,
+    }
+
+    with pytest.raises(RuntimeError, match="Failed to rehydrate chunked section 'target'"):
+        views._safe_update_analysis_field(doc_id=DOC_ID, task_id=4242, field_path="target.file.wildfire", value="malware")
+    assert writes["updates"] == []

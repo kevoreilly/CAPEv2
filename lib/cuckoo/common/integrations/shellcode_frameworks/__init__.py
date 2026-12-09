@@ -51,7 +51,13 @@ def _discover(package):
             continue
         name, identify = getattr(mod, "NAME", None), getattr(mod, "identify", None)
         priority = getattr(mod, "PRIORITY", DEFAULT_PRIORITY)
-        if not isinstance(name, str) or not name.strip() or not callable(identify) or not isinstance(priority, int):
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not callable(identify)
+            or not isinstance(priority, int)
+            or isinstance(priority, bool)
+        ):
             log.error("shellcode framework %s not loaded: needs NAME (str), identify(data) and an int PRIORITY", module)
             continue
         family = getattr(mod, "FAMILY", None) or name
@@ -106,6 +112,7 @@ def _normalise(fw, res):
     for key, default in (("evidence", list), ("details", dict), ("regions", list), ("iocs", dict)):
         if not isinstance(res.get(key), default):
             res[key] = default()
+    res["regions"] = [region for region in res["regions"] if isinstance(region, dict)]
     for region in res["regions"]:
         region.setdefault("framework", fw.name)
         for key in ("status", "source", "result_type", "result"):

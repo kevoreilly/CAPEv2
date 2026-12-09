@@ -131,7 +131,7 @@ The following is a list of the existing packages in alphabetical order:
         ``Deno.Command``, ``Deno.run``), file writes and console output. Worker threads (Deno: not ones given a relative path) and
         ``deno run``/``deno eval`` children started by a script are covered as well (a Deno child only if it has all
         permissions, e.g. ``-A``; a restricted one is left alone so it isn't stopped at a permission prompt). The report shows them in the JS Log panel of the overview, the
-        ``js_spawns_process``, ``js_download_execute``, ``js_eval_large_code``, ``js_eval_downloaded_code``, ``js_persistence``, ``js_lolbin_spawn``, ``js_discovery``, ``js_credential_access``, ``js_exfil_channel``, ``js_self_delete`` and ``js_raw_tcp`` signatures read them, and large or binary
+        ``js_*`` signatures of the community repository (``modules/signatures/windows/js_log.py``) read them, and large or binary
         payloads are saved as dropped files. Past the ``max_entries``/``max_size`` caps in ``[js_log_processing]``, the
         report keeps the first events, the last ``tail_entries`` and a count per event type. With ``merge_network = yes``
         there, the DNS lookups, HTTP(S) requests and TCP connections the scripts made are added to the network section

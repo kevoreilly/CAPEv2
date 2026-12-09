@@ -122,6 +122,7 @@ The following is a list of the existing packages in alphabetical order:
     * ``nodejs``: used to run and analyze **JavaScript files** (``.js``, ``.mjs``, ``.cjs``) via ``node.exe``.
 
         *NB*: Uses an installed Node.js, or a portable one from a Windows zip of Node.js stored as ``analyzer/windows/extras/nodejs.zip``.
+        See :doc:`../installation/guest/requirements` for preparing the guest (runtimes and the npm packages samples expect).
 
         With ``js_console = yes`` in ``auxiliary.conf`` and ``[js_log_processing]`` enabled in ``processing.conf``, every Node.js,
         Bun and Deno process in the analysis loads an interceptor that logs HTTP requests and responses (``http``, ``https``,

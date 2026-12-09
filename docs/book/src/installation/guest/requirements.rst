@@ -61,6 +61,53 @@ non-recursive extraction with this package.
 The ``rar`` package has its own Python dependency. See :doc:`../../usage/packages`
 for its prerequisites and the other archive package options.
 
+JavaScript runtimes (Node.js, Bun, Deno)
+========================================
+
+The ``nodejs``, ``bun`` and ``deno`` packages run the sample with ``node.exe``,
+``bun.exe`` or ``deno.exe``, so the guest needs each runtime you want to analyze
+with. Either put a Windows zip of it in ``analyzer/windows/extras/`` on the host
+(``nodejs.zip``, ``bun.zip``, ``deno.zip``; it is extracted in the guest on every
+such task and adds its size to every analysis upload), or, better for regular
+use, install it in the guest image in one of the places the packages look:
+
+* Node.js (an LTS release): ``%ProgramFiles%\nodejs\node.exe``.
+* Bun: ``%USERPROFILE%\.bun\bin\bun.exe``, ``%ProgramFiles%\Bun\bun.exe`` or ``C:\bun\bun.exe``.
+* Deno 2.4 or later (``js_console`` loads its interceptor with ``--preload``):
+  ``%USERPROFILE%\.deno\bin\deno.exe``, ``%ProgramFiles%\Deno\bin\deno.exe`` or ``C:\deno\deno.exe``.
+  Set the system environment variable ``DENO_NO_UPDATE_CHECK=1``, so it doesn't
+  check online for a newer release while a sample runs.
+
+JavaScript malware usually ``require``\ s or ``import``\ s npm packages and stops at
+the first one that is missing, so a sample that ran on its author's machine may do
+nothing in the guest. Install the packages it is likely to need before saving the
+snapshot, into ``C:\node_modules``::
+
+    > cd C:\
+    > npm install axios node-fetch@2 request got@11 superagent needle undici form-data ws socket.io-client https-proxy-agent socks-proxy-agent basic-ftp nodemailer ssh2 node-telegram-bot-api
+    > npm install sqlite3 better-sqlite3 crypto-js adm-zip archiver systeminformation node-machine-id
+
+The first line covers network clients (HTTP, WebSocket, Socket.IO, proxies, FTP,
+SMTP, SSH, Telegram bots); the second, what stealers commonly use alongside them
+(reading browser SQLite databases, encryption, archiving, fingerprinting). Notes:
+
+* ``C:\node_modules`` is found from every script on drive ``C:`` (samples run from
+  ``%TEMP%``), for both ``require`` and ``import``, by Node.js, Bun and Deno. A global
+  ``npm install -g`` is not: ``NODE_PATH`` only serves ``require``, and Deno ignores it.
+* ``node-fetch@2`` and ``got@11`` are the last versions that can be ``require``\ d;
+  later ones are ES modules only, and most samples use ``require``.
+* ``sqlite3`` and ``better-sqlite3`` are native modules: install them with the same
+  Node.js version that runs the samples.
+* Without a ``node_modules`` directory, Bun downloads missing packages from npm while
+  the sample runs, which adds npm traffic to the capture.
+* Deno runs ``.js`` files as ES modules, so a CommonJS sample (``require``) fails
+  there. Submit it as ``.cjs``, or with ``runtime_args=-A --unstable-detect-cjs``.
+* With the ``js_console`` auxiliary module, requests made through ``http``/``https``
+  (``axios``, ``node-fetch``, ``request``, ``got``, ``superagent``, ``needle``) and
+  ``fetch`` are logged as HTTP events, and ``socket.io-client`` as Socket.IO events.
+  The others (``undici``, ``ws``, proxies, FTP, SMTP, SSH) are logged as the TCP/TLS
+  connections and payloads underneath.
+
 Additional Software
 ===================
 

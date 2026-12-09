@@ -474,11 +474,12 @@ class MongoDB(Report):
                         size_filter -= MEGABYTE
                 except Exception as trim_err:
                     log.error("Failed to delete child key: %s", trim_err)
-                    error_saved = False
+                    break
 
             if error_saved:
                 mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"task_id": int(report["info"]["id"])})
                 log.error("Failed to insert report into MongoDB even after attempting to fix large documents for Task %s", report["info"]["id"])
+                return False
         elif not stored:
             # Chunks made before chunking ran out of sections belong to a report that is not stored.
             mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"task_id": int(report["info"]["id"])})

@@ -462,3 +462,28 @@ def test_projected_rehydrate_verifies_sha256_from_chunk_metadata(monkeypatch, ca
     pointer = {"__chunked__": True, "collection": "analysis_chunks", "parts": [10]}
     assert mh._rehydrate_chunk_pointer(pointer) is None
     assert "Chunk SHA256 mismatch for 'network'" in caplog.text
+
+
+def test_fix_large_docs_failure_cleans_up_chunks_and_skips_post_hooks(db, monkeypatch):
+    from pymongo.errors import OperationFailure
+
+    real_insert = mongodb_mod.mongo_insert_one
+    stages = []
+    calls = {"analysis": 0}
+
+    def insert_one(coll, doc):
+        if coll == "analysis":
+            calls["analysis"] += 1
+            if calls["analysis"] == 1:
+                raise OperationFailure("BSONObjectTooLarge", code=10334)
+            raise OperationFailure("not primary", code=10107)
+        return real_insert(coll, doc)
+
+    monkeypatch.setattr(mongodb_mod, "mongo_insert_one", insert_one)
+    monkeypatch.setattr(hooks_mod, "run_report_hooks", lambda report, task=None, stage=None: stages.append(stage))
+
+    run({"chunk_large_docs": True, "fix_large_docs": True, **CHUNK_OPTS}, report_with_unchunkable_bulk())
+
+    assert db["analysis"] == []
+    assert ("analysis_chunks", {"task_id": 4242}) in db["deletes"]
+    assert "post_mongodb" not in stages

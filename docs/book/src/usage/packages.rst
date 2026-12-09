@@ -56,7 +56,7 @@ The following is a list of the existing packages in alphabetical order:
 
         **Options**:
             * ``arguments``: specify arguments to pass to the script.
-            * ``runtime_args``: specify flags for ``deno run``, placed before the script. Default: ``-A`` (all permissions, so the sample isn't stopped at a permission prompt).
+            * ``runtime_args``: specify flags for ``deno run``, placed before the script. Default: ``-A`` (all permissions, so the sample isn't stopped at a permission prompt). The ``js_console`` interceptor only logs a Deno process that has read, write and env permission, so keep ``-A`` (or those three) in custom flags.
 
     * ``dll``: used to run and analyze **Dynamically Linked Libraries** via ``rundll32.exe``.
 
@@ -128,7 +128,9 @@ The following is a list of the existing packages in alphabetical order:
         Bun and Deno process in the analysis loads an interceptor that logs HTTP requests and responses (``http``, ``https``,
         ``fetch``, ``axios``, ``request``), DNS lookups, TCP and TLS connections and payloads (including ``Bun.connect`` and
         ``Deno.connect``), WebSocket and ``socket.io`` traffic, child processes (``child_process``, ``Bun.spawn``,
-        ``Deno.Command``), file writes and console output. The report shows them in the JS Log panel of the overview, the
+        ``Deno.Command``, ``Deno.run``), file writes and console output. Worker threads (Deno: not ones given a relative path) and
+        ``deno run``/``deno eval`` children started by a script are covered as well (a Deno child only if it has all
+        permissions, e.g. ``-A``; a restricted one is left alone so it isn't stopped at a permission prompt). The report shows them in the JS Log panel of the overview, the
         ``js_spawns_process``, ``js_download_execute`` and ``js_eval_large_code`` signatures read them, and large or binary
         payloads are saved as dropped files. Past the ``max_entries``/``max_size`` caps in ``[js_log_processing]``, the
         report keeps the first events, the last ``tail_entries`` and a count per event type. With ``merge_network = yes``
@@ -138,11 +140,11 @@ The following is a list of the existing packages in alphabetical order:
         environment and adds them back for every child process it sees started. Task options for the ``js_console`` module:
 
             * ``js_timer_max_ms``: cut ``setTimeout``/``setInterval`` delays longer than this many milliseconds, to get past sleeps. ``0`` leaves timers alone. Default: ``1000``.
-            * ``js_eval_hook``: *[yes/no]* log the code passed to ``eval()``. This makes every ``eval()`` indirect, so evaluated code can't see local variables. Default: ``no``.
+            * ``js_eval_hook``: *[yes/no]* log the code passed to ``eval()`` and save the full source of code built at run time as dropped files: ``new Function``, ``vm`` run and compile calls, CommonJS modules with no file on disk, ``import()`` of ``data:`` URLs (Node.js only) and worker code. This makes every ``eval()`` indirect, so evaluated code can't see local variables. ``AsyncFunction`` and ``GeneratorFunction`` constructors and ``import()`` of ``data:`` URLs under Bun and Deno aren't covered. Default: ``no``.
             * ``js_tcp_capture``: *[yes/no]* log TCP and TLS payloads. Default: ``yes``.
             * ``js_body_max_chars``: longest body or console message kept in one event. Default: ``4096``.
             * ``js_log_max_mb``: log size per process, in MB. Default: ``16``.
-            * ``js_buffer_max_mb``: TCP payload bytes saved per process, in MB. Default: ``64``.
+            * ``js_buffer_max_mb``: TCP payload and captured script bytes saved per process, in MB. Default: ``64``.
 
         **Options**:
             * ``arguments``: specify arguments to pass to the script.

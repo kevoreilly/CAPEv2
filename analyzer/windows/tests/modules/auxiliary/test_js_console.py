@@ -62,6 +62,7 @@ def test_start_renders_config_and_sets_loader_variables(aux):
     cfg = _config(path)
     assert cfg == {
         "logDir": os.path.join(jc.PATHS["logs"], "js_console"),
+        "interceptorPath": path,
         "timerMaxMs": 0,
         "evalHook": True,
         "tcpCapture": False,
@@ -125,7 +126,7 @@ def test_logs_upload_only_when_changed_and_buffers_go_up_as_files(aux):
         f"files/{sha}",
         "aux/js_console/js_buffers.json",
     ]
-    assert uploads[2][2] == {"metadata": "js_console tcp buffer", "category": "files"}
+    assert uploads[2][2] == {"metadata": "js_console buffer", "category": "files"}
     with open(os.path.join(module.log_dir, "js_buffers.json")) as f:
         assert json.load(f) == [{"stream": "sock_1_abc_1_send", "sha256": sha, "bytes": 8}]
 
@@ -151,3 +152,73 @@ def test_interceptor_runs_under_node(aux, tmp_path):
         events = [json.loads(line) for line in f]
     assert events[0]["event"] == "init" and events[0]["timers_shortened"] is True
     assert {"event": "console", "level": "log", "message": "waited true true"}.items() <= events[-1].items()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_eval_hook_saves_dynamic_source_once(aux, tmp_path):
+    JsConsole, _, _ = aux
+    module = JsConsole(options={"js_timer_max_ms": "0", "js_eval_hook": "yes"})
+    module.start()
+    module.stop()
+    script = tmp_path / "s.js"
+    script.write_text('new Function("return 41 + 1")(); new Function("return 41 + 1")(); eval("1 + 1");')
+
+    # start() put the loader variables in os.environ, which the child inherits.
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+
+    assert result.returncode == 0, result.stderr
+    (log_name,) = [n for n in os.listdir(module.log_dir) if n.startswith("js_console_")]
+    with open(os.path.join(module.log_dir, log_name), encoding="utf-8") as f:
+        captures = [e for e in map(json.loads, f) if e["event"] == "script_capture"]
+    kinds = [e["kind"] for e in captures]
+    assert kinds.count("Function") == 1  # the identical second source is saved once
+    assert "eval" in kinds
+    function = next(e for e in captures if e["kind"] == "Function")
+    with open(os.path.join(module.log_dir, "js_buffers", function["body"]["stream"]), encoding="utf-8") as f:
+        assert "return 41 + 1" in f.read()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_worker_with_null_worker_data_is_logged(aux, tmp_path):
+    # Node's module loader thread is skipped; a sample's worker must not be, whatever its workerData.
+    JsConsole, _, _ = aux
+    module = JsConsole(options={"js_timer_max_ms": "0"})
+    module.start()
+    module.stop()
+    script = tmp_path / "s.js"
+    script.write_text(
+        'const { Worker } = require("worker_threads");new Worker("console.log(\\"in worker\\")", { eval: true, workerData: null });'
+    )
+
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+
+    assert result.returncode == 0, result.stderr
+    messages = []
+    for name in os.listdir(module.log_dir):
+        if name.startswith("js_console_"):
+            with open(os.path.join(module.log_dir, name), encoding="utf-8") as f:
+                messages += [e.get("message") for e in map(json.loads, f) if e["event"] == "console"]
+    assert "in worker" in messages
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_exec_is_logged_once_and_errors_keep_their_message(aux, tmp_path):
+    # exec runs the exported execFile, which must not log the same process again.
+    JsConsole, _, _ = aux
+    module = JsConsole(options={"js_timer_max_ms": "0"})
+    module.start()
+    module.stop()
+    script = tmp_path / "s.js"
+    script.write_text(
+        'require("child_process").exec("echo hi", () => require("net").connect(1, "127.0.0.1").on("error", () => {}));'
+    )
+
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+
+    assert result.returncode == 0, result.stderr
+    (log_name,) = [n for n in os.listdir(module.log_dir) if n.startswith("js_console_")]
+    with open(os.path.join(module.log_dir, log_name), encoding="utf-8") as f:
+        events = [json.loads(line) for line in f]
+    assert [e["api"] for e in events if e["event"] == "process_spawn"] == ["exec"]
+    (error,) = [e for e in events if e["event"] == "tcp_error"]
+    assert "ECONNREFUSED" in json.loads(error["error"])["message"]

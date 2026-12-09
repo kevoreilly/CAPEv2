@@ -12,9 +12,10 @@ try {
   (() => {
     const CONFIG = Object.assign(
       {
-        logDir: "",                      // per-process logs and TCP buffer files go here
+        logDir: "",                      // per-process logs and buffer files go here
+        interceptorPath: "",             // this file's path; a deno started by the sample gets it as --preload
         timerMaxMs: 1000,                // setTimeout/setInterval delays above this are cut to it; 0 = off
-        evalHook: false,                 // log eval() strings (turns direct eval into indirect eval)
+        evalHook: false,                 // log eval() strings and save the source of dynamic code (turns direct eval into indirect eval)
         tcpCapture: true,                // log net/tls payloads; large or binary streams go to files
         bodyMaxChars: 4096,              // longest body or message text kept in one event
         bufferMaxBytes: 64 * 1024 * 1024, // TCP and WebSocket payload bytes saved per process
@@ -22,6 +23,15 @@ try {
       },
       /*@CONFIG@*/ {}
     );
+
+    // A Deno process without read, write and env permission (a sample's restricted child that got
+    // this file through NODE_OPTIONS) would stop at a permission prompt, or fail, as soon as the
+    // interceptor touched its log or the environment. Such a process is left alone; querySync
+    // never prompts.
+    if (typeof Deno !== "undefined" && Deno.permissions && typeof Deno.permissions.querySync === "function") {
+      const granted = (name) => Deno.permissions.querySync({ name }).state === "granted";
+      if (!(granted("read") && granted("write") && granted("env"))) return;
+    }
 
     // Deno runs preload scripts as ES modules, where require() doesn't exist; Node and Bun
     // provide it. process.getBuiltinModule() returns the same builtin objects in all three.
@@ -39,6 +49,11 @@ try {
     const path = requireBuiltin("path");
     const zlib = requireBuiltin("zlib");
     const { Buffer } = requireBuiltin("buffer"); // not a global in every Deno context
+
+    // Node's module loader thread, which module.register() starts, runs preloads too. It is the
+    // only worker without a parentPort; a sample's worker always has one, whatever its options.
+    const workerThreads = safeCall(() => requireBuiltin("worker_threads"), null);
+    if (workerThreads && !workerThreads.isMainThread && workerThreads.parentPort === null && typeof Deno === "undefined" && typeof Bun === "undefined") return;
 
     // The interceptor's own writes go through these, captured before the fs hooks go in.
     const appendFileSync = fs.appendFileSync;
@@ -155,6 +170,8 @@ try {
     function safeToString(v) {
       if (typeof v === "string") return v;
       try {
+        // An Error's name and message aren't enumerable, so JSON.stringify alone gives "{}".
+        if (v instanceof Error) v = Object.assign({ name: v.name, message: v.message }, v);
         // Render Buffers as a short marker instead of the integer array JSON.stringify emits.
         const s = JSON.stringify(v, (k, val) => {
           if (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) return `<Buffer ${val.length} bytes>`;
@@ -366,6 +383,24 @@ try {
       return true;
     }
 
+    // --- Dynamic code (js_eval_hook) ------------------------------------------------------
+    const capturedSha = new Set(); // sha256 of each source already saved
+    let captureSeq = 0;
+
+    function captureSource(kind, code) {
+      // The full text of code about to run, saved as a buffer file. js_console.py uploads buffer
+      // files as dropped files, so CAPE's YARA and config extractors see it.
+      if (!CONFIG.evalHook || typeof code !== "string" || !code) return;
+      safeCall(() => {
+        const buf = Buffer.from(code, "utf8");
+        const sha = requireBuiltin("crypto").createHash("sha256").update(buf).digest("hex");
+        if (capturedSha.has(sha)) return;
+        capturedSha.add(sha);
+        const ref = appendBuffer(`src_${pid}_${runTag}_${++captureSeq}`, buf);
+        safeAppendJson({ ts: nowIso(), event: "script_capture", kind, body: ref });
+      });
+    }
+
     function installEvalHook() {
       // Replacing eval makes every eval() indirect: evaluated code then runs in global scope and
       // can't see local variables or a CommonJS module's require. Hence opt-in.
@@ -373,8 +408,75 @@ try {
       if (typeof original !== "function") return;
       globalThis.eval = disguise(function (code) {
         safeAppendJson({ ts: nowIso(), event: "eval", body: toBodyLog(code) });
+        captureSource("eval", code);
         return original(code);
       }, original);
+    }
+
+    function installFunctionHook() {
+      // Function(...) and new Function(...), also reached through Function.prototype.constructor
+      // (fn.constructor). AsyncFunction and GeneratorFunction are not covered.
+      const original = globalThis.Function;
+      const sourceOf = (args) =>
+        `(function anonymous(${args.slice(0, -1).map(String).join(",")}\n) {\n${args.length ? String(args[args.length - 1]) : ""}\n})`;
+      const wrapped = new Proxy(original, {
+        apply(target, self, args) {
+          safeCall(() => captureSource("Function", sourceOf(args)));
+          return Reflect.apply(target, self, args);
+        },
+        construct(target, args, newTarget) {
+          safeCall(() => captureSource("Function", sourceOf(args)));
+          return Reflect.construct(target, args, newTarget === wrapped ? target : newTarget);
+        },
+      });
+      originals.set(wrapped, original);
+      globalThis.Function = wrapped;
+      original.prototype.constructor = wrapped;
+    }
+
+    function installCompileHook() {
+      // A CommonJS module loaded from memory: one with no file on disk. Modules from disk are
+      // already among the sample's files.
+      const Module = safeCall(() => requireBuiltin("module"), null);
+      const proto = Module && Module.prototype;
+      if (!proto || typeof proto._compile !== "function") return;
+      const original = proto._compile;
+      Object.defineProperty(proto, "_compile", {
+        value: disguise(function (content, filename) {
+          if (!safeCall(() => fs.existsSync(filename), false)) captureSource("module", content);
+          return original.apply(this, arguments);
+        }, original),
+        writable: true,
+        configurable: true,
+      });
+    }
+
+    function installImportHook() {
+      // Node only: import() of a data: URL goes through the module loader, where a load hook sees the
+      // source. Hooks run on their own thread, so the hook writes the source file and its event itself.
+      const Module = safeCall(() => requireBuiltin("module"), null);
+      if (!Module || typeof Module.register !== "function" || typeof Bun !== "undefined" || typeof Deno !== "undefined") return;
+      const hooks = `
+        import fs from "node:fs";
+        import path from "node:path";
+        let count = 0;
+        export async function load(url, context, nextLoad) {
+          const result = await nextLoad(url, context);
+          if (!url.startsWith("data:") || result.source == null) return result;
+          const text = typeof result.source === "string" ? result.source : Buffer.from(result.source).toString("utf8");
+          // The hook's own module also loads through this hook: js_interceptor import hook
+          if (text.includes("js_interceptor import hook")) return result;
+          const bytes = Buffer.byteLength(text);
+          if (bytes > ${Number(CONFIG.bufferMaxBytes) || 0}) return result;
+          const stream = "src_${pid}_${runTag}_import" + (++count);
+          fs.mkdirSync(${JSON.stringify(bufferDir)}, { recursive: true });
+          fs.writeFileSync(path.join(${JSON.stringify(bufferDir)}, stream), text);
+          const event = { ts: new Date().toISOString(), event: "script_capture", kind: "import", body: { stream, bytes }, source: "js_interceptor", pid: ${pid} };
+          fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(event) + "\\n");
+          return result;
+        }
+      `;
+      Module.register("data:text/javascript," + encodeURIComponent(hooks));
     }
 
     function nodeRequestMeta(input, options) {
@@ -753,6 +855,9 @@ try {
     // started through a hooked API.
     const loaderEnv = {};
     let childProcessHooked = false;
+    // Depth of hooked child_process calls. Nested calls (Bun's child_process runs Bun.spawn/spawnSync)
+    // would log the same process again.
+    let inChildProcess = 0;
 
     function hideLoaderEnv() {
       for (const name of ["NODE_OPTIONS", "BUN_OPTIONS"]) {
@@ -775,6 +880,33 @@ try {
       return result;
     }
 
+    function withDenoPreload(argv) {
+      // Deno ignores NODE_OPTIONS, so a deno the sample starts loads the interceptor only through
+      // --preload. Adds it to "deno eval ..." and to "deno run -A ..."; any other argv comes back as the
+      // same array. Only with all permissions (eval has them): in a restricted child the interceptor's
+      // env and file access would make Deno prompt, or fail the child when it is on a console.
+      const path = CONFIG.interceptorPath;
+      if (!path || !Array.isArray(argv) || (argv[1] !== "run" && argv[1] !== "eval")) return argv;
+      if (!/(^|[\\/])deno(\.exe)?$/i.test(safeToString(argv[0]))) return argv;
+      const flags = [];
+      for (const a of argv.slice(2).map(safeToString)) {
+        if (!a.startsWith("-")) break; // the script; what follows is its own arguments
+        flags.push(a);
+      }
+      if (argv[1] === "run" && !flags.some((a) => a === "-A" || a === "--allow-all")) return argv;
+      if (flags.some((a) => /^--preload(=|$)/.test(a))) return argv;
+      return [argv[0], argv[1], "--preload", path].concat(argv.slice(2));
+    }
+
+    function withDenoPreloadCommand(command) {
+      // The same for a shell command string, as exec() takes it, with the same all-permissions rule.
+      if (typeof command !== "string" || !CONFIG.interceptorPath || /--preload/.test(command)) return command;
+      const re = /^(\s*"?(?:[^"]*[\\/])?deno(?:\.exe)?"?\s+(run|eval))((?:\s+-\S+)*)(?=\s)/i;
+      const m = re.exec(command);
+      if (!m || (m[2].toLowerCase() === "run" && !/\s(-A|--allow-all)(?=\s|$)/.test(m[3]))) return command;
+      return command.replace(re, `$1 --preload "${CONFIG.interceptorPath}"$3`);
+    }
+
     function logSpawn(api, command, args, cwd) {
       safeAppendJson({
         ts: nowIso(),
@@ -795,11 +927,19 @@ try {
         // options object with the loader variables in its env.
         let i = 1;
         if (withArgs[name] && (Array.isArray(args[1]) || (args[1] == null && args.length > 2))) i = 2;
+        if (i === 2 && Array.isArray(args[1])) {
+          const argv = withDenoPreload([args[0]].concat(args[1]));
+          args[0] = argv[0];
+          args[1] = argv.slice(1);
+        } else if (name === "exec" || name === "execSync") {
+          args[0] = withDenoPreloadCommand(args[0]);
+        }
         const opts = args[i];
         if (opts && typeof opts === "object") args[i] = Object.assign({}, opts, { env: withLoaderEnv(opts.env) });
         else if (opts == null && i < args.length) args[i] = { env: withLoaderEnv() };
         else args.splice(i, 0, { env: withLoaderEnv() });
-        logSpawn(name, args[0], i === 2 ? args[1] : [], args[i].cwd);
+        // Node's exec runs the exported execFile; log the outer call only.
+        if (inChildProcess === 1) logSpawn(name, args[0], i === 2 ? args[1] : [], args[i].cwd);
         return args;
       }
       for (const name of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) {
@@ -807,7 +947,12 @@ try {
         if (typeof original !== "function") continue;
         const wrapped = disguise(
           function () {
-            return original.apply(cp, prepare(name, Array.prototype.slice.call(arguments)));
+            inChildProcess++;
+            try {
+              return original.apply(cp, prepare(name, Array.prototype.slice.call(arguments)));
+            } finally {
+              inChildProcess--;
+            }
           },
           original,
           PROMISIFY_CUSTOM
@@ -818,7 +963,12 @@ try {
           setPromisified(
             wrapped,
             disguise(function () {
-              return promisified.apply(cp, prepare(name, Array.prototype.slice.call(arguments)));
+              inChildProcess++;
+              try {
+                return promisified.apply(cp, prepare(name, Array.prototype.slice.call(arguments)));
+              } finally {
+                inChildProcess--;
+              }
             }, promisified)
           );
         }
@@ -873,6 +1023,8 @@ try {
       tls: (m) => installNetLikeHook(m, "tls"),
       child_process: installChildProcessHook,
       fs: installFsHook,
+      vm: installVmHook,
+      worker_threads: installWorkerThreadsHook,
     };
 
     function installModuleLoadHook() {
@@ -1047,15 +1199,16 @@ try {
           let cmd = [];
           let cwd = null;
           if (Array.isArray(first)) {
-            cmd = first;
+            cmd = withDenoPreload(first);
+            args[0] = cmd;
             args[1] = Object.assign({}, second, { env: withLoaderEnv(second && second.env) });
             cwd = args[1].cwd;
           } else if (first && typeof first === "object") {
-            cmd = Array.isArray(first.cmd) ? first.cmd : [];
-            args[0] = Object.assign({}, first, { env: withLoaderEnv(first.env) });
+            cmd = Array.isArray(first.cmd) ? withDenoPreload(first.cmd) : [];
+            args[0] = Object.assign({}, first, { cmd: Array.isArray(first.cmd) ? cmd : first.cmd, env: withLoaderEnv(first.env) });
             cwd = first.cwd;
           }
-          logSpawn(`Bun.${name}`, cmd[0], cmd.slice(1), cwd);
+          if (!inChildProcess) logSpawn(`Bun.${name}`, cmd[0], cmd.slice(1), cwd);
           return original.apply(Bun, args);
         }, original);
       }
@@ -1109,13 +1262,30 @@ try {
           construct(target, args, newTarget) {
             const opts = args[1] || {};
             logSpawn("Deno.Command", args[0], opts.args, opts.cwd);
+            const original = [args[0]].concat(Array.isArray(opts.args) ? opts.args : []);
+            const argv = withDenoPreload(original);
             // clearEnv starts the child with only its own env, which then gets the loader variables too.
-            if (Object.keys(loaderEnv).length) args = [args[0], Object.assign({}, opts, { env: withLoaderEnv(opts.env || (opts.clearEnv ? {} : undefined)) })];
+            if (argv !== original || Object.keys(loaderEnv).length) {
+              const next = Object.assign({}, opts);
+              if (argv !== original) next.args = argv.slice(1);
+              if (Object.keys(loaderEnv).length) next.env = withLoaderEnv(opts.env || (opts.clearEnv ? {} : undefined));
+              args = [args[0], next];
+            }
             return Reflect.construct(target, args, newTarget === Wrapped ? target : newTarget);
           },
         });
         originals.set(Wrapped, Command);
         Deno.Command = Wrapped;
+      }
+      const run = Deno.run;
+      if (typeof run === "function") {
+        Deno.run = disguise(function (options) {
+          const o = options || {};
+          const cmd = Array.isArray(o.cmd) ? o.cmd : [];
+          logSpawn("Deno.run", cmd[0], cmd.slice(1), o.cwd);
+          const argv = withDenoPreload(cmd);
+          return run.call(Deno, argv === cmd ? o : Object.assign({}, o, { cmd: argv }));
+        }, run);
       }
     }
 
@@ -1139,16 +1309,135 @@ try {
       }
     }
 
+    function installVmHook(vm) {
+      // A vm context is a new realm with its own Function.prototype.toString, which would show the
+      // wrappers. Giving it the masked one keeps hooked functions looking native inside it.
+      if (!firstHook(vm)) return;
+      const { createContext, runInContext, runInNewContext, Script } = vm;
+      const maskRealm = (context) => {
+        safeCall(() => {
+          // Made inside the realm, so it is that realm's function like the native one it replaces
+          // (instanceof Function and its prototype chain hold there). A non-function goes to the
+          // realm's native toString, so the TypeError is the realm's too.
+          const realmProto = runInContext.call(vm, "Function.prototype", context);
+          const make = runInContext.call(
+            vm,
+            "(show, native) => ({ toString() { return typeof this === 'function' ? show(this) : Reflect.apply(native, this, []); } }).toString",
+            context
+          );
+          const realmToString = make((fn) => Reflect.apply(nativeToString, originals.get(fn) || fn, []), realmProto.toString);
+          originals.set(realmToString, realmProto.toString);
+          Object.defineProperty(realmProto, "toString", { value: realmToString, writable: true, configurable: true });
+        });
+        return context;
+      };
+      // runInNewContext options name the context options differently, as Node's own getContextOptions maps them.
+      const optionsOf = (options) =>
+        options && typeof options === "object"
+          ? { name: options.contextName, origin: options.contextOrigin, codeGeneration: options.contextCodeGeneration, microtaskMode: options.microtaskMode }
+          : undefined;
+      vm.createContext = disguise(function (contextObject, options) {
+        return maskRealm(createContext.apply(vm, arguments));
+      }, createContext);
+      // These don't go through the exported createContext, so the new context is made here.
+      vm.runInNewContext = disguise(function (code, contextObject, options) {
+        captureSource("vm", code);
+        const context = vm.createContext(contextObject, optionsOf(options));
+        return runInContext.call(vm, code, context, options);
+      }, runInNewContext);
+      // Bun makes these methods read-only, so this can't be an assignment.
+      Object.defineProperty(Script.prototype, "runInNewContext", {
+        value: disguise(function (contextObject, options) {
+          return this.runInContext(vm.createContext(contextObject, optionsOf(options)), options);
+        }, Script.prototype.runInNewContext),
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      });
+      if (!CONFIG.evalHook) return;
+      for (const name of ["runInContext", "runInThisContext", "compileFunction"]) {
+        const original = vm[name];
+        if (typeof original !== "function") continue;
+        vm[name] = disguise(function (code) {
+          captureSource("vm", code);
+          return original.apply(vm, arguments);
+        }, original);
+      }
+      const WrappedScript = new Proxy(Script, {
+        construct(target, args, newTarget) {
+          captureSource("vm", args[0]);
+          return Reflect.construct(target, args, newTarget === WrappedScript ? target : newTarget);
+        },
+      });
+      originals.set(WrappedScript, Script);
+      vm.Script = WrappedScript;
+    }
+
+    function dataUrlBody(spec) {
+      // The text of a data: URL, or null for any other string.
+      const m = /^data:([^,]*),/i.exec(spec);
+      if (!m) return null;
+      const body = spec.slice(m[0].length);
+      return /;base64$/i.test(m[1]) ? Buffer.from(body, "base64").toString("utf8") : decodeURIComponent(body);
+    }
+
+    function wrapWorkerClass(Original) {
+      // Worker threads don't get the interceptor from the environment in Bun or Deno. Bun takes a
+      // preload list. Deno has none, so its code gets the interceptor in front of it. Node already
+      // loads it through NODE_OPTIONS, and only the worker code is saved there.
+      const Wrapped = new Proxy(Original, {
+        construct(target, args, newTarget) {
+          const spec = args[0];
+          const isEval = !!(args[1] && args[1].eval);
+          if (CONFIG.evalHook) safeCall(() => captureSource("worker", isEval ? String(spec) : dataUrlBody(String(spec))));
+          if (CONFIG.interceptorPath && typeof Bun !== "undefined") {
+            const opts = args[1] || {};
+            args[1] = Object.assign({}, opts, { preload: [].concat(opts.preload || [], CONFIG.interceptorPath) });
+          } else if (CONFIG.interceptorPath && typeof Deno !== "undefined") {
+            const text = safeCall(() => String(spec), "");
+            if (isEval) {
+              args[0] = safeCall(() => fs.readFileSync(CONFIG.interceptorPath, "utf8") + "\n" + text, spec);
+            } else if (/^[a-z][a-z0-9+.-]+:/i.test(text)) {
+              // A module worker that imports the interceptor's file, then the sample's module. Only
+              // absolute specifiers: a relative one resolves against the calling module.
+              const fileUrl = encodeURI("file:///" + CONFIG.interceptorPath.replace(/\\/g, "/"));
+              args[0] = "data:text/javascript," + encodeURIComponent(`import ${JSON.stringify(fileUrl)};\nimport ${JSON.stringify(text)};`);
+            }
+          }
+          return Reflect.construct(target, args, newTarget === Wrapped ? target : newTarget);
+        },
+      });
+      originals.set(Wrapped, Original);
+      return Wrapped;
+    }
+
+    function installWorkerThreadsHook(mod) {
+      // Node's workers already get the interceptor; wrapping them is only for Bun, Deno and the worker capture.
+      if (!CONFIG.evalHook && typeof Bun === "undefined" && typeof Deno === "undefined") return;
+      if (!firstHook(mod) || typeof mod.Worker !== "function") return;
+      mod.Worker = wrapWorkerClass(mod.Worker);
+    }
+
+    function installGlobalWorkerHook() {
+      // Bun and Deno have a global Worker, which is a different class from worker_threads.Worker.
+      if (typeof globalThis.Worker === "function") globalThis.Worker = wrapWorkerClass(globalThis.Worker);
+    }
+
     // Each installer on its own, so one that throws leaves the others in.
     const timersShortened = safeCall(installTimerHooks, false);
     safeCall(installConsoleHook);
-    if (CONFIG.evalHook) safeCall(installEvalHook);
+    if (CONFIG.evalHook) {
+      safeCall(installEvalHook);
+      safeCall(installFunctionHook);
+      safeCall(installCompileHook);
+      safeCall(installImportHook);
+    }
     safeCall(installModuleLoadHook);
     for (const [name, install] of Object.entries(moduleHooks)) {
       const mod = safeCall(() => requireBuiltin(name), null);
       if (mod) safeCall(() => install(mod));
     }
-    for (const install of [installFetchHook, installWebSocketHook, installBunHooks, installDenoHooks]) safeCall(install);
+    for (const install of [installFetchHook, installWebSocketHook, installBunHooks, installDenoHooks, installGlobalWorkerHook]) safeCall(install);
     // Only once children get the loader variables back from the child_process hooks.
     if (childProcessHooked) hideLoaderEnv();
     // The sample could otherwise find this file among the loaded modules.

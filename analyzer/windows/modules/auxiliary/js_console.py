@@ -7,11 +7,12 @@ per process, which modules/processing/js_log_processing.py turns into the report
 
 Task options (defaults in brackets):
     js_timer_max_ms   [1000]  cut setTimeout/setInterval delays above this; 0 leaves timers alone
-    js_eval_hook      [no]    log eval() strings; this turns direct eval into indirect eval
+    js_eval_hook      [no]    log eval() strings and save the source of new Function, vm, _compile, import() of
+                              data: URLs and worker code as dropped files; this turns direct eval into indirect eval
     js_tcp_capture    [yes]   log net/tls payloads, saving large or binary ones as dropped files
     js_body_max_chars [4096]  longest body or console message kept in one event
     js_log_max_mb     [16]    log size per process
-    js_buffer_max_mb  [64]    TCP payload bytes saved per process
+    js_buffer_max_mb  [64]    TCP payload and captured script bytes saved per process
 """
 
 import hashlib
@@ -71,6 +72,8 @@ class JsConsole(Auxiliary):
     def _settings(self):
         return {
             "logDir": self.log_dir,
+            # Deno has no way to find its preload file, so a child deno gets it on its command line.
+            "interceptorPath": self.interceptor_path,
             "timerMaxMs": max(0, _int_option(self.options, "js_timer_max_ms", 1000)),
             "evalHook": _bool_option(self.options, "js_eval_hook", False),
             "tcpCapture": _bool_option(self.options, "js_tcp_capture", True),
@@ -158,8 +161,9 @@ class JsConsole(Auxiliary):
     def finish(self):
         self._upload_logs()
 
-        # TCP payload files go up as dropped files, named by sha256 like every other dropped
-        # file. The manifest maps stream names to hashes so processing can link events to them.
+        # Buffer files (TCP payloads, captured scripts) go up as dropped files, named by sha256 like
+        # every other dropped file. The manifest maps stream names to hashes so processing can link
+        # events to them.
         buffer_dir = os.path.join(self.log_dir, "js_buffers")
         if not os.path.isdir(buffer_dir):
             return
@@ -176,7 +180,7 @@ class JsConsole(Auxiliary):
                 log.warning("js_console: cannot read buffer %s: %s", path, e)
                 continue
             sha256 = digest.hexdigest()
-            upload_to_host(path, f"files/{sha256}", metadata="js_console tcp buffer", category="files")
+            upload_to_host(path, f"files/{sha256}", metadata="js_console buffer", category="files")
             manifest.append({"stream": name, "sha256": sha256, "bytes": size})
         if manifest:
             manifest_path = os.path.join(self.log_dir, "js_buffers.json")

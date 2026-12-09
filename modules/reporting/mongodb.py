@@ -419,6 +419,74 @@ class MongoDB(Report):
             except Exception as e:
                 log.error("Failed to update key %s in loop_saver: %s", key, e)
 
+    def _handle_oversized_report(self, report, exc):
+        """Try non-lossy chunking, then optional fix_large_docs trimming; clean up orphan chunks on failure."""
+        stored = False
+        if self.options.get("chunk_large_docs", False):
+            log.warning("Large analysis document detected; switching to chunked storage: %s", exc)
+            try:
+                stored = self._insert_analysis_non_lossy(report)
+            except Exception as chunk_err:
+                if not self.options.get("fix_large_docs"):
+                    raise
+                log.exception("Chunked storage failed for Task %s; falling back to fix_large_docs: %s", report["info"]["id"], chunk_err)
+
+        if not stored and self.options.get("fix_large_docs"):
+            parent_key, psize = self.debug_dict_size(report)[0]
+            log.warning("Largest parent key: %s (%d MB)", parent_key, int(psize) // MEGABYTE)
+            # Delete the problem keys and check for more
+            error_saved = True
+            size_filter = MONGOSIZELIMIT
+            while error_saved:
+                if isinstance(report, list):
+                    report = report[0]
+                try:
+                    if isinstance(report[parent_key], list):
+                        if parent_key == "strings":
+                            del report["strings"]
+                            parent_key, psize = self.debug_dict_size(report)[0]
+                            continue
+                        else:
+                            for j, parent_dict in enumerate(report[parent_key]):
+                                child_key, csize = self.debug_dict_size(parent_dict)[0]
+                                if csize > size_filter:
+                                    log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
+                                    del report[parent_key][j][child_key]
+                    else:
+                        child_key, csize = self.debug_dict_size(report[parent_key])[0]
+                        if csize > size_filter:
+                            log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
+                            del report[parent_key][child_key]
+                    try:
+                        mongo_insert_one("analysis", report)
+                        error_saved = False
+                    except (InvalidDocument, OperationFailure) as retry_err:
+                        if isinstance(retry_err, OperationFailure) and not self._is_doc_too_large(retry_err):
+                            raise
+                        if str(retry_err).startswith("documents must have only string keys"):
+                            log.error("Search bug in your modifications - you got an dictionary key as int, should be string")
+                            log.error(str(retry_err))
+                            mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"task_id": int(report["info"]["id"])})
+                            return False
+                        parent_key, psize = self.debug_dict_size(report)[0]
+                        log.error(str(retry_err))
+                        log.warning("Largest parent key: %s (%d MB)", parent_key, int(psize) // MEGABYTE)
+                        size_filter -= MEGABYTE
+                except Exception as trim_err:
+                    log.error("Failed to delete child key: %s", trim_err)
+                    error_saved = False
+
+            if error_saved:
+                mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"task_id": int(report["info"]["id"])})
+                log.error("Failed to insert report into MongoDB even after attempting to fix large documents for Task %s", report["info"]["id"])
+        elif not stored:
+            # Chunks made before chunking ran out of sections belong to a report that is not stored.
+            mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"task_id": int(report["info"]["id"])})
+            raise CuckooReportError(
+                f"Failed to insert MongoDB report for task {report['info']['id']}: {exc}"
+            ) from exc
+        return True
+
     def run(self, results):
         """Writes report.
         @param results: analysis results dictionary.
@@ -499,21 +567,15 @@ class MongoDB(Report):
             # (10334 BSONObjectTooLarge) or the maximum nested object depth was
             # exceeded (15 Overflow).
             if e.code == 10334 and self.options.get("chunk_large_docs", False):
-                log.warning("Got MongoDB OperationFailure (code %d); switching to chunked storage: %s", e.code, e)
-                stored = False
-                try:
-                    stored = self._insert_analysis_non_lossy(report)
-                except Exception as chunk_err:
-                    log.exception("Chunked storage failed for Task %s: %s", report["info"]["id"], chunk_err)
-                if stored:
-                    run_report_hooks(report, task=self.task, stage="post_mongodb")
+                if not self._handle_oversized_report(report, e):
                     return
-            if e.code in (10334, 15):
+            elif e.code in (10334, 15):
                 log.warning("Got MongoDB OperationFailure (code %d); pruning behavior.processtree children", e.code)
                 processtree = report.get("behavior", {}).get("processtree") or []
-                for proc_entry in processtree:
-                    if isinstance(proc_entry, dict):
-                        proc_entry.pop("children", None)
+                if isinstance(processtree, list):
+                    for proc_entry in processtree:
+                        if isinstance(proc_entry, dict):
+                            proc_entry.pop("children", None)
                 try:
                     mongo_insert_one("analysis", report)
                 except Exception as retry_err:
@@ -530,66 +592,8 @@ class MongoDB(Report):
                 run_report_hooks(report, task=self.task, stage="post_mongodb")
                 return
 
-            stored = False
-            if self.options.get("chunk_large_docs", False):
-                log.warning("Large analysis document detected; switching to chunked storage: %s", e)
-                try:
-                    stored = self._insert_analysis_non_lossy(report)
-                except Exception as chunk_err:
-                    if not self.options.get("fix_large_docs"):
-                        raise
-                    log.exception("Chunked storage failed for Task %s; falling back to fix_large_docs: %s", report["info"]["id"], chunk_err)
-            if not stored and self.options.get("fix_large_docs"):
-                parent_key, psize = self.debug_dict_size(report)[0]
-                log.warning("Largest parent key: %s (%d MB)", parent_key, int(psize) // MEGABYTE)
-                # Delete the problem keys and check for more
-                error_saved = True
-                size_filter = MONGOSIZELIMIT
-                while error_saved:
-                    if isinstance(report, list):
-                        report = report[0]
-                    try:
-                        if isinstance(report[parent_key], list):
-                            if parent_key == "strings":
-                                del report["strings"]
-                                parent_key, psize = self.debug_dict_size(report)[0]
-                                continue
-                            else:
-                                for j, parent_dict in enumerate(report[parent_key]):
-                                    child_key, csize = self.debug_dict_size(parent_dict)[0]
-                                    if csize > size_filter:
-                                        log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
-                                        del report[parent_key][j][child_key]
-                        else:
-                            child_key, csize = self.debug_dict_size(report[parent_key])[0]
-                            if csize > size_filter:
-                                log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
-                                del report[parent_key][child_key]
-                        try:
-                            mongo_insert_one("analysis", report)
-                            error_saved = False
-                        except InvalidDocument as e:
-                            if str(e).startswith("documents must have only string keys"):
-                                log.error("Search bug in your modifications - you got an dictionary key as int, should be string")
-                                log.error(str(e))
-                                return
-                            else:
-                                parent_key, psize = self.debug_dict_size(report)[0]
-                                log.error(str(e))
-                                log.warning("Largest parent key: %s (%d MB)", parent_key, int(psize) // MEGABYTE)
-                                size_filter -= MEGABYTE
-                    except Exception as e:
-                        log.error("Failed to delete child key: %s", e)
-                        error_saved = False
-
-                if error_saved:
-                    log.error("Failed to insert report into MongoDB even after attempting to fix large documents for Task %s", report["info"]["id"])
-            elif not stored:
-                # Chunks made before chunking ran out of sections belong to a report that is not stored.
-                mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"task_id": int(report["info"]["id"])})
-                raise CuckooReportError(
-                    f"Failed to insert MongoDB report for task {report['info']['id']}: {e}"
-                ) from e
+            if not self._handle_oversized_report(report, e):
+                return
         except Exception as e:
             log.exception("Failed to store report in MongoDB for Task %s: %s", report["info"]["id"], e)
             return

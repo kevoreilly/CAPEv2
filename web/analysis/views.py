@@ -319,7 +319,11 @@ def _chunked_parent_section(doc_id, field_path: str, value):
     parts = field_path.split(".")
     if len(parts) == 1:
         return field_path, value, False
-    projection = {".".join(parts[:i] + [f]): 1 for i in range(1, len(parts)) for f in ("__chunked__", "collection", "parts")}
+    projection = {
+        ".".join(parts[:i] + [f]): 1
+        for i in range(1, len(parts))
+        for f in ("__chunked__", "collection", "parts", "sha256", "path")
+    }
     node = mongo_find_one("analysis", {"_id": ObjectId(doc_id)}, projection, no_hooks=True) or {}
     for i in range(1, len(parts)):
         node = node.get(parts[i - 1]) if isinstance(node, dict) else None

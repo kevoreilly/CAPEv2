@@ -405,3 +405,60 @@ def test_chunk_large_docs_defaults_to_false_when_omitted(db):
         run({"fix_large_docs": False})
     assert db["analysis"] == []
     assert db["analysis_chunks"] == []
+
+
+def test_server_side_10334_chunking_runs_out_falls_back_to_fix_large_docs(db, monkeypatch):
+    from pymongo.errors import OperationFailure
+
+    real_insert = mongodb_mod.mongo_insert_one
+    first = {"done": False}
+
+    def insert_one(coll, doc):
+        if coll == "analysis" and not first["done"]:
+            first["done"] = True
+            raise OperationFailure("BSONObjectTooLarge", code=10334)
+        return real_insert(coll, doc)
+
+    monkeypatch.setattr(mongodb_mod, "mongo_insert_one", insert_one)
+    report = report_with_unchunkable_bulk()
+    report["behavior"] = {"processtree": [{"pid": 1, "blob": "P" * 5000}]}
+    run({"chunk_large_docs": True, "fix_large_docs": True, **CHUNK_OPTS}, report)
+
+    doc = db["analysis"][0]
+    assert doc["strings"]["__chunked__"] is True
+    assert doc["behavior"]["processtree"]["__chunked__"] is True
+    assert doc["procmemory"] == [{"pid": 1}]
+
+
+def test_server_side_10334_chunking_runs_out_without_fix_large_docs_cleans_up_chunks(db, monkeypatch):
+    from pymongo.errors import OperationFailure
+
+    real_insert = mongodb_mod.mongo_insert_one
+    first = {"done": False}
+
+    def insert_one(coll, doc):
+        if coll == "analysis" and not first["done"]:
+            first["done"] = True
+            raise OperationFailure("BSONObjectTooLarge", code=10334)
+        return real_insert(coll, doc)
+
+    monkeypatch.setattr(mongodb_mod, "mongo_insert_one", insert_one)
+    report = report_with_unchunkable_bulk()
+    report["behavior"] = {"processtree": [{"pid": 1, "blob": "P" * 5000}]}
+    with pytest.raises(CuckooReportError):
+        run({"chunk_large_docs": True, "fix_large_docs": False, **CHUNK_OPTS}, report)
+
+    assert db["analysis"] == []
+    assert ("analysis_chunks", {"task_id": 4242}) in db["deletes"]
+
+
+def test_projected_rehydrate_verifies_sha256_from_chunk_metadata(monkeypatch, caplog):
+    import dev_utils.mongo_hooks as mh
+    import dev_utils.mongodb as dm
+
+    chunk = {"_id": 10, "seq": 0, "data": b'{"hosts":["1.2.3.4"]}', "sha256": "0" * 64, "path": "network"}
+    monkeypatch.setattr(dm, "results_db", SimpleNamespace(analysis_chunks=SimpleNamespace(find=lambda q, **kw: [chunk])))
+    # Projected pointer omits sha256 and path (matching _project_chunk_pointers)
+    pointer = {"__chunked__": True, "collection": "analysis_chunks", "parts": [10]}
+    assert mh._rehydrate_chunk_pointer(pointer) is None
+    assert "Chunk SHA256 mismatch for 'network'" in caplog.text

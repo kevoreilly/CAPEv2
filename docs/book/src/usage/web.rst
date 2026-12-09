@@ -61,8 +61,9 @@ Things to check before enabling it:
   email address is not verified cannot sign in there either, so verify your admin's address in the Django
   admin first. If you are locked out, set `mfa = no` and restart `cape-web`.
 * The passkey scripts are served from django-allauth's static files, which `cape-web` collects into
-  `web/static_collected`. If nginx serves `/static/` from `web/static/` as in the example below, also route
-  `/static/mfa/` and `/static/account/` to `cape-web` the same way as `/static/admin/`.
+  `web/static_collected` (alongside Django admin assets). Point nginx's `/static/` alias at
+  `/opt/CAPEv2/web/static_collected/` as shown below; if an older nginx config still aliases `web/static/`,
+  route `/static/admin/`, `/static/mfa/`, and `/static/account/` to `cape-web`.
 
 
 Enable/Disable REST API Endpoints
@@ -210,15 +211,7 @@ Replace ``www.capesandbox.com`` with your actual hostname.
         }
 
         location /static/ {
-            alias /opt/CAPEv2/web/static/;
-        }
-
-        location /static/admin/ {
-            proxy_pass http://127.0.0.1:8000;
-            proxy_set_header Host $host;
-            proxy_set_header X-Remote-User $remote_user;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            alias /opt/CAPEv2/web/static_collected/;
         }
 
         location /guac {

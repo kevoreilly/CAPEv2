@@ -26,6 +26,17 @@ def test_static_root_disjoint_from_staticfiles_dirs_and_matches_service_and_ngin
     nginx_conf = (REPO_ROOT / "nginx" / "cape.conf").read_text(encoding="utf-8")
     assert "alias /opt/CAPEv2/web/static_collected/;" in nginx_conf
 
+    web_rst = (REPO_ROOT / "docs" / "book" / "src" / "usage" / "web.rst").read_text(encoding="utf-8")
+    assert "alias /opt/CAPEv2/web/static_collected/;" in web_rst
+    assert "alias /opt/CAPEv2/web/static/;" not in web_rst
+
+    guac_nginx = (REPO_ROOT / "extra" / "guac related" / "nginx-site-config.txt").read_text(encoding="utf-8")
+    assert "alias /opt/CAPEv2/web/static_collected/;" in guac_nginx
+    assert "alias /opt/CAPEv2/web/static/;" not in guac_nginx
+
+    admin_base = (REPO_ROOT / "web" / "templates" / "admin" / "base_site.html").read_text(encoding="utf-8")
+    assert "{{ block.super }}" in admin_base
+
     gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
     assert "web/static_collected/" in gitignore
 

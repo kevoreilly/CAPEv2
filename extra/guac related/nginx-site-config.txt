@@ -26,15 +26,7 @@ server {
     }
 
     location /static/ {
-        alias /opt/CAPEv2/web/static/;
-    }
-
-    location /static/admin/ {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Remote-User $remote_user;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        alias /opt/CAPEv2/web/static_collected/;
     }
 
     location ^~ /guac/websocket-tunnel/ {
@@ -81,15 +73,7 @@ server {
     }
 
     location /static/ {
-        alias /opt/CAPEv2/web/static/;
-    }
-
-    location /static/admin/ {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Remote-User $remote_user;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        alias /opt/CAPEv2/web/static_collected/;
     }
 
     location /guac/ {

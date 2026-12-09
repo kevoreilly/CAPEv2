@@ -78,7 +78,7 @@ Run the database migrations with::
 Python library upgrades:
 ========================
 
-Sync locked dependencies (``--inexact`` preserves ``libvirt-python``, custom ``yara-python``, and optional packages)::
+Sync locked dependencies (``--inexact`` preserves ``libvirt-python`` and optional packages)::
 
    $ sudo -u cape uv sync --locked --no-install-project --inexact
 

@@ -258,10 +258,34 @@ def mongo_insert_many(collection: str, docs):
     return getattr(results_db, collection).insert_many(docs)
 
 
+def _project_chunk_pointers(projection):
+    """A chunked analysis section is stored as a pointer, so projecting a sub-path of it
+    ("network.hosts") returns nothing. Also project the pointer fields under every parent
+    path, so the rehydrate hook can rebuild the section; on unchunked data they match nothing.
+    """
+    if not isinstance(projection, dict) or not projection or any(v not in (1, True) for k, v in projection.items() if k != "_id"):
+        return projection
+    projected_keys = {k for k, v in projection.items() if k != "_id" and v in (1, True)}
+    extra = {}
+    for key in projected_keys:
+        parts = key.split(".")
+        for i in range(1, len(parts)):
+            prefix = ".".join(parts[:i])
+            # Skip if this prefix (or any of its ancestors) is already projected whole,
+            # otherwise MongoDB rejects the projection with a Path collision error.
+            if any(".".join(parts[:j]) in projected_keys for j in range(1, i + 1)):
+                continue
+            for field in ("__chunked__", "collection", "parts"):
+                extra[f"{prefix}.{field}"] = 1
+    return {**projection, **extra}
+
+
 @graceful_auto_reconnect
 def mongo_find(collection: str, query, projection=False, sort=None, limit=None, max_time_ms=None, no_hooks=False):
     if not no_hooks and isinstance(query, dict):
         query = apply_mongo_filter(collection, query)
+    if not no_hooks and collection == "analysis":
+        projection = _project_chunk_pointers(projection)
 
     if sort is None:
         sort = [("_id", -1)]
@@ -286,6 +310,8 @@ def mongo_find(collection: str, query, projection=False, sort=None, limit=None, 
 def mongo_find_one(collection: str, query, projection=False, sort=None, max_time_ms=None, no_hooks=False):
     if not no_hooks and isinstance(query, dict):
         query = apply_mongo_filter(collection, query)
+    if not no_hooks and collection == "analysis":
+        projection = _project_chunk_pointers(projection)
 
     if sort is None:
         sort = [("_id", -1)]
@@ -389,6 +415,7 @@ def mongo_delete_data(task_ids: int | Sequence[int]) -> None:
 
         if task_ids:
             mongo_delete_calls(task_ids=task_ids)
+            mongo_delete_many("analysis_chunks", {"task_id": {"$in": task_ids}})
             mongo_delete_many("analysis", {"info.id": {"$in": task_ids}})
             for hook in hooks[mongo_delete_data]["analysis"]:
                 hook(task_ids)
@@ -407,6 +434,7 @@ def mongo_delete_data_range(*, range_start: int = 0, range_end: int = 0) -> None
             info_id_query["$lt"] = range_end
         if info_id_query:
             mongo_delete_calls_by_task_id_in_range(range_start=range_start, range_end=range_end)
+            mongo_delete_many("analysis_chunks", {"task_id": info_id_query})
             mongo_delete_many("analysis", {INFO_ID: info_id_query})
             for hook in hooks[mongo_delete_data_range]["analysis"]:
                 hook(range_start=range_start, range_end=range_end)

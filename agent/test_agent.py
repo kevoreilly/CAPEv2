@@ -1077,4 +1077,183 @@ class TestServerResilienceAndConcurrency:
         restored = pickle.loads(pickle.dumps(agent.app))
         assert isinstance(restored, agent.MiniHTTPServer)
 
+    def test_multipart_boundary_lwsp_crlf_split_across_chunks(self):
+        boundary = "BOUNDARY123"
+        payload = b"hello world binary\x00\x01\x02"
+        # Trailing LWSP on opening and closing boundaries splits CRLF across small chunks.
+        body = (
+            f"--{boundary}      \r\n"
+            'Content-Disposition: form-data; name="file"; filename="sample.bin"\r\n'
+            "Content-Type: application/octet-stream\r\n"
+            "\r\n"
+        ).encode() + payload + f"\r\n--{boundary}      \r\n".encode() + (
+            'Content-Disposition: form-data; name="field"\r\n\r\nvalue123'
+            f"\r\n--{boundary}--\r\n"
+        ).encode()
+
+        for chunk_size in (1, 2, 3, 5, 7, 13):
+            reader = agent._BoundedReader(io.BytesIO(body), len(body))
+            form, files = agent._parse_multipart_stream(
+                reader,
+                boundary.encode(),
+                chunk_size=chunk_size,
+                spool_max_bytes=1024,
+            )
+            try:
+                assert form == {"field": "value123"}
+                assert files["file"].read() == payload
+            finally:
+                for sink in files.values():
+                    sink.close()
+
+        # Excess trailing LWSP after a boundary is rejected instead of growing buf unboundedly.
+        huge_lwsp = f"--{boundary}" + (" " * (agent._MAX_BOUNDARY_LWSP + 1)) + "\r\n"
+        reader_bad = agent._BoundedReader(io.BytesIO(huge_lwsp.encode()), len(huge_lwsp))
+        with pytest.raises(agent._FormParseError, match="whitespace"):
+            agent._parse_multipart_stream(reader_bad, boundary.encode(), chunk_size=64, spool_max_bytes=1024)
+
+    def test_spilled_temp_file_move_to_overwrite_and_exdev(self, tmp_path, monkeypatch):
+        import errno
+        import stat
+
+        # 1. Overwrite existing file cleanly without nesting; match POSIX umask mode.
+        dest = tmp_path / "target.bin"
+        dest.write_bytes(b"old")
+        spilled = agent._SpilledTempFile()
+        spilled.write(b"new-content")
+        spilled.move_to(str(dest))
+        spilled.close()
+        assert dest.read_bytes() == b"new-content"
+        if os.name != "nt":
+            assert stat.S_IMODE(dest.stat().st_mode) == agent._DEFAULT_FILE_MODE
+
+        # 2. EXDEV fallback copies atomically and removes source temp file.
+        real_replace = os.replace
+        calls = {"n": 0}
+
+        def fake_replace(src, dst):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return real_replace(src, dst)
+
+        dest2 = tmp_path / "cross_dev.bin"
+        spilled2 = agent._SpilledTempFile()
+        src_name = spilled2.name
+        spilled2.write(b"exdev-payload")
+        monkeypatch.setattr(os, "replace", fake_replace)
+        spilled2.move_to(str(dest2))
+        spilled2.close()
+        assert dest2.read_bytes() == b"exdev-payload"
+        assert not os.path.exists(src_name)
+
+    def test_terminal_put_not_clobbered_by_concurrent_get(self, monkeypatch):
+        import threading
+
+        in_poll = threading.Event()
+        putter_started = threading.Event()
+        put_done = threading.Event()
+        errors = []
+
+        class _RunningProc:
+            pid = 9999
+
+            def poll(self):
+                in_poll.set()
+                putter_started.wait(timeout=5)
+                # Without _STATE_LOCK the terminal PUT lands here; with it, the PUT waits for this GET.
+                put_done.wait(timeout=0.2)
+                return None
+
+        monkeypatch.setitem(agent.state, "status", agent.Status.RUNNING)
+        monkeypatch.setitem(agent.state, "description", "")
+        monkeypatch.setitem(agent.state, "async_subprocess", _RunningProc())
+
+        def _get():
+            try:
+                agent.get_status()
+            except BaseException as exc:
+                errors.append(exc)
+
+        def _put():
+            try:
+                agent.request.form = {"status": "complete", "description": "done"}
+                putter_started.set()
+                resp = agent.put_status()
+                assert resp.status_code == 200
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                put_done.set()
+
+        getter = threading.Thread(target=_get)
+        getter.start()
+        assert in_poll.wait(timeout=5)
+
+        putter = threading.Thread(target=_put)
+        putter.start()
+        getter.join(timeout=5)
+        putter.join(timeout=5)
+
+        assert not getter.is_alive()
+        assert not putter.is_alive()
+        assert errors == []
+
+        payload = json.loads(agent.get_status().json())
+        assert payload["status"] == "complete"
+        assert payload["description"] == "done"
+
+    def test_thread_safe_stringio_concurrent_operations(self):
+        import threading
+
+        buf = agent.ThreadSafeStringIO()
+        assert isinstance(buf, io.StringIO)
+        errors = []
+        n_threads = 8
+        n_writes = 200
+
+        def _writer(tid: int):
+            try:
+                for i in range(n_writes):
+                    buf.write(f"t{tid}:{i}\n")
+                    if i % 25 == 0:
+                        buf.writelines([f"w{tid}:{i}\n"])
+                        buf.flush()
+                        _ = buf.getvalue()
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_writer, args=(tid,)) for tid in range(n_threads)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+            assert not t.is_alive()
+
+        assert errors == []
+        lines = buf.getvalue().splitlines()
+        assert len(lines) == n_threads * (n_writes + n_writes // 25)
+
+    def test_log_message_swallows_stderr_and_format_errors(self, monkeypatch):
+        handler = agent.MiniHTTPRequestHandler.__new__(agent.MiniHTTPRequestHandler)
+        handler.client_address = ("127.0.0.1", 12345)
+
+        # Missing sys.stderr (e.g. pythonw.exe) must not raise.
+        monkeypatch.setattr(sys, "stderr", None)
+        handler.log_message("GET %s", "/status")
+
+        # Broken stderr stream and unescaped '%' in format string must not raise.
+        class _BrokenStream:
+            def write(self, _data):
+                raise OSError("broken pipe")
+
+        monkeypatch.setattr(sys, "stderr", _BrokenStream())
+        handler.log_message("GET %s", "/status")
+
+        capture = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", capture)
+        handler.log_message("Client disconnected while reading /tmp/100%20file")
+        handler.log_message("Client disconnected while reading %s", "/tmp/100%20file")
+        assert "/tmp/100%20file" in capture.getvalue()
+
 

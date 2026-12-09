@@ -8,6 +8,7 @@ Major components not yet tested:
 import os
 import random
 import tempfile
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -1068,6 +1069,51 @@ class TestAnalyzerMonitoring(unittest.TestCase):
         self.assertEqual(0, ana.NUM_INJECTED)
 
     @patch("analyzer.Process")
+    def test_handle_process_skips_msaa_surrogate_x64(self, mock_process):
+        ana = self.analyzer
+        ana.config = MagicMock()
+        ana.DCOMLAUNCH_PID = 700
+        mock_proc = MagicMock()
+        mock_proc.get_filepath.return_value = r"\Device\HarddiskVolume2\Windows\System32\dllhost.exe"
+        mock_proc.get_command_line.return_value = (
+            r"C:\Windows\system32\DllHost.exe /Processid:{53362C64-A296-4F2D-A2F8-FD984D08340B}"
+        )
+        mock_proc.get_parent_pid.return_value = 700
+        mock_proc.is_64bit.return_value = True
+        mock_process.return_value = mock_proc
+
+        with patch("analyzer.INJECT_LIST", []):
+            self.pipe_handler._handle_process(data=b"3880,4007")
+            self.assertEqual(0, len(analyzer.INJECT_LIST))
+
+        mock_proc.inject.assert_not_called()
+        mock_proc.close.assert_called_once()
+        self.assertIsNone(ana.LASTINJECT_TIME)
+        self.assertEqual(0, ana.NUM_INJECTED)
+
+    @patch("analyzer.Process")
+    def test_handle_process_skips_msaa_surrogate_x86(self, mock_process):
+        ana = self.analyzer
+        ana.config = MagicMock()
+        ana.DCOMLAUNCH_PID = 700
+        mock_proc = MagicMock()
+        mock_proc.get_filepath.return_value = r"\Device\HarddiskVolume2\Windows\SysWOW64\dllhost.exe"
+        mock_proc.get_command_line.return_value = (
+            r"C:\Windows\SysWOW64\DllHost.exe /Processid:{53362C32-A296-4F2D-A2F8-FD984D08340B}"
+        )
+        mock_proc.get_parent_pid.return_value = 700
+        mock_proc.is_64bit.return_value = False
+        mock_process.return_value = mock_proc
+
+        with patch("analyzer.INJECT_LIST", []):
+            self.pipe_handler._handle_process(data=b"3881,4008")
+            self.assertEqual(0, len(analyzer.INJECT_LIST))
+
+        mock_proc.inject.assert_not_called()
+        mock_proc.close.assert_called_once()
+        self.assertEqual(0, ana.NUM_INJECTED)
+
+    @patch("analyzer.Process")
     def test_handle_process_injects_non_uia_dllhost_surrogate(self, mock_process):
         ana = self.analyzer
         ana.config = MagicMock()
@@ -1181,6 +1227,409 @@ class TestAnalyzerMonitoring(unittest.TestCase):
         self.assertFalse(ana.process_lock.locked())
         mock_proc.close.assert_called_once()
 
+    @patch("analyzer.Process")
+    def test_handle_process_serializes_concurrent_injections_and_skips_after_loaded(self, mock_process):
+        ana = self.analyzer
+        ana.config = MagicMock()
+        ana.config.category = "file"
+        entered_inject = threading.Event()
+        allow_finish = threading.Event()
+        active_injects = 0
+        max_concurrent_injects = 0
+        state_lock = threading.Lock()
+        inject_calls = []
+
+        def make_proc(**kwargs):
+            proc = MagicMock()
+            proc.pid = kwargs.get("pid")
+            proc.get_filepath.return_value = r"C:\Temp\child.exe"
+            proc.is_64bit.return_value = True
+
+            def fake_inject(interest):
+                nonlocal active_injects, max_concurrent_injects
+                with state_lock:
+                    active_injects += 1
+                    max_concurrent_injects = max(max_concurrent_injects, active_injects)
+                    inject_calls.append(kwargs.get("thread_id"))
+                entered_inject.set()
+                allow_finish.wait(timeout=5.0)
+                # Simulate InjectDllViaThread: DllMain sends LOADED:<pid> while inject() is still running.
+                # This also proves process_lock is NOT held across proc.inject().
+                self.pipe_handler._handle_loaded(b"4100")
+                with state_lock:
+                    active_injects -= 1
+                return True
+
+            proc.inject.side_effect = fake_inject
+            return proc
+
+        mock_process.side_effect = make_proc
+
+        with patch("analyzer.INJECT_LIST", []):
+            t1 = threading.Thread(target=self.pipe_handler._handle_process, args=(b"4100,5000",))
+            t2 = threading.Thread(target=self.pipe_handler._handle_resume, args=(b"4100,0",))
+            t1.start()
+            self.assertTrue(entered_inject.wait(timeout=2.0))
+            t2.start()
+            # Give t2 a moment to block on the per-PID injection lock while t1 is inside inject().
+            threading.Event().wait(0.05)
+            self.assertEqual(max_concurrent_injects, 1)
+            allow_finish.set()
+            t1.join(timeout=5.0)
+            t2.join(timeout=5.0)
+            self.assertFalse(t1.is_alive())
+            self.assertFalse(t2.is_alive())
+            self.assertEqual([], analyzer.INJECT_LIST)
+
+        self.assertEqual(max_concurrent_injects, 1)
+        self.assertEqual(inject_calls, [5000])
+        self.assertEqual(ana.NUM_INJECTED, 1)
+        self.assertIn(4100, ana.process_list.pids)
+        self.assertEqual(ana._pid_inject_locks, {})
+
+    @patch("analyzer.Process")
+    def test_handle_process_allows_sequential_reinjection_before_loaded_without_double_counting(self, mock_process):
+        ana = self.analyzer
+        ana.config = MagicMock()
+        ana.config.category = "url"
+        ana.config.target = "http://example.test/sample"
+        mock_proc = MagicMock()
+        mock_proc.get_filepath.return_value = r"C:\Program Files\Internet Explorer\iexplore.exe"
+        mock_proc.is_64bit.return_value = True
+        mock_process.return_value = mock_proc
+
+        with patch("analyzer.INJECT_LIST", []):
+            self.pipe_handler._handle_process(b"4101,5001")
+            # Process is still suspended (not yet LOADED) so a RunPE/RESUME notification must still re-inject.
+            self.pipe_handler._handle_resume(b"4101,0")
+            self.assertEqual(analyzer.INJECT_LIST, [4101])
+
+        self.assertEqual(mock_proc.inject.call_count, 2)
+        # URL target must remain the interest value on re-injection because NUM_INJECTED was not double-bumped.
+        self.assertEqual(
+            [c.args[0] for c in mock_proc.inject.call_args_list],
+            ["http://example.test/sample", "http://example.test/sample"],
+        )
+        self.assertEqual(ana.NUM_INJECTED, 1)
+
+    @patch("analyzer.Process")
+    def test_handle_resume_skipped_surrogate_does_not_update_lastinject_time(self, mock_process):
+        ana = self.analyzer
+        ana.config = MagicMock()
+        ana.DCOMLAUNCH_PID = 700
+        mock_proc = MagicMock()
+        mock_proc.get_filepath.return_value = r"\Device\HarddiskVolume2\Windows\System32\dllhost.exe"
+        mock_proc.get_command_line.return_value = (
+            r"C:\Windows\system32\DllHost.exe /Processid:{53362C64-A296-4F2D-A2F8-FD984D08340B}"
+        )
+        mock_proc.get_parent_pid.return_value = 700
+        mock_proc.is_64bit.return_value = True
+        mock_process.return_value = mock_proc
+
+        with patch("analyzer.INJECT_LIST", []):
+            self.pipe_handler._handle_resume(b"3882,0")
+            self.assertEqual(analyzer.INJECT_LIST, [])
+
+        mock_proc.inject.assert_not_called()
+        self.assertIsNone(ana.LASTINJECT_TIME)
+
+    @patch("analyzer.pid_from_service_name")
+    @patch("analyzer.Process")
+    def test_handle_interop_and_wmi_concurrent_inject_dcomlaunch_once(self, mock_process, mock_pid_from_service_name):
+        entered_dcom = threading.Event()
+        allow_dcom = threading.Event()
+        injected_pids = []
+
+        def fake_pid_lookup(name):
+            return 700 if name == "DcomLaunch" else 701
+
+        def make_proc(**kwargs):
+            pid = kwargs.get("pid")
+            proc = MagicMock()
+            proc.get_filepath.return_value = r"C:\Windows\System32\svchost.exe"
+
+            def fake_inject(**_kw):
+                injected_pids.append(pid)
+                if pid == 700:
+                    entered_dcom.set()
+                    allow_dcom.wait(timeout=5.0)
+                return True
+
+            proc.inject.side_effect = fake_inject
+            return proc
+
+        mock_pid_from_service_name.side_effect = fake_pid_lookup
+        mock_process.side_effect = make_proc
+
+        t1 = threading.Thread(target=self.pipe_handler._handle_interop, args=(None,))
+        t2 = threading.Thread(target=self.pipe_handler._handle_wmi, args=(None,))
+        t1.start()
+        self.assertTrue(entered_dcom.wait(timeout=2.0))
+        t2.start()
+        threading.Event().wait(0.05)
+        allow_dcom.set()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+
+        self.assertEqual(injected_pids.count(700), 1)
+        self.assertEqual(injected_pids.count(701), 1)
+
+    @patch("analyzer.Process")
+    def test_handle_service_concurrent_injects_services_once(self, mock_process):
+        ana = self.analyzer
+        ana.SERVICES_PID = 512
+        entered = threading.Event()
+        allow = threading.Event()
+        injected = []
+
+        def make_proc(**kwargs):
+            proc = MagicMock()
+            proc.get_filepath.return_value = r"C:\Windows\System32\services.exe"
+
+            def fake_inject(**_kw):
+                injected.append(kwargs.get("pid"))
+                entered.set()
+                allow.wait(timeout=5.0)
+                return True
+
+            proc.inject.side_effect = fake_inject
+            return proc
+
+        mock_process.side_effect = make_proc
+
+        t1 = threading.Thread(target=self.pipe_handler._handle_service, args=(b"svcA",))
+        t2 = threading.Thread(target=self.pipe_handler._handle_service, args=(b"svcB",))
+        t1.start()
+        self.assertTrue(entered.wait(timeout=2.0))
+        t2.start()
+        threading.Event().wait(0.05)
+        allow.set()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+
+        self.assertEqual(injected, [512])
+        self.assertTrue(ana.MONITORED_SERVICES)
+
+    @patch("analyzer.Process")
+    def test_inject_process_releases_lock_and_closes_on_exception(self, mock_process):
+        mock_proc = MagicMock()
+        mock_proc.get_filepath.side_effect = RuntimeError("query boom")
+        mock_process.return_value = mock_proc
+
+        with self.assertRaises(RuntimeError):
+            self.pipe_handler._inject_process(process_id=4102, thread_id=5002, mode=0)
+
+        self.assertFalse(self.analyzer.process_lock.locked())
+        self.assertEqual(self.analyzer._pid_inject_locks, {})
+        mock_proc.close.assert_called_once()
+
+    @patch("analyzer.subprocess.STARTUPINFO", create=True)
+    @patch("analyzer.pid_from_service_name")
+    @patch("analyzer.Process")
+    def test_handle_tasksched_releases_service_lock_before_subprocess_and_inject(
+        self, mock_process, mock_pid_from_service_name, _mock_si
+    ):
+        ana = self.analyzer
+        ana.SERVICES_PID = 512
+        mock_pid_from_service_name.return_value = 910
+        lock_states = []
+        entered_net_start = threading.Event()
+        allow_net_start = threading.Event()
+        service_done = threading.Event()
+
+        def fake_call(cmd, **_kwargs):
+            lock_states.append(("call", ana.service_lock.locked()))
+            if cmd == "net start schedule":
+                entered_net_start.set()
+                self.assertTrue(allow_net_start.wait(timeout=5.0))
+            return 0
+
+        def make_proc(**kwargs):
+            proc = MagicMock()
+            proc.get_filepath.return_value = r"C:\Windows\System32\svchost.exe"
+
+            def fake_inject(**_kw):
+                lock_states.append(("inject", kwargs.get("pid"), ana.service_lock.locked()))
+                return True
+
+            proc.inject.side_effect = fake_inject
+            return proc
+
+        self.call.side_effect = fake_call
+        mock_process.side_effect = make_proc
+
+        def run_service_handler():
+            self.pipe_handler._handle_service(b"schedule")
+            service_done.set()
+
+        t_sched = threading.Thread(target=self.pipe_handler._handle_tasksched, args=(None,))
+        t_sched.start()
+        self.assertTrue(entered_net_start.wait(timeout=2.0))
+
+        # Re-entrant SERVICE notification during `net start schedule` must not deadlock on service_lock.
+        t_svc = threading.Thread(target=run_service_handler)
+        t_svc.start()
+        self.assertTrue(service_done.wait(timeout=2.0), "_handle_service deadlocked waiting for service_lock")
+        t_svc.join(timeout=2.0)
+
+        allow_net_start.set()
+        t_sched.join(timeout=5.0)
+        self.assertFalse(t_sched.is_alive())
+        self.assertTrue(ana.MONITORED_TASKSCHED)
+        self.assertTrue(ana.MONITORED_SERVICES)
+        self.assertTrue(all(not locked for *_, locked in lock_states))
+
+    @patch("analyzer.subprocess.STARTUPINFO", create=True)
+    @patch("analyzer.pid_from_service_name")
+    @patch("analyzer.Process")
+    def test_handle_bits_releases_service_lock_before_subprocess_and_inject(
+        self, mock_process, mock_pid_from_service_name, _mock_si
+    ):
+        ana = self.analyzer
+        ana.SERVICES_PID = 513
+        mock_pid_from_service_name.side_effect = [700, 920]
+        lock_states = []
+        entered_net_start = threading.Event()
+        allow_net_start = threading.Event()
+        service_done = threading.Event()
+
+        def fake_call(cmd, **_kwargs):
+            lock_states.append(("call", ana.service_lock.locked()))
+            if cmd == "net start BITS":
+                entered_net_start.set()
+                self.assertTrue(allow_net_start.wait(timeout=5.0))
+            return 0
+
+        def make_proc(**kwargs):
+            proc = MagicMock()
+            proc.get_filepath.return_value = r"C:\Windows\System32\svchost.exe"
+
+            def fake_inject(**_kw):
+                lock_states.append(("inject", kwargs.get("pid"), ana.service_lock.locked()))
+                return True
+
+            proc.inject.side_effect = fake_inject
+            return proc
+
+        self.call.side_effect = fake_call
+        mock_process.side_effect = make_proc
+
+        def run_service_handler():
+            self.pipe_handler._handle_service(b"BITS")
+            service_done.set()
+
+        t_bits = threading.Thread(target=self.pipe_handler._handle_bits, args=(None,))
+        t_bits.start()
+        self.assertTrue(entered_net_start.wait(timeout=2.0))
+
+        t_svc = threading.Thread(target=run_service_handler)
+        t_svc.start()
+        self.assertTrue(service_done.wait(timeout=2.0), "_handle_service deadlocked waiting for service_lock")
+        t_svc.join(timeout=2.0)
+
+        allow_net_start.set()
+        t_bits.join(timeout=5.0)
+        self.assertFalse(t_bits.is_alive())
+        self.assertTrue(ana.MONITORED_BITS)
+        self.assertTrue(ana.MONITORED_DCOM)
+        self.assertTrue(ana.MONITORED_SERVICES)
+        self.assertTrue(all(not locked for *_, locked in lock_states))
+
+    @patch("analyzer.subprocess.STARTUPINFO", create=True)
+    @patch("analyzer.get_explorer_pid", return_value=801)
+    @patch("analyzer.pid_from_service_name")
+    @patch("analyzer.Process")
+    def test_shell_and_service_handlers_skip_already_tracked_pids_and_dedupe_critical_list(
+        self, mock_process, mock_pid_from_service_name, _mock_explorer, _mock_si
+    ):
+        ana = self.analyzer
+        ana.SERVICES_PID = 805
+        ana.process_list.pids.extend([801, 802, 803, 804, 805, 806])
+        ana.CRITICAL_PROCESS_LIST.append(805)
+        mock_pid_from_service_name.side_effect = [802, 803, 804, 806]
+
+        self.pipe_handler._handle_shell(None)
+        self.pipe_handler._handle_interop(None)
+        self.pipe_handler._handle_wmi(None)
+        self.pipe_handler._handle_tasksched(None)
+        self.pipe_handler._handle_bits(None)
+        self.pipe_handler._handle_service(b"MySvc")
+
+        mock_process.assert_not_called()
+        self.assertIsNone(ana.LASTINJECT_TIME)
+        self.assertEqual(sorted(ana.CRITICAL_PROCESS_LIST), [801, 802, 803, 804, 805, 806])
+
+    @patch("analyzer.get_explorer_pid", return_value=4300)
+    @patch("analyzer.Process")
+    def test_handle_shell_serializes_with_handle_process_via_pid_inject_lock(self, mock_process, _mock_explorer):
+        ana = self.analyzer
+        ana.config = MagicMock()
+        ana.config.category = "file"
+        entered_inject = threading.Event()
+        allow_finish = threading.Event()
+        active_injects = 0
+        max_concurrent_injects = 0
+        state_lock = threading.Lock()
+        inject_count = 0
+
+        def make_proc(**kwargs):
+            proc = MagicMock()
+            proc.pid = kwargs.get("pid")
+            proc.get_filepath.return_value = r"C:\Windows\explorer.exe"
+            proc.is_64bit.return_value = True
+
+            def fake_inject(*_args, **_kw):
+                nonlocal active_injects, max_concurrent_injects, inject_count
+                with state_lock:
+                    active_injects += 1
+                    inject_count += 1
+                    max_concurrent_injects = max(max_concurrent_injects, active_injects)
+                entered_inject.set()
+                allow_finish.wait(timeout=5.0)
+                self.pipe_handler._handle_loaded(b"4300")
+                with state_lock:
+                    active_injects -= 1
+                return True
+
+            proc.inject.side_effect = fake_inject
+            return proc
+
+        mock_process.side_effect = make_proc
+
+        with patch("analyzer.INJECT_LIST", []):
+            t1 = threading.Thread(target=self.pipe_handler._handle_process, args=(b"4300,5100",))
+            t2 = threading.Thread(target=self.pipe_handler._handle_shell, args=(None,))
+            t1.start()
+            self.assertTrue(entered_inject.wait(timeout=2.0))
+            t2.start()
+            threading.Event().wait(0.05)
+            self.assertEqual(max_concurrent_injects, 1)
+            allow_finish.set()
+            t1.join(timeout=5.0)
+            t2.join(timeout=5.0)
+
+        self.assertEqual(max_concurrent_injects, 1)
+        self.assertEqual(inject_count, 1)
+        self.assertEqual(ana.CRITICAL_PROCESS_LIST, [4300])
+        self.assertEqual(ana._pid_inject_locks, {})
+
+    @patch("analyzer.get_explorer_pid", return_value=4301)
+    @patch("analyzer.Process")
+    def test_inject_service_pid_releases_locks_before_sleep(self, mock_process, _mock_explorer):
+        ana = self.analyzer
+        mock_proc = MagicMock()
+        mock_proc.get_filepath.return_value = r"C:\Windows\explorer.exe"
+        mock_process.return_value = mock_proc
+        sleep_checks = []
+
+        def check_sleep(ms):
+            sleep_checks.append((ms, ana.service_lock.locked(), ana.process_lock.locked(), dict(ana._pid_inject_locks)))
+
+        with patch("analyzer.KERNEL32.Sleep", side_effect=check_sleep):
+            self.pipe_handler._handle_shell(None)
+
+        self.assertEqual(sleep_checks, [(2000, False, False, {})])
+
 
 class TestUiaSurrogateHelpers(unittest.TestCase):
     def test_is_windows_dllhost_path(self):
@@ -1208,6 +1657,16 @@ class TestUiaSurrogateHelpers(unittest.TestCase):
                 r'"C:\Windows\SysWOW64\DllHost.exe" -processid:{60a90a2f-858d-42af-8929-82be9d99e8a1} '
             )
         )
+        self.assertTrue(
+            analyzer.is_uia_surrogate_command_line(
+                r"C:\Windows\system32\DllHost.exe /Processid:{53362C64-A296-4F2D-A2F8-FD984D08340B}"
+            )
+        )
+        self.assertTrue(
+            analyzer.is_uia_surrogate_command_line(
+                r'"C:\Windows\SysWOW64\DllHost.exe" -processid:{53362c32-a296-4f2d-a2f8-fd984d08340b} '
+            )
+        )
         self.assertFalse(
             analyzer.is_uia_surrogate_command_line(
                 r"C:\Windows\system32\DllHost.exe /Processid:{3AD05575-8857-4850-9277-11B85BDB8E09}"
@@ -1216,6 +1675,11 @@ class TestUiaSurrogateHelpers(unittest.TestCase):
         self.assertFalse(
             analyzer.is_uia_surrogate_command_line(
                 r"C:\Windows\system32\DllHost.exe /Processid:{49F171DD-B51A-40D3-9A6C-52D674CC729D} /extra"
+            )
+        )
+        self.assertFalse(
+            analyzer.is_uia_surrogate_command_line(
+                r"C:\Windows\system32\DllHost.exe /Processid:{53362C64-A296-4F2D-A2F8-FD984D08340B} /extra"
             )
         )
         self.assertFalse(analyzer.is_uia_surrogate_command_line(r"C:\Windows\system32\DllHost.exe"))

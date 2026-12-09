@@ -73,7 +73,9 @@ class Task(Base):
     # Task tags
     tags_tasks: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     # Virtual machine tags
-    tags: Mapped[List["Tag"]] = relationship(secondary=tasks_tags, back_populates="tasks", passive_deletes=True)
+    tags: Mapped[List["Tag"]] = relationship(
+        secondary=tasks_tags, back_populates="tasks", passive_deletes=True, order_by="Tag.id"
+    )
     options: Mapped[Optional[str]] = mapped_column(Text(), nullable=True)
     platform: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     memory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -167,6 +169,9 @@ class Task(Base):
             value = getattr(self, column.name)
             if isinstance(value, datetime):
                 d[column.name] = value.strftime("%Y-%m-%d %H:%M:%S")
+            elif column.name == "attributes" and isinstance(value, dict) and "vnc_password" in value:
+                # Never expose ephemeral per-task VNC credentials through general task serialization.
+                d[column.name] = {k: v for k, v in value.items() if k != "vnc_password"}
             else:
                 d[column.name] = value
 

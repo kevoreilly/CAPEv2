@@ -113,12 +113,26 @@ index_filenames = no
 # DocumentDB. Default yes = pymongo's own default (unchanged for stock MongoDB).
 # retrywrites = yes
 
-# Automatically delete large dict values that exceed mongos 16MB limitation
-# Note: This only deletes dict keys from data stored in MongoDB. You would
-# still get the full dataset if you parsed the results dict in another
-# reporting module or from the jsondump module.
+# Lossy fallback used when chunk_large_docs = no: deletes the largest keys until the
+# report fits in MongoDB's 16MB limit. You still get the full dataset from the
+# jsondump module, if enabled.
+# With both options off, an oversized report is not stored in MongoDB.
 fix_large_docs = yes
 
+# Non-lossy large document handling: move oversized sections to analysis_chunks.
+chunk_large_docs = no
+# List of fields that can be chunked if they are too large to store in MongoDB.
+# Separated by commas.
+chunkable_non_query_fields = strings, behavior.processtree, behavior.processes, behavior.summary, procdump, static, dropped, suricata, signatures, network, target, CAPE, statistics, memory, js_log
+# Keep analysis root doc below this size (bytes), must be < 16MB BSON cap.
+chunk_large_docs_target_bytes = 14680064
+# Minimum section size eligible for offload (bytes).
+chunk_large_docs_min_section_bytes = 1048576
+# Chunk payload fragment size (bytes).
+analysis_chunks_bytes = 2097152
+# Max size (bytes) of the searchable copy kept next to each chunked section. Fields that would
+# push it past this aren't searchable while their section is chunked.
+chunk_search_copy_max_bytes = 1048576
 # Default timeout for MongoDB queries in milliseconds
 query_timeout = 20000
 # Stricter timeout for regex queries in milliseconds

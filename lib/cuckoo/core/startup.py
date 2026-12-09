@@ -323,6 +323,7 @@ def check_webgui_mongo(exit_on_connection_failure=True):
                 ("analysis", [("info.id", -1)], {"name": "info_id_desc"}),
                 ("calls", [("task_id", 1)], {"name": "task_id_1"}),
                 ("files", [("_task_ids", 1)], {}),
+                ("analysis_chunks", [("task_id", 1), ("path", 1), ("seq", 1)], {"name": "analysis_chunks_tid_path_seq"}),
             ]
             if repconf.mongodb.get("index_yara", False):
                 index_configs.extend([
@@ -491,6 +492,7 @@ def init_tasks():
             log.info("Rescheduled task with ID %s and target %s", task.id, task.target)
         else:
             # ToDo here?
+            db.clear_vnc_password(task.id)
             db.set_status(task.id, TASK_FAILED_ANALYSIS)
             log.info("Updated running task ID %s status to failed_analysis", task.id)
 

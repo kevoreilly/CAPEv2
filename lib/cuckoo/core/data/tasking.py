@@ -103,6 +103,13 @@ sandbox_packages = (
     "inf",
 )
 
+def _lookup_precomputed_hashes(file_path, precomputed_hashes):
+    if not precomputed_hashes:
+        return None
+    key = file_path.decode("utf-8", "replace") if isinstance(file_path, bytes) else file_path
+    return precomputed_hashes.get(key) or precomputed_hashes.get(file_path)
+
+
 class TasksMixIn:
     def add(
         self,
@@ -128,6 +135,7 @@ class TasksMixIn:
         tags_tasks=False,
         user_id=0,
         attributes=None,
+        file_hashes=None,
     ):
         """Add a task to database.
         @param obj: object to add (File or URL).
@@ -156,18 +164,23 @@ class TasksMixIn:
 
         with self.session.begin():
             if isinstance(obj, (File, PCAP, Static)):
-                fileobj = File(obj.file_path)
-                file_type = fileobj.get_type()
-                file_md5 = fileobj.get_md5()
-                file_sha256 = fileobj.get_sha256()
+                fileobj = obj if isinstance(obj, File) else File(obj.file_path)
+                if file_hashes:
+                    fileobj.apply_hashes(file_hashes)
+                if not fileobj._sha256:
+                    fileobj.calc_hashes(include_extended=False)
+                file_sha256 = fileobj._sha256
                 # check if hash is known already
                 # ToDo consider migrate to _get_or_create?
                 sample = self.session.scalar(select(Sample).where(Sample.sha256 == file_sha256))
                 if not sample:
+                    if not (fileobj._md5 and fileobj._crc32 and fileobj._sha1 and fileobj._sha512):
+                        fileobj.calc_hashes(include_extended=False)
+                    file_type = fileobj.get_type()
                     try:
                         with self.session.begin_nested():
                             sample = Sample(
-                                md5=file_md5,
+                                md5=fileobj.get_md5(),
                                 crc32=fileobj.get_crc32(),
                                 sha1=fileobj.get_sha1(),
                                 sha256=file_sha256,
@@ -239,6 +252,8 @@ class TasksMixIn:
                     attributes = None
             if isinstance(attributes, dict):
                 for k, v in attributes.items():
+                    if k == "vnc_password":
+                        continue
                     task.set_attribute(k, v)
 
             # Obtain an ID without committing the caller's transaction.
@@ -300,6 +315,7 @@ class TasksMixIn:
         user_id=0,
         parent_sample = None,
         attributes=None,
+        file_hashes=None,
     ):
         """Add a task to database from file path.
         @param file_path: sample path.
@@ -337,7 +353,7 @@ class TasksMixIn:
             package = web_conf.url_analysis.package
 
         return self.add(
-            File(file_path),
+            File(file_path).apply_hashes(file_hashes),
             timeout=timeout,
             package=package,
             options=options,
@@ -435,6 +451,7 @@ class TasksMixIn:
         user_id=0,
         category=None,
         attributes=None,
+        precomputed_hashes=None,
     ):
         """
         Handles ZIP file submissions, submitting each extracted file to the database
@@ -499,6 +516,7 @@ class TasksMixIn:
                 options=options,
                 package=package,
                 attributes=attributes,
+                precomputed_hashes=precomputed_hashes,
             )
             return task_ids, details
 
@@ -519,7 +537,11 @@ class TasksMixIn:
         extracted_files, demux_error_msgs = demux_sample(file_path, package, options, platform=platform)
         # check if len is 1 and the same file, if diff register file, and set parent
         if extracted_files and not any(file_path == path for path, _ in extracted_files):
-            parent_sample = self.register_sample(File(file_path), source_url=source_url)
+            parent_sample = self.register_sample(
+                File(file_path),
+                source_url=source_url,
+                file_hashes=_lookup_precomputed_hashes(file_path, precomputed_hashes),
+            )
             if conf.cuckoo.delete_archive:
                 if path_exists(file_path):
                     path_delete(file_path.decode())
@@ -541,6 +563,7 @@ class TasksMixIn:
                     platform=platform,
                     parent_sample=parent_sample,
                     attributes=attributes,
+                    precomputed_hashes=precomputed_hashes,
                 )
                 continue
             if static:
@@ -554,7 +577,7 @@ class TasksMixIn:
                         config = static_extraction(file)
                 if config or only_extraction:
                     task_ids += self.add_static(
-                        file_path=file, priority=priority, tlp=tlp, user_id=user_id, options=options, platform=platform, parent_sample=parent_sample, attributes=attributes,
+                        file_path=file, priority=priority, tlp=tlp, user_id=user_id, options=options, platform=platform, parent_sample=parent_sample, attributes=attributes, precomputed_hashes=precomputed_hashes,
                     )
 
             if not config and not only_extraction:
@@ -593,6 +616,7 @@ class TasksMixIn:
                 else:
                     task_machines = [machine]
 
+                file_hashes = _lookup_precomputed_hashes(file, precomputed_hashes)
                 for task_machine in task_machines:
                     task_id = self.add_path(
                         file_path=file.decode(),
@@ -615,6 +639,7 @@ class TasksMixIn:
                         user_id=user_id,
                         parent_sample=parent_sample,
                         attributes=attributes,
+                        file_hashes=file_hashes,
                     )
                     if task_id:
                         task_ids.append(task_id)
@@ -644,6 +669,7 @@ class TasksMixIn:
         tlp=None,
         user_id=0,
         attributes=None,
+        file_hashes=None,
     ):
         return self.add(
             PCAP(file_path.decode()),
@@ -661,6 +687,7 @@ class TasksMixIn:
             tlp=tlp,
             user_id=user_id,
             attributes=attributes,
+            file_hashes=file_hashes,
         )
 
     def add_static(
@@ -682,6 +709,7 @@ class TasksMixIn:
         user_id=0,
         parent_sample=None,
         attributes=None,
+        precomputed_hashes=None,
     ):
         extracted_files, demux_error_msgs = demux_sample(file_path, package, options, platform=platform)
 
@@ -692,7 +720,10 @@ class TasksMixIn:
         # ToDo callback maybe or inside of the self.add
         if extracted_files and not any(file_path == path for path, _ in extracted_files):
             if not parent_sample:
-                parent_sample = self.register_sample(File(file_path))
+                parent_sample = self.register_sample(
+                    File(file_path),
+                    file_hashes=_lookup_precomputed_hashes(file_path, precomputed_hashes),
+                )
             if conf.cuckoo.delete_archive:
                 # ToDo keep as info for now
                 if path_exists(file_path):
@@ -703,7 +734,7 @@ class TasksMixIn:
         # create tasks for each file in the archive
         for file, platform in extracted_files:
             task_id = self.add(
-                Static(file.decode()),
+                Static(file.decode()).apply_hashes(_lookup_precomputed_hashes(file, precomputed_hashes)),
                 timeout=timeout,
                 package=package,
                 options=options,
@@ -809,11 +840,39 @@ class TasksMixIn:
                 log.debug("Database error setting VPN port: For task %s", task_id)
                 return
 
-            # This logic remains the same
+            # Replace any prior vnc_port token so dead-machine retries do not duplicate it.
             if task.options:
-                task.options += f",vnc_port={port}"
+                parts = [p for p in task.options.split(",") if p.split("=", 1)[0].strip() != "vnc_port"]
+                parts.append(f"vnc_port={port}")
+                task.options = ",".join(parts)
             else:
                 task.options = f"vnc_port={port}"
+
+    def set_vnc_password(self, task_id: int, password: str) -> bool:
+        """Persist an ephemeral per-task VNC password in Task.attributes."""
+        try:
+            task_id = int(task_id)
+        except (TypeError, ValueError):
+            return False
+        if not password:
+            return False
+        if not self.set_task_attribute(task_id, "vnc_password", password):
+            log.debug("Database error setting VNC password: For task %s", task_id)
+            return False
+        return True
+
+    def clear_vnc_password(self, task_id: int) -> None:
+        """Remove any ephemeral per-task VNC password from Task.attributes."""
+        with self.session.begin():
+            try:
+                task_id = int(task_id)
+            except (TypeError, ValueError):
+                return
+            task = self.session.get(Task, task_id)
+            if task is None or not isinstance(task.attributes, dict):
+                return
+            if "vnc_password" in task.attributes:
+                del task.attributes["vnc_password"]
 
     def _task_arch_tags_helper(self, task: Task):
         # Are there available machines that match up with a task?
@@ -842,6 +901,9 @@ class TasksMixIn:
         with self.session.begin():
             if status != TASK_DISTRIBUTED_COMPLETED:
                 task.status = status
+
+            if status != TASK_RUNNING and isinstance(task.attributes, dict) and "vnc_password" in task.attributes:
+                del task.attributes["vnc_password"]
 
             if status in (TASK_RUNNING, TASK_DISTRIBUTED):
                 task.started_on = _utcnow_naive()
@@ -933,8 +995,11 @@ class TasksMixIn:
             elif task.category == "static":
                 add = self.add_static
 
-            # Change status to recovered.
-            self.session.get(Task, task_id).status = TASK_RECOVERED
+            # Change status to recovered and scrub any ephemeral VNC password from the old task.
+            recovered_task = self.session.get(Task, task_id)
+            recovered_task.status = TASK_RECOVERED
+            if isinstance(recovered_task.attributes, dict) and "vnc_password" in recovered_task.attributes:
+                del recovered_task.attributes["vnc_password"]
 
             # Normalize tags.
             if task.tags:
@@ -964,6 +1029,9 @@ class TasksMixIn:
                 log.warning("Unable to find valid target for task: %s", task_id)
                 return
 
+            task_attrs = dict(task.attributes) if isinstance(task.attributes, dict) else task.attributes
+            if isinstance(task_attrs, dict):
+                task_attrs.pop("vnc_password", None)
             new_task_id = None
             if task.category in ("file", "url"):
                 new_task_id = add(
@@ -981,6 +1049,8 @@ class TasksMixIn:
                     task.clock,
                     tlp=task.tlp,
                     route=task.route,
+                    user_id=task.user_id,
+                    attributes=task_attrs,
                 )
             elif task.category in ("pcap", "static"):
                 new_task_id = add(
@@ -997,6 +1067,8 @@ class TasksMixIn:
                     task.enforce_timeout,
                     task.clock,
                     tlp=task.tlp,
+                    user_id=task.user_id,
+                    attributes=task_attrs,
                 )
 
             self.session.get(Task, task_id).custom = f"Recovery_{new_task_id}"

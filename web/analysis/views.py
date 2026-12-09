@@ -5,6 +5,7 @@
 import base64
 import collections
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -32,10 +33,18 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import api_view, authentication_classes
 
 MONGO_DOCUMENT_TOO_LARGE_ERRORS = ()
+MONGO_OPERATION_FAILURE_ERRORS = ()
+BSON_BINARY = None
+BSON_JSON_UTIL = None
 try:
-    from pymongo.errors import DocumentTooLarge
+    from bson import json_util as _bson_json_util
+    from bson.binary import Binary as _bson_binary
+    from pymongo.errors import DocumentTooLarge, OperationFailure
 
+    BSON_BINARY = _bson_binary
+    BSON_JSON_UTIL = _bson_json_util
     MONGO_DOCUMENT_TOO_LARGE_ERRORS = (DocumentTooLarge,)
+    MONGO_OPERATION_FAILURE_ERRORS = (OperationFailure,)
 except ImportError:
     pass
 
@@ -43,13 +52,14 @@ sys.path.append(settings.CUCKOO_PATH)
 
 from lib.cuckoo.common.pcap_utils import PcapToNg
 import modules.processing.network as network
-from lib.cuckoo.common.config import Config
+from lib.cuckoo.common.config import Config, get_raw_config_str
 from lib.cuckoo.common.constants import ANALYSIS_BASE_PATH, CUCKOO_ROOT
 from lib.cuckoo.common.path_utils import path_exists, path_get_size, path_mkdir, path_read_file, path_safe
 from lib.cuckoo.common.utils import delete_folder, get_cape_external_dir, yara_detected
 from lib.cuckoo.common.web_utils import category_all_files, force_int, my_rate_minutes, my_rate_seconds, perform_search, rateblock, statistics
 from lib.cuckoo.core.database import Database, TasksMixIn
 from lib.cuckoo.core.data.task import TASK_PENDING, Task
+from modules.reporting.mongodb import CHUNKABLE_NON_QUERY_FIELDS, with_search_copy
 from modules.reporting.report_doc import CHUNK_CALL_SIZE
 from lib.cuckoo.common.hunting import load_hunt_map
 
@@ -202,7 +212,15 @@ except Exception:
 if enabledconf["mongodb"]:
     from bson.objectid import ObjectId
 
-    from dev_utils.mongodb import mongo_aggregate, mongo_delete_data, mongo_find, mongo_find_one, mongo_update_one
+    from dev_utils.mongodb import (
+        mongo_aggregate,
+        mongo_delete_data,
+        mongo_delete_many,
+        mongo_find,
+        mongo_find_one,
+        mongo_insert_one,
+        mongo_update_one,
+    )
 
 es_as_db = False
 essearch = False
@@ -230,7 +248,127 @@ anon_not_viewable_func_list = (
     "filtered_chunk",
     "search_behavior",
     "statistics_data",
+    "vtupload",
 )
+
+ANALYSIS_CHUNKS_COLL = "analysis_chunks"
+
+
+def _is_mongo_doc_too_large(exc: Exception) -> bool:
+    if isinstance(exc, MONGO_DOCUMENT_TOO_LARGE_ERRORS):
+        return True
+    if isinstance(exc, MONGO_OPERATION_FAILURE_ERRORS) and getattr(exc, "code", None) in (10334, 15):
+        return True
+    msg = str(exc)
+    return "BSONObjectTooLarge" in msg or "BSONObj size" in msg
+
+
+def _store_chunked_analysis_field(task_id: int, field_path: str, value):
+    dumps = BSON_JSON_UTIL.dumps if BSON_JSON_UTIL is not None else json.dumps
+    raw = dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    raw_chunk_size = int(reporting_cfg.mongodb.get("analysis_chunks_bytes", 2 * 1024 * 1024))
+    chunk_size = max(1, min(raw_chunk_size, 15 * 1024 * 1024))
+    part_ids = []
+    total = max(1, (len(raw) + chunk_size - 1) // chunk_size)
+
+    try:
+        for seq in range(total):
+            part = raw[seq * chunk_size : (seq + 1) * chunk_size]
+            part_doc = {
+                "task_id": int(task_id),
+                "path": field_path,
+                "seq": seq,
+                "total": total,
+                "codec": "json-v1",
+                "sha256": digest,
+                "data": BSON_BINARY(part) if BSON_BINARY is not None else part,
+            }
+            part_ids.append(mongo_insert_one(ANALYSIS_CHUNKS_COLL, part_doc).inserted_id)
+    except Exception:
+        if part_ids:
+            mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": part_ids}})
+        raise
+
+    return {
+        "__chunked__": True,
+        "collection": ANALYSIS_CHUNKS_COLL,
+        "codec": "json-v1",
+        "parts": part_ids,
+        "path": field_path,
+        "sha256": digest,
+        "orig_bytes": len(raw),
+        "stored_bytes": len(raw),
+    }
+
+
+def _cleanup_chunk_orphans_for_field(task_id: int, field_path: str, keep_part_ids=None):
+    query = {"task_id": int(task_id), "path": field_path}
+    if keep_part_ids:
+        query["_id"] = {"$nin": list(keep_part_ids)}
+    mongo_delete_many(ANALYSIS_CHUNKS_COLL, query)
+
+
+def _chunked_parent_section(doc_id, field_path: str, value):
+    """$set on a sub-path of a chunked section lands inside the pointer and is lost on rehydration.
+    If a parent of field_path is chunked, return that parent's path and its rehydrated content with
+    value applied, so the whole section is rewritten; otherwise return field_path and value unchanged.
+    """
+    from dev_utils.mongo_hooks import _is_chunk_pointer, _rehydrate_chunk_pointer
+
+    parts = field_path.split(".")
+    if len(parts) == 1:
+        return field_path, value, False
+    projection = {
+        ".".join(parts[:i] + [f]): 1
+        for i in range(1, len(parts))
+        for f in ("__chunked__", "collection", "parts", "sha256", "path")
+    }
+    node = mongo_find_one("analysis", {"_id": ObjectId(doc_id)}, projection, no_hooks=True) or {}
+    for i in range(1, len(parts)):
+        node = node.get(parts[i - 1]) if isinstance(node, dict) else None
+        if _is_chunk_pointer(node):
+            section = _rehydrate_chunk_pointer(node)
+            if not isinstance(section, dict):
+                raise RuntimeError(f"Failed to rehydrate chunked section '{'.'.join(parts[:i])}'")
+            parent = section
+            for part in parts[i:-1]:
+                parent = parent.setdefault(part, {})
+            parent[parts[-1]] = value
+            return ".".join(parts[:i]), section, True
+    return field_path, value, False
+
+
+def _safe_update_analysis_field(doc_id, task_id: int, field_path: str, value):
+    """$set one analysis field; if that makes the document too large and the field is chunkable,
+    store the value in analysis_chunks and $set a pointer to it instead."""
+    field_path, value, was_chunked = _chunked_parent_section(doc_id, field_path, value)
+    chunking_enabled = bool(reporting_cfg.mongodb.get("chunk_large_docs", False))
+    first_exc = None
+    try:
+        mongo_update_one("analysis", {"_id": ObjectId(doc_id)}, {"$set": {field_path: value}})
+        if was_chunked or chunking_enabled:
+            _cleanup_chunk_orphans_for_field(task_id=task_id, field_path=field_path)
+        return
+    except Exception as exc:
+        first_exc = exc
+        if not _is_mongo_doc_too_large(exc):
+            raise
+
+    root_field = field_path.split(".")[0]
+    is_chunkable = chunking_enabled and (
+        field_path in CHUNKABLE_NON_QUERY_FIELDS or root_field in CHUNKABLE_NON_QUERY_FIELDS
+    )
+    if not is_chunkable:
+        raise first_exc
+
+    pointer = _store_chunked_analysis_field(task_id=task_id, field_path=field_path, value=value)
+    try:
+        mongo_update_one("analysis", {"_id": ObjectId(doc_id)}, {"$set": {field_path: with_search_copy(field_path, value, pointer)}})
+        _cleanup_chunk_orphans_for_field(task_id=task_id, field_path=field_path, keep_part_ids=pointer["parts"])
+    except Exception:
+        mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": pointer["parts"]}})
+        raise
 
 
 # Conditional decorator for web authentication
@@ -3084,9 +3222,8 @@ def report(request, task_id):
     if HAVE_REQUEST and enabledconf["distributed"]:
         try:
             headers = {}
-            from lib.cuckoo.common.config import Config
             dist_conf = Config("distributed")
-            auth_token = dist_conf.distributed.get("auth_token")
+            auth_token = get_raw_config_str(dist_conf, "distributed", "auth_token")
             if auth_token:
                 headers = {"X-API-Token": auth_token}
             res = requests.get(f"http://127.0.0.1:9003/task/{task_id}", headers=headers, timeout=3, verify=False)
@@ -3129,6 +3266,10 @@ def report(request, task_id):
             if record["info"]["id"] == report["info"]["id"]:
                 continue
             existent_tasks[record["info"]["id"]] = record.get("detections")
+
+    # overview/_info.html shows the task owner; only get_analysis_info() set it before, so the badge never rendered here
+    if settings.WEB_AUTHENTICATION and enabledconf.get("display_submitter"):
+        report["info"]["submitter_username"] = _get_username_by_id(report["info"].get("user_id"))
 
     # process log per task if enabled:
     process_log_path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "process.log")
@@ -3719,8 +3860,8 @@ def search(request, searched=""):
         else:
             value = searched.strip()
 
-        # Check on search size. But malscore, ID and package can be strings of less than 3 characters.
-        if term not in {"malscore", "id", "ids", "package"} and len(value) < 3:
+        # Check on search size. But malscore, ID, package and magika can be strings of less than 3 characters.
+        if term.lower() not in {"malscore", "id", "ids", "package", "magika"} and len(value) < 3:
             return render(
                 request,
                 "analysis/search.html",
@@ -3787,7 +3928,9 @@ def search(request, searched=""):
         for result in records or []:
             new = None
             if enabledconf["mongodb"] and enabledconf["elasticsearchdb"] and essearch and not term:
-                new = get_analysis_info(db, id=int(result["_source"]["task_id"]))
+                task_id = result.get("task_id") if "task_id" in result else (result.get("_source") or {}).get("task_id")
+                if task_id is not None:
+                    new = get_analysis_info(db, id=int(task_id))
             if enabledconf["mongodb"] and term and "info" in result:
                 new = get_analysis_info(db, id=int(result["info"]["id"]))
             if es_as_db:
@@ -3930,17 +4073,21 @@ def comments(request, task_id):
         if not comment:
             return render(request, "error.html", {"error": "No comment provided."})
 
+        report = None
+        esid = None
+        esidx = None
         if enabledconf["mongodb"]:
             report = mongo_find_one("analysis", {"info.id": int(task_id)}, {"info.comments": 1, "_id": 0}, sort=[("_id", -1)])
         if es_as_db:
-            query = es.search(index=get_analysis_index(), query=get_query_by_info_id(task_id))["hits"]["hits"][0]
-            report = query["_source"]
-            esid = query["_id"]
-            esidx = query["_index"]
-        if "comments" in report["info"]:
-            curcomments = report["info"]["comments"]
-        else:
-            curcomments = []
+            hits = es.search(index=get_analysis_index(), query=get_query_by_info_id(task_id)).get("hits", {}).get("hits", [])
+            if hits:
+                query = hits[0]
+                report = query.get("_source")
+                esid = query.get("_id")
+                esidx = query.get("_index")
+        if not report:
+            return render(request, "error.html", {"error": "Analysis not found."})
+        curcomments = list((report.get("info") or {}).get("comments") or [])
         buf = {}
         buf["Timestamp"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         escape_map = {
@@ -3957,7 +4104,7 @@ def comments(request, task_id):
         curcomments.insert(0, buf)
         if enabledconf["mongodb"]:
             mongo_update_one("analysis", {"info.id": int(task_id)}, {"$set": {"info.comments": curcomments}})
-        if es_as_db:
+        if es_as_db and esid is not None and esidx is not None:
             es.update(index=esidx, id=esid, body={"doc": {"info": {"comments": curcomments}}})
         return redirect("report", task_id=task_id)
 
@@ -4132,10 +4279,13 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
                 from lib.cuckoo.common.integrations.similarity.base import _as_bool
 
                 scfg = dict(integrations_cfg.get("similarity"))
+                raw_ssl = scfg.get("kesakode_ssl_verify", True)
+                if raw_ssl is None or (isinstance(raw_ssl, str) and not raw_ssl.strip()):
+                    raw_ssl = True
                 client = MalcatClient(
                     host=scfg.get("kesakode_host") or "http://127.0.0.1:8090",
                     api_key=scfg.get("kesakode_apikey") or "",
-                    ssl_verify=_as_bool(scfg.get("kesakode_ssl_verify", True)),
+                    ssl_verify=_as_bool(raw_ssl),
                     timeout=int(scfg.get("timeout", 120) or 120),
                 )
                 with open(path, "rb") as fh:
@@ -4298,9 +4448,44 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
     if service == "kesakode" and isinstance(details, dict) and "code_similarity_matches" in details:
         kesakode_rows = details["code_similarity_matches"]
 
+    def _load_on_demand_graphs():
+        vba2graph_dict_content = {}
+        vba2graph_svg_path = os.path.join(
+            ANALYSIS_BASE_PATH, "analyses", str(task_id), "vba2graph", "svg", sha256 + ".svg"
+        )
+        if (
+            path_exists(vba2graph_svg_path)
+            and os.path.isfile(vba2graph_svg_path)
+            and _path_safe(vba2graph_svg_path)
+            and path_get_size(vba2graph_svg_path) < 512 * 1024
+        ):
+            vba2graph_dict_content[sha256] = Path(vba2graph_svg_path).read_text()
+
+        bingraph_dict_content = {}
+        bingraph_path = os.path.join(ANALYSIS_BASE_PATH, "analyses", str(task_id), "bingraph")
+        if path_exists(bingraph_path) and os.path.isdir(bingraph_path):
+            for f in sorted(os.listdir(bingraph_path)):
+                if f.startswith(sha256) and f.endswith(".svg"):
+                    tmp_file = os.path.join(bingraph_path, f)
+                    if os.path.isfile(tmp_file) and _path_safe(tmp_file) and path_get_size(tmp_file) < 512 * 1024:
+                        bingraph_dict_content[sha256] = Path(tmp_file).read_text()
+                        break
+
+        return {
+            "vba2graph": {
+                "enabled": bool(vba2graph_dict_content) or (HAVE_VBA2GRAPH and processing_cfg.vba2graph.enabled),
+                "content": vba2graph_dict_content,
+            },
+            "bingraph": {
+                "enabled": bool(bingraph_dict_content) or (HAVE_BINGRAPH and reporting_cfg.bingraph.enabled),
+                "content": bingraph_dict_content,
+            },
+        }
+
     if details is not False:
         # Use no_hooks=True to avoid running heavy hooks just to get the _id for update
-        projection = {"_id": 1, category: 1}
+        # Read target.file through "target": a sub-path of a chunked target comes back empty
+        projection = {"_id": 1, category.split(".")[0]: 1}
         if service == "kesakode":
             projection["similarity"] = 1
         buf = (
@@ -4321,10 +4506,16 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
                     update_static_preview_service(sha256, service, details)
                 if request.headers.get("HX-Request"):
                     preview = dict(get_static_preview(task, run_full=False) or {})
+                    preview["graphs"] = _load_on_demand_graphs()
                     preview["expand_service"] = service
                     return render(request, "analysis/generic/_file_info.html", preview)
                 return redirect("submission_status", task_id=task_id)
             return render(request, "error.html", {"error": f"Task {task_id} not found in results database"})
+
+        # no_hooks=True above skips the rehydrate hook, so rebuild chunked sections here
+        from dev_utils.mongo_hooks import rehydrate_analysis_chunks
+
+        buf = rehydrate_analysis_chunks(buf)
 
         servicedata = {}
         if category == "CAPE":
@@ -4374,8 +4565,17 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
                 if updated_sim is not None:
                     update_doc["similarity"] = updated_sim
             try:
-                mongo_update_one("analysis", {"_id": ObjectId(buf["_id"])}, {"$set": update_doc})
-            except MONGO_DOCUMENT_TOO_LARGE_ERRORS:
+                _safe_update_analysis_field(doc_id=buf["_id"], task_id=int(task_id), field_path=category, value=servicedata)
+                if "similarity" in update_doc:
+                    mongo_update_one("analysis", {"_id": ObjectId(buf["_id"])}, {"$set": {"similarity": update_doc["similarity"]}})
+            except Exception as e:
+                if not _is_mongo_doc_too_large(e):
+                    return render(
+                        request,
+                        "error.html",
+                        {"error": f"Failed to store generated {service} data."},
+                        status=500,
+                    )
                 return render(
                     request,
                     "error.html",
@@ -4386,13 +4586,6 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
                         )
                     },
                     status=413,
-                )
-            except Exception:
-                return render(
-                    request,
-                    "error.html",
-                    {"error": f"Failed to store generated {service} data."},
-                    status=500,
                 )
         del details
 
@@ -4405,6 +4598,7 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
                 from submission.static_preview import get_static_preview
 
                 preview = dict(get_static_preview(task, run_full=False) or {})
+                preview["graphs"] = _load_on_demand_graphs()
                 preview["expand_service"] = service
                 return render(request, "analysis/generic/_file_info.html", preview)
             return HttpResponse("Analysis not found", status=404)
@@ -4429,23 +4623,7 @@ def on_demand(request, service: str, task_id: str, category: str, sha256):
         if not file_obj:
             return HttpResponse("File not found in analysis", status=404)
 
-        vba2graph_dict_content = {}
-        vba2graph_svg_path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "vba2graph", "svg", sha256 + ".svg")
-        if path_exists(vba2graph_svg_path) and _path_safe(vba2graph_svg_path):
-            vba2graph_dict_content[sha256] = Path(vba2graph_svg_path).read_text()
-
-        bingraph_dict_content = {}
-        bingraph_path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "bingraph")
-        if path_exists(bingraph_path):
-            for f in os.listdir(bingraph_path):
-                if f.startswith(sha256):
-                    tmp_file = os.path.join(bingraph_path, f)
-                    bingraph_dict_content[sha256] = Path(tmp_file).read_text()
-
-        graphs = {
-            "vba2graph": {"enabled": HAVE_VBA2GRAPH and processing_cfg.vba2graph.enabled, "content": vba2graph_dict_content},
-            "bingraph": {"enabled": HAVE_BINGRAPH and reporting_cfg.bingraph.enabled, "content": bingraph_dict_content},
-        }
+        graphs = _load_on_demand_graphs()
 
         context = {
             "file": file_obj,

@@ -881,28 +881,28 @@ def test_node_submit_task_acl_probe_skips_object_storage_upload_and_marks_url_fa
         node_submit_task(10, 2, 44)
 
     assert hook_stages == ["acl_probe"]
-    assert mock_make_request.call_count == 4
-    assert mock_sleep.call_count == 2
+    assert mock_make_request.call_count == 1
+    assert mock_sleep.call_count == 0
     assert mock_task.finished is True
     assert mock_task.retrieved is True
     mock_main_db.set_status.assert_called_once_with(44, TASK_FAILED_REPORTING)
 
 
-def test_node_submit_task_retries_transient_disconnect_and_replays_file_body(tmp_path):
+def test_non_idempotent_submit_does_not_replay_on_disconnect_while_delete_many_retries(tmp_path):
     from http.client import RemoteDisconnected
     import io
+    from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
 
     from urllib3.response import HTTPResponse
 
     from lib.cuckoo.common.dist_db import Node
-    from utils.dist import node_submit_task
+    from utils.dist import _delete_many, node_submit_task
 
     sample_file = tmp_path / "sample.bin"
-    sample_bytes = b"MZ" + b"A" * 128
-    sample_file.write_bytes(sample_bytes)
+    sample_file.write_bytes(b"MZ" + b"A" * 128)
 
-    mock_node = MagicMock(id=2, name="worker1", url="http://worker1/apiv2/", apikey="k")
+    mock_node = MagicMock(id=2, name="worker1", url="http://worker1/apiv2/", apikey="k", enabled=True)
     mock_task = MagicMock(
         id=10,
         main_task_id=44,
@@ -927,36 +927,44 @@ def test_node_submit_task_retries_transient_disconnect_and_replays_file_body(tmp
     mock_db = MagicMock()
     mock_db.get.side_effect = lambda model, pk: mock_node if model is Node else mock_task
 
-    sent_bodies = []
+    # 1. Non-idempotent POST tasks/create/file/ must NOT auto-replay on read disconnect (avoids orphan duplicate tasks)
+    submit_calls = 0
 
-    def fake_make_request(conn, method, url, **kwargs):
-        sent_bodies.append(kwargs.get("body", b""))
-        if len(sent_bodies) < 3:
-            raise RemoteDisconnected("Remote end closed connection without response")
-        return HTTPResponse(
-            body=io.BytesIO(b'{"data": {"task_ids": [901]}}'),
-            status=200,
-            preload_content=False,
-        )
+    def fail_submit(conn, method, url, **kwargs):
+        nonlocal submit_calls
+        submit_calls += 1
+        raise RemoteDisconnected("Remote end closed connection without response")
 
     with (
         patch("utils.dist.dist_transaction") as mock_tx,
         patch("utils.dist.main_db") as mock_main_db,
-        patch("urllib3.util.retry.time.sleep") as mock_sleep,
-        patch("urllib3.connectionpool.HTTPConnectionPool._make_request", side_effect=fake_make_request),
+        patch("urllib3.connectionpool.HTTPConnectionPool._make_request", side_effect=fail_submit),
     ):
         mock_tx.return_value.__enter__.return_value = mock_db
         mock_main_db.get_parent_sample_from_task.return_value = None
-        assert node_submit_task(10, 2, 44) is True
+        assert node_submit_task(10, 2, 44) is None
+    assert submit_calls == 1
 
-    assert len(sent_bodies) == 3
-    assert all(sample_bytes in body for body in sent_bodies)
-    assert sent_bodies[0] == sent_bodies[1] == sent_bodies[2]
+    # 2. Idempotent POST tasks/delete_many/ DOES retry on transient disconnect
+    delete_calls = 0
+
+    def retry_delete(conn, method, url, **kwargs):
+        nonlocal delete_calls
+        delete_calls += 1
+        if delete_calls < 3:
+            raise RemoteDisconnected("transient disconnect")
+        return HTTPResponse(body=io.BytesIO(b'{"error": false}'), status=200, preload_content=False)
+
+    nodes = {2: SimpleNamespace(name="worker1", url="http://worker1/apiv2/", apikey="k")}
+    with (
+        patch("utils.dist.dist_transaction") as mock_tx,
+        patch("urllib3.util.retry.time.sleep") as mock_sleep,
+        patch("urllib3.connectionpool.HTTPConnectionPool._make_request", side_effect=retry_delete),
+    ):
+        mock_tx.return_value.__enter__.return_value.scalars.return_value.all.return_value = []
+        assert _delete_many(2, "901", nodes) is True
+    assert delete_calls == 3
     assert mock_sleep.call_count == 1
-    assert mock_task.task_id == 901
-    assert mock_task.node_id == 2
-    assert mock_task.finished is False
-    mock_main_db.set_status.assert_not_called()
 
 
 def test_wrapped_validate_task_resolves_fallback_owner_for_recovered_task():
@@ -972,7 +980,7 @@ def test_wrapped_validate_task_resolves_fallback_owner_for_recovered_task():
     wrap_submission_and_web_utils(web_utils_mod=fake_web_utils)
 
     fake_db = MagicMock()
-    fake_db.session.get.side_effect = lambda model, pk: SimpleNamespace(user_id=101) if pk == 77 else None
+    fake_db.session.get.side_effect = lambda model, pk: SimpleNamespace(user_id=101) if pk in (12, 77) else None
 
     viewer = ViewerContext(user_id=101, tenant_id=None)
     with (
@@ -1511,3 +1519,439 @@ def test_delete_node_unmount_guards_inflight_and_get_node_reports_drain_state(di
     with patch("utils.dist.send_socket_command") as mock_sock:
         assert delete_node_fn("worker-drain", unmount=True) is None
         mock_sock.assert_called_once_with(dist_mod.dist_conf.NFS.fstab_socket, "remove_entry", "10.0.0.21", "worker-drain")
+
+
+def test_dist_http_session_verifies_tls_is_thread_local_and_materializes_lists(monkeypatch):
+    import threading
+    from unittest.mock import MagicMock
+
+    import utils.dist as dist_mod
+
+    assert dist_mod.http_session.verify is True
+
+    sessions = []
+
+    def _grab():
+        sessions.append(dist_mod.http_session._get_session())
+
+    t1 = threading.Thread(target=_grab)
+    t2 = threading.Thread(target=_grab)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert len(sessions) == 2 and sessions[0] is not sessions[1]
+
+    # node_list_machines and node_list_exitnodes return materialized lists with explicit timeouts
+    calls = []
+
+    def _fake_get(url, **kw):
+        calls.append((url, kw))
+        resp = MagicMock()
+        if "machines" in url:
+            resp.json.return_value = {"data": [{"name": "vm1", "platform": "windows", "tags": ["x64"]}]}
+        else:
+            resp.json.return_value = {"data": ["exit1"]}
+        return resp
+
+    monkeypatch.setattr(dist_mod.http_session, "get", _fake_get)
+    machines = dist_mod.node_list_machines("http://worker/apiv2/", "k")
+    exits = dist_mod.node_list_exitnodes("http://worker/apiv2/", "k")
+    assert isinstance(machines, list) and len(machines) == 1
+    assert isinstance(exits, list) and exits == ["exit1"]
+    assert all(kw.get("timeout") == 30 for _, kw in calls)
+
+
+def test_dist_nfs_unmounted_returns_false_and_submit_does_not_overwrite_failed_reporting(dist_sqlite, monkeypatch):
+    from unittest.mock import MagicMock, patch
+
+    import utils.dist as dist_mod
+
+    # 1. Unmounted NFS worker must return False so report is not marked reported/deleted
+    monkeypatch.setattr(dist_mod, "path_mount_point", lambda _p: False)
+    assert dist_mod.node_get_report_nfs(10, "worker1", 100) is False
+
+    # 2. When node_submit_task returns None (already marked TASK_FAILED_REPORTING),
+    #    StatusThread.submit_tasks must NOT overwrite it with TASK_BANNED or delete dist.Task.
+    from types import SimpleNamespace
+    from sqlalchemy import select
+
+    with dist_sqlite() as s, s.begin():
+        node = Node(name="worker-sub", url="http://10.0.0.30:8000/apiv2/", apikey="k", enabled=True)
+        s.add(node)
+        s.flush()
+
+    st = dist_mod.StatusThread()
+    fake_main_task = SimpleNamespace(
+        id=909,
+        category="url",
+        target="http://example.invalid/",
+        package="",
+        timeout=60,
+        priority=1,
+        options="",
+        machine="",
+        platform="windows",
+        tags=[],
+        custom="",
+        memory=False,
+        clock=None,
+        enforce_timeout=False,
+        route="none",
+        tlp=None,
+        sample=None,
+    )
+    mock_main_db = MagicMock()
+    mock_main_db.list_tasks.return_value = [fake_main_task]
+    mock_main_db.transaction.return_value.__enter__.return_value = None
+
+    def _fake_submit_parallel(node_id, pairs):
+        # Simulate node_submit_task._mark_failed_reporting() setting finished=True, retrieved=True and returning None
+        with dist_sqlite() as s, s.begin():
+            for dist_id, _ in pairs:
+                t = s.get(Task, dist_id)
+                t.finished = True
+                t.retrieved = True
+        return [(pair, None, False) for pair in pairs]
+
+    with (
+        patch.object(dist_mod, "main_db", mock_main_db),
+        patch.object(st, "_submit_parallel", side_effect=_fake_submit_parallel),
+    ):
+        assert st.submit_tasks("worker-sub", 1) is True
+
+    mock_main_db.set_status.assert_not_called()
+    with dist_sqlite() as s:
+        row = s.scalar(select(Task).where(Task.main_task_id == 909))
+        assert row is not None and row.finished is True and row.retrieved is True
+
+
+def test_dist_auth_token_raw_string_and_delete_node_nfs_host_and_active_submit(dist_sqlite, monkeypatch, tmp_path):
+    import types
+    from unittest.mock import call, patch
+
+    import utils.dist as dist_mod
+    import utils.fstab as fstab_mod
+
+    class _FakeHTTPException(Exception):
+        def __init__(self, status_code: int, detail: str):
+            super().__init__(detail)
+            self.status_code = status_code
+            self.detail = detail
+
+    class _FakeFastAPI:
+        def __init__(self, **kwargs):
+            self.routes = {}
+            self.dependencies = kwargs.get("dependencies", [])
+
+        def _reg(self, method, path):
+            def _dec(fn):
+                self.routes[(method, path)] = fn
+                return fn
+
+            return _dec
+
+        get = lambda self, p: self._reg("GET", p)  # noqa: E731
+        post = lambda self, p: self._reg("POST", p)  # noqa: E731
+        put = lambda self, p: self._reg("PUT", p)  # noqa: E731
+        delete = lambda self, p: self._reg("DELETE", p)  # noqa: E731
+
+    fake_fastapi = types.ModuleType("fastapi")
+    fake_fastapi.FastAPI = _FakeFastAPI
+    fake_fastapi.HTTPException = _FakeHTTPException
+    fake_fastapi.Depends = lambda fn: fn
+    fake_fastapi.Security = lambda x: x
+    fake_security = types.ModuleType("fastapi.security")
+    fake_security.APIKeyHeader = lambda **kwargs: kwargs
+    fake_pydantic = types.ModuleType("pydantic")
+    fake_pydantic.BaseModel = object
+
+    monkeypatch.setitem(sys.modules, "fastapi", fake_fastapi)
+    monkeypatch.setitem(sys.modules, "fastapi.security", fake_security)
+    monkeypatch.setitem(sys.modules, "pydantic", fake_pydantic)
+    monkeypatch.setattr(dist_mod, "FastAPI", _FakeFastAPI)
+    monkeypatch.setattr(dist_mod, "HTTPException", _FakeHTTPException)
+    monkeypatch.setattr(dist_mod, "NFS_FETCH", True)
+
+    # 1. Numeric/boolean-coerced auth_token (e.g. "false" coerced to False) stays enforced as raw string
+    monkeypatch.setitem(dist_mod.dist_conf.distributed, "auth_token", False)
+    monkeypatch.setattr(dist_mod.dist_conf, "get_config", lambda: {"distributed": {"auth_token": "false"}})
+    app = dist_mod.create_app("sqlite:///:memory:")
+    assert len(app.dependencies) == 1
+    verify_fn = app.dependencies[0]
+    with pytest.raises(_FakeHTTPException) as exc:
+        verify_fn("wrong")
+    assert exc.value.status_code == 401
+    assert verify_fn("false") is None
+
+    # 2. Active in-flight submission blocks unmount (HTTP 409) even before Task.node_id is written
+    with dist_sqlite() as s, s.begin():
+        node = Node(name="worker-pub", url="https://public.example.invalid/apiv2/", apikey="k", enabled=True)
+        s.add(node)
+        s.flush()
+        node_id = node.id
+
+    delete_node_fn = app.routes[("DELETE", "/node/{name}")]
+    dist_mod._ACTIVE_SUBMITS[node_id] = 1
+    try:
+        with pytest.raises(_FakeHTTPException) as exc409:
+            delete_node_fn("worker-pub", unmount=True)
+        assert exc409.value.status_code == 409
+    finally:
+        dist_mod._ACTIVE_SUBMITS.pop(node_id, None)
+
+    # 3. Unmount for a worker whose URL hostname is public falls back cleanly to mount-point removal
+    with patch("utils.dist.send_socket_command") as mock_sock:
+        assert delete_node_fn("worker-pub", unmount=True) is None
+        mock_sock.assert_called_once_with(dist_mod.dist_conf.NFS.fstab_socket, "remove_entry_by_folder", "worker-pub")
+
+    # 4. fstab.remove_nfs_entry_by_folder("worker-pub") removes entry by validated mount path
+    mount_base = tmp_path / "workers"
+    mount_base.mkdir()
+    worker_dir = mount_base / "worker-pub"
+    worker_dir.mkdir()
+    fstab_content = f"10.0.0.99:/opt/CAPEv2 {worker_dir} nfs _netdev,nofail 0 0\n"
+    written = []
+    monkeypatch.setattr(fstab_mod, "CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(fstab_mod.dist_conf.NFS, "mount_folder", "workers")
+    monkeypatch.setattr(fstab_mod, "path_read_file", lambda _p, mode="text": fstab_content)
+    monkeypatch.setattr(fstab_mod, "path_write_file", lambda _p, data, mode="text": written.append(data))
+    monkeypatch.setattr(fstab_mod.subprocess, "check_output", lambda _cmd: b"")
+
+    assert fstab_mod.remove_nfs_entry_by_folder("worker-pub") is True
+    assert written and str(worker_dir) not in written[0]
+
+    # 5. Post-restart mismatch between private url_host and distinct private nfs_host falls back to folder removal
+    written.clear()
+    assert fstab_mod.remove_nfs_entry("10.0.0.2", "worker-pub") is False
+    assert written == []
+    with dist_sqlite() as s, s.begin():
+        node_split = Node(name="worker-split", url="http://10.0.0.2:8000/apiv2/", apikey="k", enabled=True)
+        s.add(node_split)
+    with patch(
+        "utils.dist.send_socket_command",
+        side_effect=[{"output": False, "exception": None}, {"output": True, "exception": None}],
+    ) as mock_sock:
+        assert delete_node_fn("worker-split", unmount=True) is None
+        assert mock_sock.call_args_list == [
+            call(dist_mod.dist_conf.NFS.fstab_socket, "remove_entry", "10.0.0.2", "worker-split"),
+            call(dist_mod.dist_conf.NFS.fstab_socket, "remove_entry_by_folder", "worker-split"),
+        ]
+
+
+def test_dist_thread_local_session_close_stale_and_pre_request_connect_retry():
+    import threading
+    from unittest.mock import MagicMock, patch
+
+    import requests
+    import urllib3
+
+    import utils.dist as dist_mod
+
+    # 1. Thread-local sessions created by exited worker threads are deterministically closed by close_stale()
+    proxy = dist_mod._ThreadLocalSessionProxy(dist_mod._HTTP_RETRY_IDEMPOTENT)
+    closed = []
+
+    def _worker():
+        sess = proxy._get_session()
+        orig_close = sess.close
+
+        def _track_close():
+            closed.append(sess)
+            orig_close()
+
+        sess.close = _track_close
+
+    t = threading.Thread(target=_worker)
+    t.start()
+    t.join()
+    assert proxy.close_stale() == 1
+    assert len(closed) == 1
+    assert proxy.close_stale() == 0
+
+    # 2. Pre-request connect failures (ConnectTimeout / NewConnectionError) leave task pending for retry
+    mock_node = MagicMock(id=2, name="worker1", url="http://10.0.0.9:8000/apiv2/", apikey="k", enabled=True)
+    for exc in (
+        requests.exceptions.ConnectTimeout("connect timed out"),
+        requests.exceptions.ConnectionError(
+            urllib3.exceptions.MaxRetryError(
+                None,
+                "/apiv2/tasks/create/url/",
+                reason=urllib3.exceptions.NewConnectionError(None, "connection refused"),
+            )
+        ),
+    ):
+        mock_task = MagicMock(
+            id=11,
+            main_task_id=45,
+            category="url",
+            path="https://example.invalid/",
+            package="",
+            timeout=120,
+            priority=1,
+            options="",
+            machine="",
+            platform="windows",
+            tags="",
+            custom="",
+            clock="10-31-2026 14:05:09",
+            memory=False,
+            enforce_timeout=False,
+            route="none",
+            tlp="",
+            finished=False,
+            retrieved=False,
+        )
+        mock_db = MagicMock()
+        mock_db.get.side_effect = lambda model, _pk, _t=mock_task: mock_node if model is dist_mod.Node else _t
+        with (
+            patch("utils.dist.dist_transaction") as mock_tx,
+            patch("utils.dist.main_db") as mock_main_db,
+            patch.object(dist_mod.http_session, "post", side_effect=exc),
+        ):
+            mock_tx.return_value.__enter__.return_value = mock_db
+            assert dist_mod.node_submit_task(11, 2, 45) is None
+        assert mock_task.finished is False
+        assert mock_task.retrieved is False
+        mock_main_db.set_status.assert_not_called()
+
+
+def test_failed_submission_marked_notificated_and_deleted_skipped_by_notification_pass(dist_sqlite, tmp_path):
+    from unittest.mock import MagicMock, patch
+
+    import utils.dist as dist_mod
+    from lib.cuckoo.core.data.task import TASK_FAILED_REPORTING
+
+    missing_sample = str(tmp_path / "missing_sample.bin")
+    node_id, task_pk = _add_node_and_task(dist_sqlite, category="file", path=missing_sample)
+
+    mock_main_db = MagicMock()
+    mock_main_db.get_parent_sample_from_task.return_value = None
+    with (
+        patch.object(dist_mod, "main_db", mock_main_db),
+        patch.object(dist_mod.http_session, "post") as mock_post,
+    ):
+        assert dist_mod.node_submit_task(task_pk, node_id, 500) is None
+        mock_main_db.set_status.assert_called_once_with(500, TASK_FAILED_REPORTING)
+
+        with dist_sqlite() as s:
+            row = s.get(Task, task_pk)
+            assert row is not None
+            assert row.finished is True
+            assert row.retrieved is True
+            assert row.notificated is True
+            assert row.deleted is True
+
+        # Retriever._notification_pass() must not pick up failed submissions or overwrite status to TASK_REPORTED.
+        mock_main_db.set_status.reset_mock()
+        dist_mod.Retriever()._notification_pass(["http://callback.example.invalid/notify"], {"x-api-key": "k"})
+        mock_main_db.set_status.assert_not_called()
+        mock_post.assert_not_called()
+
+
+def test_statuses_lock_guards_delete_node_status_pass_and_get_status(dist_sqlite, monkeypatch):
+    import threading
+    import types
+    from unittest.mock import patch
+
+    import utils.dist as dist_mod
+
+    class _FakeFastAPI:
+        def __init__(self, **_kwargs):
+            self.routes = {}
+
+        def _reg(self, method, path):
+            def _dec(fn):
+                self.routes[(method, path)] = fn
+                return fn
+
+            return _dec
+
+        get = lambda self, p: self._reg("GET", p)  # noqa: E731
+        post = lambda self, p: self._reg("POST", p)  # noqa: E731
+        put = lambda self, p: self._reg("PUT", p)  # noqa: E731
+        delete = lambda self, p: self._reg("DELETE", p)  # noqa: E731
+
+    fake_fastapi = types.ModuleType("fastapi")
+    fake_fastapi.FastAPI = _FakeFastAPI
+    fake_fastapi.HTTPException = Exception
+    fake_fastapi.Depends = lambda x: x
+    fake_fastapi.Security = lambda x: x
+    fake_security = types.ModuleType("fastapi.security")
+    fake_security.APIKeyHeader = lambda **kwargs: kwargs
+    fake_pydantic = types.ModuleType("pydantic")
+    fake_pydantic.BaseModel = object
+
+    monkeypatch.setitem(sys.modules, "fastapi", fake_fastapi)
+    monkeypatch.setitem(sys.modules, "fastapi.security", fake_security)
+    monkeypatch.setitem(sys.modules, "pydantic", fake_pydantic)
+    monkeypatch.setattr(dist_mod, "FastAPI", _FakeFastAPI)
+    monkeypatch.setattr(dist_mod, "NFS_FETCH", False)
+
+    with dist_sqlite() as s, s.begin():
+        s.add(Node(name="worker-race", url="http://10.0.0.41:8000/apiv2/", apikey="k", enabled=True))
+        s.add(Node(name="worker-disabled", url="http://10.0.0.42:8000/apiv2/", apikey="k", enabled=False))
+
+    app = dist_mod.create_app("sqlite:///:memory:")
+    get_status_fn = app.routes[("GET", "/status")]
+    delete_node_fn = app.routes[("DELETE", "/node/{name}")]
+
+    with patch.dict(dist_mod.STATUSES, {"worker-disabled": {"tasks": {"pending": 0, "running": 0, "completed": 0, "reported": 0}}}, clear=True):
+        # 1. GET /status returns a shallow copy, not the live shared STATUSES dict.
+        resp = get_status_fn()
+        assert resp["nodes"] is not dist_mod.STATUSES
+        assert "worker-disabled" in resp["nodes"]
+
+        # 2. If delete_node removes the only active node mid-_status_pass (during submit_tasks),
+        #    _status_pass snapshots STATUSES cleanly and does not raise ValueError on min().
+        st = dist_mod.StatusThread()
+        local_statuses = {"worker-disabled": {"tasks": {"pending": 0, "running": 0, "completed": 0, "reported": 0}}}
+
+        def _fake_submit(node_name, *_args, **_kwargs):
+            delete_node_fn(node_name, unmount=False)
+            return True
+
+        with (
+            patch.object(
+                dist_mod,
+                "node_status",
+                return_value={"tasks": {"pending": 0, "running": 0, "completed": 0, "reported": 0}},
+            ),
+            patch.object(st, "submit_tasks", side_effect=_fake_submit),
+        ):
+            st._status_pass(local_statuses, {"worker-race": 2}, master_storage_only=True)
+
+        assert "worker-disabled" not in dist_mod.STATUSES
+        assert "worker-race" not in dist_mod.STATUSES
+
+        # 3. Concurrent writes/pops/reads under _STATUSES_LOCK never raise RuntimeError.
+        errors = []
+        stop = threading.Event()
+
+        def _writer():
+            try:
+                for i in range(200):
+                    with dist_mod._STATUSES_LOCK:
+                        dist_mod.STATUSES[f"n{i % 5}"] = {"tasks": {"pending": 0, "running": 0, "completed": 0, "reported": 0}}
+                    with dist_mod._STATUSES_LOCK:
+                        dist_mod.STATUSES.pop(f"n{(i + 1) % 5}", None)
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                stop.set()
+
+        def _reader():
+            try:
+                while not stop.is_set():
+                    snap = get_status_fn()["nodes"]
+                    list(snap.items())
+            except Exception as exc:
+                errors.append(exc)
+
+        tw = threading.Thread(target=_writer)
+        tr = threading.Thread(target=_reader)
+        tw.start()
+        tr.start()
+        tw.join(timeout=5)
+        tr.join(timeout=5)
+        assert errors == []

@@ -1398,7 +1398,7 @@ def test_x64_encoder_evaluates_inner_payload_as_x64():
 def test_alpha_encoder_rejects_non_ascii_latin1_bytes():
     from lib.cuckoo.common.integrations.shellcode_check import _MSF_ALPHA
 
-    # 0xb2 ('Â²') and 0xb3 ('Â³') satisfy Unicode str.isalnum(), but are not ASCII alpha2 pairs
+    # 0xb2 ('²') and 0xb3 ('³') satisfy Unicode str.isalnum(), but are not ASCII alpha2 pairs
     blob = _MSF_ALPHA[0][0] + b"\xb2\xb3" * 16 + b"AA"
     assert not analyse(blob).get("encoder")
 
@@ -2326,3 +2326,45 @@ def test_framework_registry_loads_once_under_concurrency(monkeypatch):
     fwreg.reset()
     assert calls == fwreg.PACKAGES  # discovered once
     assert len({id(r) for r in results}) == 1 and [f.name for f in results[0]][:3] == ["Donut", "sRDI", "pe2shc"]
+
+
+def test_xpress_lz77_clamps_huge_match_length_and_handles_overlap():
+    import time
+    from lib.cuckoo.common.integrations.shellcode_frameworks.donut import _xpress_lz77
+
+    # 1. Crafted 32-bit extended match length (0xFFFFFFFF) must clamp to requested size immediately
+    # flags=0x40000000 (bit31=0 literal, bit30=1 match), literal=b'A', match=(dist=1, len=7),
+    # nibble=0x0f (15), byte=0xff (255), u16=0x0000 -> u32=0xFFFFFFFF
+    crafted = struct.pack("<I", 0x40000000) + b"A" + struct.pack("<H", 0x0007) + b"\x0f\xff\x00\x00" + struct.pack("<I", 0xFFFFFFFF)
+    t0 = time.monotonic()
+    out = _xpress_lz77(crafted, 64)
+    elapsed = time.monotonic() - t0
+    assert out == b"A" * 64
+    assert elapsed < 0.5
+
+    # 2. Multi-byte overlapping repeat (dist=2, length=7 -> "BCBCBCB" after "ABC")
+    # bit31..29=0 (3 literals 'A','B','C'), bit28=1 (match dist=2 -> (1<<3)|4 = 0x000C, length=4+3=7)
+    overlap = struct.pack("<I", 0x10000000) + b"ABC" + struct.pack("<H", (1 << 3) | 4)
+    assert _xpress_lz77(overlap, 10) == b"ABCBCBCBCB"
+    assert _xpress_lz77(overlap, 0) == b""
+
+
+def test_shellcode_on_demand_kwargs_handles_dict_options_from_mongodb():
+    from lib.cuckoo.common.integrations.shellcode_utils import shellcode_on_demand_kwargs
+
+    sha = "a" * 64
+    mongo_doc = {
+        "info": {"package": "shellcode_x64", "options": {"offset": "0x20"}},
+        "target": {"file": {"sha256": sha}},
+    }
+    res = shellcode_on_demand_kwargs(
+        task_id=10,
+        category="static",
+        sha256=sha,
+        db=None,
+        mongodb_enabled=True,
+        mongo_find_one_fn=lambda *a, **kw: mongo_doc,
+        analysis_base_path="/tmp",
+        path_safe_fn=lambda _p: True,
+    )
+    assert res == {"arch": "x64", "entry": "0x20"}

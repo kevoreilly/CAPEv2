@@ -211,6 +211,68 @@ class TestDatabaseEngine:
             assert db.session.get(Task, before_id).target == "https://before.example/"
             assert db.session.get(Task, after_id).target == "https://after.example/"
 
+    def test_add_path_skips_extended_hashes_and_reuses_precomputed_hashes(
+        self, db: _Database, temp_filename: str, tmp_path, monkeypatch
+    ):
+        import io
+
+        from lib.cuckoo.common.utils import SampleHashReader
+
+        calc_calls = []
+        sha256_calls = []
+        orig_calc_hashes = tasking.File.calc_hashes
+        orig_calc_sha256 = tasking.File.calc_sha256
+
+        def spy_calc_hashes(file_self, include_extended=True):
+            calc_calls.append(include_extended)
+            return orig_calc_hashes(file_self, include_extended=include_extended)
+
+        def spy_calc_sha256(file_self):
+            sha256_calls.append(file_self.file_path)
+            return orig_calc_sha256(file_self)
+
+        monkeypatch.setattr(tasking.File, "calc_hashes", spy_calc_hashes)
+        monkeypatch.setattr(tasking.File, "calc_sha256", spy_calc_sha256)
+
+        # Direct add_path without precomputed hashes runs a single pass (no double read) and skips SHA3-384/TLSH.
+        task_id_1 = db.add_path(temp_filename)
+        assert task_id_1 is not None
+        assert calc_calls == [False]
+        assert sha256_calls == []
+
+        # Submitting with precomputed downstream hashes (streamed during upload) performs zero hashing reads in db.add().
+        new_sample = tmp_path / "streamed_new.bin"
+        payload = b"unique-streamed-sample-payload" * 16
+        new_sample.write_bytes(payload)
+        reader = SampleHashReader(io.BytesIO(payload))
+        while reader.read(1024):
+            pass
+        digests = reader.digests()
+
+        calc_calls.clear()
+        sha256_calls.clear()
+        task_id_2 = db.add_path(str(new_sample), file_hashes=digests)
+        assert task_id_2 is not None
+        assert calc_calls == []
+        assert sha256_calls == []
+
+        # Second insert of the same sample with precomputed hashes skips hashing and ssdeep completely.
+        ssdeep_calls = []
+        monkeypatch.setattr(tasking.File, "get_ssdeep", lambda _self: ssdeep_calls.append(1))
+        task_id_3 = db.add_path(str(new_sample), file_hashes=digests)
+        assert task_id_3 is not None
+        assert calc_calls == []
+        assert sha256_calls == []
+        assert ssdeep_calls == []
+
+        with db.session.begin():
+            sample_row = db.session.scalar(select(Sample).where(Sample.sha256 == digests["sha256"]))
+            assert sample_row is not None
+            assert sample_row.md5 == digests["md5"]
+            assert sample_row.crc32 == digests["crc32"]
+            assert sample_row.sha1 == digests["sha1"]
+            assert sample_row.sha512 == digests["sha512"]
+
 
     @pytest.mark.parametrize(
         "detected_platform",
@@ -2142,5 +2204,192 @@ class TestDatabaseEngine:
         finally:
             file_db.session.remove()
             file_db.engine.dispose()
+
+    def test_reschedule_preserves_user_id_and_attributes(self, db: _Database):
+        tid = db.add_url(
+            "https://example.invalid/resched",
+            user_id=42,
+            attributes={"main_task_id": 9001, "custom_flag": True, "vnc_password": "Injected"},
+        )
+        # Task creation must strip any caller-supplied vnc_password attribute.
+        assert db.view_task(tid).get_attribute("vnc_password") is None
+        db.set_vnc_password(tid, "OldPwd12")
+        assert db.view_task(tid).get_attribute("vnc_password") == "OldPwd12"
+
+        new_tid = db.reschedule(tid)
+        assert new_tid is not None and new_tid != tid
+        old_task = db.view_task(tid)
+        assert old_task.get_attribute("vnc_password") is None
+        new_task = db.view_task(new_tid)
+        assert new_task.user_id == 42
+        assert new_task.attributes.get("main_task_id") == 9001
+        assert new_task.attributes.get("custom_flag") is True
+        assert "vnc_password" not in (new_task.attributes or {})
+
+    @pytest.mark.parametrize(
+        "bad_task_id",
+        [
+            pytest.param(999999, id="nonexistent-id"),
+            pytest.param("not-an-int", id="non-numeric-id"),
+            pytest.param(None, id="none-id"),
+        ],
+    )
+    def test_vnc_password_helpers_ignore_invalid_task_ids(self, db: _Database, bad_task_id):
+        assert db.set_vnc_password(bad_task_id, "Ab12Cd34") is False
+        db.clear_vnc_password(bad_task_id)
+
+    def test_set_and_clear_vnc_password_uses_attributes_not_options(self, db: _Database):
+        tid = db.add_url(
+            "https://example.invalid/vnc-attrs",
+            options="foo=bar",
+            attributes={"main_task_id": 77, "custom": "keep"},
+        )
+        assert db.set_vnc_password(tid, "") is False
+        assert db.view_task(tid).get_attribute("vnc_password") is None
+
+        assert db.set_vnc_password(tid, "Xy12Zw34") is True
+        loaded = db.view_task(tid)
+        assert loaded.options == "foo=bar"
+        assert loaded.get_attribute("vnc_password") == "Xy12Zw34"
+        assert loaded.get_attribute("main_task_id") == 77
+        assert loaded.get_attribute("custom") == "keep"
+        # Task.to_dict() must redact vnc_password without mutating the ORM attributes dict.
+        serialized = loaded.to_dict()
+        assert "vnc_password" not in (serialized["attributes"] or {})
+        assert serialized["attributes"]["main_task_id"] == 77
+        assert loaded.get_attribute("vnc_password") == "Xy12Zw34"
+
+        db.clear_vnc_password(tid)
+        cleared = db.view_task(tid)
+        assert cleared.options == "foo=bar"
+        assert "vnc_password" not in (cleared.attributes or {})
+        assert cleared.get_attribute("main_task_id") == 77
+        assert cleared.get_attribute("custom") == "keep"
+        assert "vnc_password" not in (cleared.to_dict()["attributes"] or {})
+
+        # Clearing a second time is a safe no-op.
+        db.clear_vnc_password(tid)
+
+    @pytest.mark.parametrize(
+        "next_status",
+        [
+            pytest.param("completed", id="completed"),
+            pytest.param("failed_analysis", id="failed-analysis"),
+            pytest.param("pending", id="pending-retry"),
+            pytest.param("recovered", id="recovered"),
+        ],
+    )
+    def test_set_status_scrubs_vnc_password_on_non_running_transition(self, db: _Database, next_status):
+        tid = db.add_url("https://example.invalid/vnc-status", attributes={"main_task_id": 88})
+        db.set_status(tid, "running")
+        db.set_vnc_password(tid, "StAtUs12")
+        assert db.view_task(tid).get_attribute("vnc_password") == "StAtUs12"
+
+        db.set_status(tid, next_status)
+        loaded = db.view_task(tid)
+        assert loaded.get_attribute("vnc_password") is None
+        assert loaded.get_attribute("main_task_id") == 88
+
+    def test_set_vnc_port_replaces_existing_vnc_port_option(self, db: _Database):
+        tid = db.add_url("https://example.invalid/vnc-port-retry", options="foo=bar")
+        db.set_vnc_port(tid, 5901)
+        assert db.view_task(tid).options == "foo=bar,vnc_port=5901"
+        db.set_vnc_port(tid, 5902)
+        assert db.view_task(tid).options == "foo=bar,vnc_port=5902"
+
+        tid_ws = db.add_url("https://example.invalid/vnc-port-ws", options="foo=bar, vnc_port = 5901")
+        db.set_vnc_port(tid_ws, 5903)
+        assert db.view_task(tid_ws).options == "foo=bar,vnc_port=5903"
+
+    def test_sample_path_by_hash_temp_fallback_uses_transaction(self, db: _Database, tmp_path):
+        import hashlib
+
+        sample_file = tmp_path / "temp_sample.bin"
+        payload = b"unique-fallback-sample-payload"
+        sample_file.write_bytes(payload)
+        sha256 = hashlib.sha256(payload).hexdigest()
+
+        tid = db.add_path(str(sample_file))
+        assert tid is not None
+        # Ensure storage/binaries/<sha256> does not exist so fallback SQL query executes
+        found = db.sample_path_by_hash(sha256)
+        assert found == [str(sample_file)]
+
+    def test_audit_get_test_session_updates_objectives_without_nested_session_lock(self, db: _Database, monkeypatch):
+        from lib.cuckoo.core.data.audit_data import (
+            AvailableTest,
+            TEST_COMPLETE,
+            TEST_RUNNING,
+            TestObjectiveInstance,
+            TestObjectiveTemplate,
+            TestRun,
+            TestSession,
+        )
+        from lib.cuckoo.core.data.task import TASK_REPORTED
+
+        tid = db.add_url("https://example.invalid/audit-run")
+        with db.session.begin():
+            db.set_status(tid, TASK_REPORTED)
+            avail = AvailableTest(
+                name="audit_t1",
+                package="exe",
+                payload_path="/tmp/fake.exe",
+                module_path="/tmp/fake_audit_mod",
+                task_config={},
+            )
+            tpl = TestObjectiveTemplate(full_name="audit_t1.obj_a", name="obj_a")
+            avail.objective_templates.append(tpl)
+            sess = TestSession()
+            run = TestRun(session=sess, test_definition=avail, cape_task_id=tid, status=TEST_RUNNING)
+            inst = TestObjectiveInstance(run=run, template=tpl, state="untested")
+            db.session.add_all([avail, tpl, sess, run, inst])
+            db.session.flush()
+            session_id = sess.id
+
+        class _FakeValidator:
+            def __init__(self, mod_path, storage):
+                pass
+
+            def evaluate(self):
+                return {"obj_a": {"state": "success", "state_reason": "matched"}}
+
+        import lib.cuckoo.core.data.audits as audits_mod
+
+        monkeypatch.setattr(audits_mod, "TestResultValidator", _FakeValidator)
+        loaded = db.get_test_session(session_id)
+        assert loaded is not None
+        assert len(loaded.runs) == 1
+        assert loaded.runs[0].status == TEST_COMPLETE
+        assert loaded.runs[0].raw_results == {"obj_a": {"state": "success", "state_reason": "matched"}}
+        assert loaded.runs[0].objectives[0].state == "success"
+
+        # Verify changes were actually flushed and committed before expunge_all()
+        reloaded = db.get_test_session(session_id)
+        assert reloaded.runs[0].status == TEST_COMPLETE
+        assert reloaded.runs[0].objectives[0].state == "success"
+
+    def test_machine_and_task_tags_ordered_by_tag_id(self, db: _Database):
+        from sqlalchemy import insert
+
+        from lib.cuckoo.core.data.db_common import Tag, machines_tags, tasks_tags
+
+        with db.session.begin():
+            t1 = Tag("first_tag")
+            t2 = Tag("second_tag")
+            db.session.add_all([t1, t2])
+            db.session.flush()
+            self.add_machine(db, name="ord_m1", label="ord_l1", tags=None)
+            m = db.view_machine("ord_m1")
+            tid = db.add_url("https://example.invalid/tag-order")
+            # Insert join rows in reverse Tag.id order to mirror unordered set flush.
+            db.session.execute(insert(machines_tags), [{"machine_id": m.id, "tag_id": t2.id}, {"machine_id": m.id, "tag_id": t1.id}])
+            db.session.execute(insert(tasks_tags), [{"task_id": tid, "tag_id": t2.id}, {"task_id": tid, "tag_id": t1.id}])
+
+        db.session.expire_all()
+        with db.session.begin():
+            m = db.view_machine("ord_m1")
+            t = db.view_task(tid)
+            assert m.to_dict()["tags"] == ["first_tag", "second_tag"]
+            assert t.to_dict()["tags"][:2] == ["first_tag", "second_tag"]
 
 

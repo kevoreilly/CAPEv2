@@ -15,10 +15,11 @@ if settings.NOCAPTCHA:
 else:
     from django.contrib import admin
 
-if settings.TWOFA:
-    from django_otp.admin import OTPAdminSite
+if settings.WEB_MFA:
+    from allauth.account.decorators import secure_admin_login
 
-    admin.site.__class__ = OTPAdminSite
+    # Send admin logins through allauth so the second factor applies there too.
+    admin.site.login = secure_admin_login(admin.site.login)
 
 admin.site.site_header = "CAPE Administration"
 admin.site.site_title = "CAPE Administration"

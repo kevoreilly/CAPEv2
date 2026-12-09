@@ -123,6 +123,15 @@ def _session_user_with_csrf(request: Any, user: Any) -> tuple[Any, Optional[tupl
     return user, None
 
 
+def _mongodb_reporting_enabled() -> bool:
+    try:
+        from lib.cuckoo.common.config import Config
+
+        return bool(Config("reporting").mongodb.enabled)
+    except Exception:
+        return False
+
+
 def _default_es_update_by_query() -> Optional[Callable[[dict, dict], Any]]:
     """An ES restamper when Elasticsearch holds report copies, else None."""
     try:
@@ -223,7 +232,11 @@ def tasks_set_visibility(
                 status=400,
             )
 
-        updater = mongo_update_one if mongo_update_one is not None else _default_mongo_update_one
+        updater = (
+            mongo_update_one
+            if mongo_update_one is not None
+            else (_default_mongo_update_one if _mongodb_reporting_enabled() else None)
+        )
         try:
             toggle_task_visibility_cas(
                 session,
@@ -311,13 +324,36 @@ def tasks_machine(
 
     if not authorized:
         user = getattr(request, "user", None)
-        viewer = getattr(request, "viewer", None) or viewer_resolver(user)
-        if not viewer.is_local_admin and user is not None and not getattr(user, "is_authenticated", False):
-            auth_user, denied = _authenticate_api_caller(request, user)
-            if denied is None and auth_user is not None:
+        if user is not None:
+            auth_user = user
+            if not getattr(auth_user, "is_authenticated", False):
+                try:
+                    candidate, denied = _authenticate_api_caller(request, user)
+                except (AssertionError, TypeError):
+                    candidate, denied = None, (403, "Invalid request")
+                if denied is None and candidate is not None:
+                    auth_user = candidate
+            is_auth_admin = bool(getattr(auth_user, "is_authenticated", False)) and (
+                bool(getattr(auth_user, "is_superuser", False)) or bool(getattr(auth_user, "is_staff", False))
+            )
+            if is_auth_admin:
                 viewer = viewer_resolver(auth_user)
-        if not viewer.is_local_admin:
-            return _json_response({"error": True, "error_value": "Task not found"}, status=404)
+                if viewer.is_local_admin or not multitenancy_config().enabled:
+                    authorized = True
+        else:
+            # Direct internal/unit-test calls without request.user: never accept a synthetic
+            # anonymous local_admin viewer (where user_id is None and is_superuser is False).
+            viewer = getattr(request, "viewer", None)
+            if (
+                viewer is not None
+                and bool(getattr(viewer, "is_authenticated", False))
+                and bool(getattr(viewer, "is_local_admin", False))
+                and (bool(getattr(viewer, "is_superuser", False)) or getattr(viewer, "user_id", None) is not None)
+            ):
+                authorized = True
+
+    if not authorized:
+        return _json_response({"error": True, "error_value": "Task not found"}, status=404)
 
     loader = task_loader or _default_task_loader
     task = loader(tid)
@@ -326,13 +362,23 @@ def tasks_machine(
 
     guest = getattr(task, "guest", None)
     guest_label = getattr(guest, "label", None) if guest is not None else None
-    vm_label = str(guest_label or getattr(task, "machine", None) or "")
+    vm_label = str(guest_label or "")
     if vnc_port_resolver is None:
         from lib.tenancy.storage.guac import local_vnc_port
 
         vnc_port_resolver = local_vnc_port
     vnc_port = vnc_port_resolver(vm_label) if vm_label else None
-    return _json_response({"error": False, "machine": vm_label, "vnc_port": vnc_port}, status=200)
+    payload: Dict[str, Any] = {"error": False, "machine": vm_label, "vnc_port": vnc_port}
+    if getattr(task, "status", None) == "running":
+        task_attrs = getattr(task, "attributes", None)
+        if isinstance(task_attrs, dict):
+            vnc_password = task_attrs.get("vnc_password")
+            if isinstance(vnc_password, str) and vnc_password:
+                payload["vnc_password"] = vnc_password
+    resp = _json_response(payload, status=200)
+    if "vnc_password" in payload and hasattr(resp, "__setitem__"):
+        resp["Cache-Control"] = "no-store"
+    return resp
 
 
 _INTERCEPTED_STORAGE_VIEWS = frozenset(
@@ -341,6 +387,7 @@ _INTERCEPTED_STORAGE_VIEWS = frozenset(
         "filereport",
         "full_memory_dump_file",
         "full_memory_dump_strings",
+        "procdump",
         "file",
         "vtupload",
         "pcapstream",
@@ -371,7 +418,7 @@ def _check_storage_view_login_required(request: Any, view_name: str) -> Optional
 
         if not settings.configured or not bool(getattr(settings, "WEB_AUTHENTICATION", False)):
             return None
-        if bool(getattr(settings, "ANON_VIEW", False)) and view_name != "file":
+        if bool(getattr(settings, "ANON_VIEW", False)) and view_name not in ("file", "vtupload"):
             return None
         user = getattr(request, "user", None)
         if getattr(user, "is_authenticated", False):
@@ -502,6 +549,38 @@ def dispatch_object_storage_view(
 
     if view_name == "on_demand":
         return storage_views.central_on_demand(request)
+
+    if view_name == "procdump":
+        # Avoid staging before analysis.views.procdump's @conditional_login_required runs.
+        try:
+            from django.conf import settings
+
+            if (
+                settings.configured
+                and bool(getattr(settings, "WEB_AUTHENTICATION", False))
+                and not bool(getattr(settings, "ANON_VIEW", False))
+            ):
+                user = getattr(request, "user", None)
+                if not getattr(user, "is_authenticated", False):
+                    return None
+        except Exception:
+            pass
+        task_id = view_kwargs.get("task_id") or (view_args[0] if len(view_args) > 0 else None)
+        process_id = view_kwargs.get("process_id") or (view_args[1] if len(view_args) > 1 else None)
+        if task_id is not None and process_id is not None:
+            try:
+                from analysis.views import CUCKOO_ROOT
+            except ImportError:
+                from lib.cuckoo.common.constants import CUCKOO_ROOT
+            origname = f"{process_id}.dmp"
+            mem_dir = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "memory")
+            dmp_dest = os.path.join(mem_dir, origname)
+            zip_dest = f"{dmp_dest}.zip"
+            if not os.path.exists(dmp_dest) and not os.path.exists(zip_dest):
+                storage_views.central_stage_one(request, task_id, f"memory/{origname}", dmp_dest)
+                if not os.path.exists(dmp_dest):
+                    storage_views.central_stage_one(request, task_id, f"memory/{origname}.zip", zip_dest)
+        return None
 
     return None
 

@@ -11,7 +11,7 @@ from contextlib import suppress
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
-from lib.cuckoo.common.config import Config
+from lib.cuckoo.common.config import Config, get_raw_config_str
 from lib.cuckoo.common.constants import CUCKOO_ROOT
 from lib.cuckoo.common.path_utils import path_exists
 from lib.cuckoo.common.utils import get_cape_external_dir
@@ -401,8 +401,7 @@ class GCP(object):
 
         headers = {}
         try:
-            dist_cfg = Config("distributed")
-            auth_token = dist_cfg.distributed.get("auth_token")
+            auth_token = get_raw_config_str(Config("distributed"), "distributed", "auth_token")
             if auth_token:
                 headers["X-API-Token"] = auth_token
         except Exception as e:
@@ -581,6 +580,7 @@ def gcs_refetch_banned(time_range: str, samples_bucket: Optional[str] = None):
         return
 
     from lib.cuckoo.common.cleaners_utils import convert_into_time
+    from lib.cuckoo.common.hooks import task_copy_scope
     from lib.cuckoo.core.database import Database
     from lib.cuckoo.core.data.task import TASK_BANNED, Task
     from utils.submit import submit_file
@@ -603,7 +603,7 @@ def gcs_refetch_banned(time_range: str, samples_bucket: Optional[str] = None):
     log.info("Refetching banned tasks added after %s from bucket %s", past_time, samples_bucket)
 
     with db.session.begin():
-        stmt = select(Task).where(Task.status == TASK_BANNED).where(Task.added_on >= past_time)
+        stmt = select(Task).where(Task.status == TASK_BANNED).where(Task.added_on >= past_time).order_by(Task.id)
         tasks = db.session.scalars(stmt).all()
         task_data = [
             {
@@ -644,14 +644,15 @@ def gcs_refetch_banned(time_range: str, samples_bucket: Optional[str] = None):
         try:
             if download_from_gcs(gcs_uri, tmp_path):
                 log.info("Successfully downloaded %s, resubmitting...", sha256)
-                task_ids, extra_details = submit_file(
-                    db=db,
-                    file_path=tmp_path,
-                    options=task["options"],
-                    custom=task["custom"],
-                    category=task["category"],
-                    filename=os.path.basename(task["target"]),
-                )
+                with task_copy_scope(db, task["id"]):
+                    task_ids, extra_details = submit_file(
+                        db=db,
+                        file_path=tmp_path,
+                        options=task["options"],
+                        custom=task["custom"],
+                        category=task["category"],
+                        filename=os.path.basename(task["target"]),
+                    )
                 if task_ids:
                     log.info("Task %d refetched as new task(s): %s", task["id"], task_ids)
                 else:

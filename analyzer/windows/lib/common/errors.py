@@ -2,6 +2,8 @@
 # This file is part of Cuckoo Sandbox - http://www.cuckoosandbox.org
 # See the file 'docs/LICENSE' for copying permission.
 
+from __future__ import annotations
+
 ERRORS = {
     0: {"description": "The operation completed successfully", "name": "ERROR_SUCCESS"},
     1: {"description": "Incorrect function", "name": "ERROR_INVALID_FUNCTION"},

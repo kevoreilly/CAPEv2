@@ -39,6 +39,31 @@ after that you need to create your django admin user by running following comman
 
 For more security tips see `Exposed to internet`_ section.
 
+Passkeys and two-factor authentication
+--------------------------------------
+With web authentication enabled, set `conf/web.conf` -> `web_auth` -> `mfa = yes` to turn on
+django-allauth's multi-factor authentication, then apply its database tables from the `web` folder::
+
+    $ uv run --no-sync python manage.py migrate
+
+Each user can then open `User` -> `Two-factor authentication` and add:
+
+* Security keys and passkeys (WebAuthn). Keys added with `Passwordless` ticked, the default, can also be
+  used with the `Sign in with a passkey` button on the login page, without a username or password.
+* An authenticator app (TOTP).
+* Recovery codes, for when the other factors are lost.
+
+Once a user has a second factor, it is required after their password, including on the Django admin login.
+Things to check before enabling it:
+
+* WebAuthn only works over HTTPS (or on `localhost`), so serve the web interface over TLS.
+* The Django admin login now goes through the site login. With `email_confirmation = yes`, a user whose
+  email address is not verified cannot sign in there either, so verify your admin's address in the Django
+  admin first. If you are locked out, set `mfa = no` and restart `cape-web`.
+* The passkey scripts are served from django-allauth's static files, which `cape-web` collects into
+  `web/static_collected`. If nginx serves `/static/` from `web/static/` as in the example below, also route
+  `/static/mfa/` and `/static/account/` to `cape-web` the same way as `/static/admin/`.
+
 
 Enable/Disable REST API Endpoints
 ---------------------------------

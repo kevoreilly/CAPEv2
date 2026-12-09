@@ -38,6 +38,7 @@ pro_cfg = Config("processing")
 REPROCESS_TASKS = web_cfg.general.reprocess_tasks
 REPROCESS_FAILED_PROCESSING = web_cfg.general.reprocess_failed_processing
 HUNT_ENABLED = getattr(web_cfg, "hunt", {}).get("enabled", False)
+EDITABLE_TABLES = getattr(web_cfg, "editable_tables", {}).get("enabled", False)
 # CSRF TRUSTED ORIGINS
 # For requests that include the Origin header, Django's CSRF protection
 # requires that header match the origin present in the Host header.
@@ -234,14 +235,11 @@ MIDDLEWARE = [
     "web.headers.CuckooHeaders",
     #'web.middleware.ExceptionMiddleware',
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    # 'django_otp.middleware.OTPMiddleware',
     # in case you want custom auth, place logic in web/web/middleware/custom_auth.py
     # "web.middleware.CustomAuth",
     "web.middleware.DBTransactionMiddleware",
     "allauth.account.middleware.AccountMiddleware",
 ]
-
-OTP_TOTP_ISSUER = "CAPE Sandbox"
 
 # Header/protection related
 X_FRAME_OPTIONS = "DENY"
@@ -271,8 +269,6 @@ INSTALLED_APPS = [
     "apiv2",
     "users",
     "django_extensions",
-    # 'django_otp',
-    # 'django_otp.plugins.otp_totp',
     # allauth
     "django.contrib.sites",
     "allauth",
@@ -366,7 +362,12 @@ else:
         "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     }
 
-TWOFA = web_cfg.web_auth.get("2fa", False)
+if web_cfg.web_auth.get("2fa", False):
+    raise ImproperlyConfigured(
+        "[web_auth] 2fa (django-otp) has been removed; use [web_auth] mfa = yes instead. Check conf/web.conf."
+    )
+
+WEB_MFA = web_cfg.web_auth.get("mfa", False)
 
 NOCAPTCHA = web_cfg.web_auth.get("captcha", False)
 # create your keys here -> https://www.google.com/recaptcha/about/
@@ -389,13 +390,15 @@ AUTHENTICATION_BACKENDS = (
 
 SETTINGS_EXPORT = [
     "WEB_AUTHENTICATION",
+    "WEB_MFA",
     "WEB_OAUTH",
     "ZIPPED_DOWNLOAD_ALL",
     "NETWORK_PROC_MAP",
     "REPROCESS_TASKS",
     "REPROCESS_FAILED_PROCESSING",
     "AUDIT_FRAMEWORK",
-    "HUNT_ENABLED"
+    "HUNT_ENABLED",
+    "EDITABLE_TABLES",
 ]
 
 import django
@@ -471,6 +474,16 @@ SOCIALACCOUNT_LOGIN_ON_GET = True
 # SOCIALACCOUNT_ONLY = True
 # ACCOUNT_SIGNUP_FORM_CLASS = None
 # ACCOUNT_DEFAULT_HTTP_PROTOCOL = "https"
+
+if WEB_MFA:
+    INSTALLED_APPS.append("allauth.mfa")
+    MFA_PASSKEY_LOGIN_ENABLED = True
+    MFA_SUPPORTED_TYPES = ["totp", "webauthn", "recovery_codes"]
+    MFA_TOTP_ISSUER = "CAPE Sandbox"
+    MFA_FORMS = {"add_webauthn": "web.mfa_forms.PasswordlessAddWebAuthnForm"}
+    # allauth refuses MFA while a user has an unverified email address. Addresses are only
+    # verified when email_confirmation is on, so allow it otherwise.
+    MFA_ALLOW_UNVERIFIED_EMAIL = not web_cfg.registration.get("email_confirmation", False)
 
 #### AllAuth end
 

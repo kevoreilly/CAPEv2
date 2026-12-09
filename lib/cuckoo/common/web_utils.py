@@ -1,8 +1,10 @@
 import hashlib
+import ipaddress
 import json
 import logging
 import os
 import re
+import socket
 import sys
 import tempfile
 import threading
@@ -13,10 +15,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from random import choice
 from typing import Dict, List, Optional
+from urllib.parse import urljoin, urlparse
 
 import magic
 import requests
+import urllib3
 from django.http import HttpResponse
+from requests.adapters import HTTPAdapter
 from sqlalchemy import select
 
 from dev_utils.mongo_hooks import FILE_REF_KEY, FILES_COLL, NORMALIZED_FILE_FIELDS
@@ -29,10 +34,13 @@ from lib.cuckoo.common.path_utils import (
     magic_from_file,
     path_exists,
     path_get_filename,
+    path_get_size,
+    path_is_file,
     path_mkdir,
     path_write_file,
 )
 from lib.cuckoo.common.utils import (
+    SampleHashReader,
     generate_fake_name,
     get_cape_external_dir,
     get_ip_address,
@@ -906,15 +914,26 @@ def download_file(**kwargs):
         else:
             return "error", {"error": f"Was impossible to download from {kwargs['service']}"}
 
-    if not kwargs.get("content"):
+    raw_path = kwargs.get("path", "")
+    path = raw_path if isinstance(raw_path, str) else raw_path.decode()
+    path_on_disk = bool(path and path_exists(path) and path_is_file(path) and path_get_size(path) > 0)
+
+    if not kwargs.get("content") and not path_on_disk:
         return "error", {"error": f"Error downloading file from {kwargs['service']}"}
     try:
         if kwargs.get("fhash", False):
-            retrieved_hash = hashes[len(kwargs["fhash"])](kwargs["content"]).hexdigest()
+            hash_algo = hashes[len(kwargs["fhash"])]
+            if kwargs.get("content"):
+                retrieved_hash = hash_algo(kwargs["content"]).hexdigest()
+            else:
+                hasher = hash_algo()
+                with open(path, "rb") as fh:
+                    while chunk := fh.read(1024 * 1024):
+                        hasher.update(chunk)
+                retrieved_hash = hasher.hexdigest()
             if retrieved_hash != kwargs["fhash"].lower():
                 return "error", {"error": f"Hashes mismatch, original hash: {kwargs['fhash']} - retrieved hash: {retrieved_hash}"}
 
-        path = kwargs.get("path") if isinstance(kwargs.get("path", ""), str) else kwargs.get("path").decode()
         if not path_exists(path):
             _ = path_write_file(path, kwargs["content"])
     except Exception as e:
@@ -999,28 +1018,31 @@ def download_file(**kwargs):
             machine = None
 
         # Keep this as demux_sample_and_add_to_db in DB
-        task_ids_new, extra_details = db.demux_sample_and_add_to_db(
-            file_path=kwargs["path"],
-            package=package,
-            timeout=timeout,
-            options=kwargs["options"],
-            priority=priority,
-            machine=machine,
-            custom=custom,
-            platform=platform,
-            tags=tags,
-            memory=memory,
-            enforce_timeout=enforce_timeout,
-            clock=clock,
-            static=static,
-            tlp=tlp,
-            tags_tasks=tags_tasks,
-            route=route,
-            cape=cape,
-            user_id=kwargs.get("user_id"),
-            source_url=kwargs.get("source_url", False),
-            attributes=kwargs.get("attributes"),
-        )
+        demux_kwargs = {
+            "file_path": kwargs["path"],
+            "package": package,
+            "timeout": timeout,
+            "options": kwargs["options"],
+            "priority": priority,
+            "machine": machine,
+            "custom": custom,
+            "platform": platform,
+            "tags": tags,
+            "memory": memory,
+            "enforce_timeout": enforce_timeout,
+            "clock": clock,
+            "static": static,
+            "tlp": tlp,
+            "tags_tasks": tags_tasks,
+            "route": route,
+            "cape": cape,
+            "user_id": kwargs.get("user_id"),
+            "source_url": kwargs.get("source_url", False),
+            "attributes": kwargs.get("attributes"),
+        }
+        if kwargs.get("precomputed_hashes"):
+            demux_kwargs["precomputed_hashes"] = kwargs["precomputed_hashes"]
+        task_ids_new, extra_details = db.demux_sample_and_add_to_db(**demux_kwargs)
 
         try:
             save_script_to_storage(task_ids_new, kwargs)
@@ -1080,6 +1102,224 @@ def save_script_to_storage(task_ids: list, kwargs):
             _ = Path(os.path.join(script_temp_path, f"during_script{file_ext}")).write_bytes(kwargs["during_script_content"])
 
 
+_DLNEXEC_ALLOWED_SCHEMES = frozenset({"http", "https"})
+_DLNEXEC_BLOCKED_HOSTNAMES = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "metadata",
+        "metadata.goog",
+        "metadata.google.internal",
+        "instance-data",
+    }
+)
+_DLNEXEC_BLOCKED_SUFFIXES = (".localhost", ".local", ".internal")
+_DLNEXEC_ALLOWED_HEADERS = {
+    "accept": "Accept",
+    "accept-encoding": "Accept-Encoding",
+    "accept-language": "Accept-Language",
+    "origin": "Origin",
+    "referer": "Referer",
+    "user-agent": "User-Agent",
+}
+_DLNEXEC_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_DLNEXEC_MAX_REDIRECTS = 5
+_DLNEXEC_TIMEOUT = (10, 30)
+_DLNEXEC_DEFAULT_MAX_BYTES = 30 * 1024 * 1024
+
+
+class _PinnedHTTPConnection(urllib3.connection.HTTPConnection):
+    """HTTPConnection that connects directly to a pre-validated IP to prevent DNS rebinding."""
+
+    _pinned_ip: str | None = None
+
+    def _new_conn(self) -> socket.socket:
+        target = self._pinned_ip or self._dns_host
+        try:
+            sock = urllib3.util.connection.create_connection(
+                (target, self.port),
+                self.timeout,
+                source_address=self.source_address,
+                socket_options=self.socket_options,
+            )
+        except socket.gaierror as e:
+            raise urllib3.exceptions.NameResolutionError(self.host, self, e) from e
+        except TimeoutError as e:
+            raise urllib3.exceptions.ConnectTimeoutError(
+                self,
+                f"Connection to {self.host} timed out. (connect timeout={self.timeout})",
+            ) from e
+        except OSError as e:
+            raise urllib3.exceptions.NewConnectionError(
+                self,
+                f"Failed to establish a new connection: {e}",
+            ) from e
+        sys.audit("http.client.connect", self, self.host, self.port)
+        return sock
+
+
+class _PinnedIPHTTPAdapter(HTTPAdapter):
+    """Requests HTTPAdapter binding outbound connections to a pre-validated IP address."""
+
+    def __init__(self, pinned_ip: str, **kwargs):
+        self._pinned_ip = pinned_ip
+        super().__init__(**kwargs)
+
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+        super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+        pinned_ip = self._pinned_ip
+
+        class _BoundHTTPConnection(_PinnedHTTPConnection):
+            _pinned_ip = pinned_ip
+
+        class _BoundHTTPSConnection(_BoundHTTPConnection, urllib3.connection.HTTPSConnection):
+            pass
+
+        class _BoundHTTPPool(urllib3.HTTPConnectionPool):
+            ConnectionCls = _BoundHTTPConnection
+
+        class _BoundHTTPSPool(urllib3.HTTPSConnectionPool):
+            ConnectionCls = _BoundHTTPSConnection
+
+        self.poolmanager.pool_classes_by_scheme = {
+            "http": _BoundHTTPPool,
+            "https": _BoundHTTPSPool,
+        }
+
+
+def _is_public_ip(addr: str) -> bool:
+    """Return True only if addr is a globally routable unicast IP address."""
+    if not addr or "%" in addr:
+        return False
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour is not None and not _is_public_ip(str(ip.sixtofour)):
+            return False
+        elif ip.teredo is not None and not all(_is_public_ip(str(t)) for t in ip.teredo):
+            return False
+
+    return (
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+def _validate_dlnexec_url(url: str, resolve_dns: bool = True) -> tuple[str, str | None]:
+    """Validate a dlnexec URL against SSRF targets and optionally resolve/pin a public IP.
+
+    Args:
+        url: The candidate URL to fetch.
+        resolve_dns: When True (direct egress), resolve DNS and verify all A/AAAA records
+            are globally routable, returning the first validated IP for connection pinning.
+            When False (proxied egress via socks5h), still enforce scheme, hostname, and
+            IP-literal checks without issuing a local DNS query.
+
+    Returns:
+        Tuple of (validated_url, pinned_ip_or_none).
+
+    Raises:
+        ValueError: If the URL, scheme, hostname, port, or resolved IP is disallowed.
+    """
+    if not isinstance(url, str) or not url or any(ch in url for ch in ("\r", "\n", "\x00", "\t", " ")):
+        raise ValueError("Invalid or malformed URL")
+
+    parsed = urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in _DLNEXEC_ALLOWED_SCHEMES:
+        raise ValueError(f"Disallowed URL scheme: {scheme!r}")
+
+    if not parsed.hostname:
+        raise ValueError("URL is missing a hostname")
+
+    try:
+        port = parsed.port
+    except ValueError as e:
+        raise ValueError("URL has an invalid port") from e
+    if port is None:
+        port = 443 if scheme == "https" else 80
+
+    hostname = parsed.hostname.rstrip(".").lower()
+    if not hostname or "%" in hostname:
+        raise ValueError("URL has an invalid hostname")
+
+    if hostname in _DLNEXEC_BLOCKED_HOSTNAMES or hostname.endswith(_DLNEXEC_BLOCKED_SUFFIXES):
+        raise ValueError(f"Disallowed target hostname: {hostname}")
+
+    # Check standard IPv4/IPv6 literals and legacy/obfuscated IPv4 forms (decimal, hex, octal, shorthand).
+    literal_ip: str | None = None
+    try:
+        ipaddress.ip_address(hostname)
+        literal_ip = hostname
+    except ValueError:
+        try:
+            packed = socket.inet_aton(hostname)
+            literal_ip = socket.inet_ntoa(packed)
+        except OSError:
+            literal_ip = None
+
+    if literal_ip is not None:
+        if not _is_public_ip(literal_ip):
+            raise ValueError(f"Disallowed non-public IP address: {literal_ip}")
+        return url, (literal_ip if resolve_dns else None)
+
+    if not resolve_dns:
+        return url, None
+
+    try:
+        addrinfos = socket.getaddrinfo(hostname, port, 0, socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        raise ValueError(f"Failed to resolve hostname: {hostname}") from e
+
+    resolved_ips: list[str] = []
+    for info in addrinfos:
+        ip_str = info[4][0]
+        if not _is_public_ip(ip_str):
+            raise ValueError(f"Hostname {hostname} resolved to disallowed IP: {ip_str}")
+        if ip_str not in resolved_ips:
+            resolved_ips.append(ip_str)
+
+    if not resolved_ips:
+        raise ValueError(f"No IP addresses resolved for hostname: {hostname}")
+
+    return url, resolved_ips[0]
+
+
+def _parse_dlnexec_headers(options: str) -> dict[str, str]:
+    """Parse safe custom HTTP headers from dlnexec options using an explicit allowlist."""
+    headers = {"User-Agent": choice(user_agents)}
+    if not options:
+        return headers
+
+    for raw_option in options.split(","):
+        option = raw_option.strip()
+        if not option.startswith("dne_") or "=" not in option:
+            continue
+        key, value = option.split("=", 1)
+        header_name = key.removeprefix("dne_").strip()
+        header_value = value.strip()
+        if not header_name or any(ch in header_name or ch in header_value for ch in ("\r", "\n", "\x00")):
+            log.warning("Ignoring malformed dlnexec header option: %r", header_name)
+            continue
+        canonical_name = _DLNEXEC_ALLOWED_HEADERS.get(header_name.lower())
+        if not canonical_name:
+            log.warning("Ignoring disallowed dlnexec header: %s", header_name)
+            continue
+        headers[canonical_name] = header_value
+
+    return headers
+
+
 def url_defang(url: str):
     """
     Defangs a given URL by replacing common defanged components with their original counterparts.
@@ -1091,7 +1331,7 @@ def url_defang(url: str):
     - "hxxp" with "http"
     - "hxtp" with "http"
 
-    Additionally, if the URL does not start with "http", it prepends "http://" to the URL.
+    Additionally, if the URL does not specify a scheme, it prepends "http://" to the URL.
 
     Args:
         url (str): The defanged URL to be processed.
@@ -1099,8 +1339,10 @@ def url_defang(url: str):
     Returns:
         str: The refanged URL.
     """
-    url = url.replace("[.]", ".").replace("[.", ".").replace(".]", ".").replace("hxxp", "http").replace("hxtp", "http")
-    if not url.startswith("http"):
+    url = url.strip()
+    url = url.replace("[.]", ".").replace("[.", ".").replace(".]", ".")
+    url = re.sub(r"^(?:hxxp|hxtp)(s?)://", r"http\1://", url, flags=re.IGNORECASE)
+    if "://" not in url:
         url = f"http://{url}"
     return url
 
@@ -1114,46 +1356,89 @@ def _download_file(route: str, url: str, options: str):
                     If in socks5s, uses the specified SOCKS5 proxy settings.
         url (str): The URL of the file to download.
         options (str): Comma-separated string of options to customize headers.
-                    Options starting with "dne_" will be added to headers.
+                    Options starting with "dne_" will be added to headers if allowlisted.
 
     Returns:
         bytes: The content of the downloaded file if the request is successful.
-        bool: False if the request fails or an exception occurs.
+        bool: False if the request fails, is blocked by SSRF checks, or an exception occurs.
     """
     socks5s = _load_socks5_operational()
     proxies = {}
-    response = False
-    headers = {"User-Agent": choice(user_agents)}
+    headers = _parse_dlnexec_headers(options)
 
     if route:
         if route == "tor":
             proxies = {
-                "http": "socks5://127.0.0.1:9050",
-                "https": "socks5://127.0.0.1:9050",
+                "http": "socks5h://127.0.0.1:9050",
+                "https": "socks5h://127.0.0.1:9050",
             }
 
         elif route in socks5s:
             proxies = {
-                "http": f"socks5://{socks5s[route]['host']}:{socks5s[route]['port']}",
-                "https": f"socks5://{socks5s[route]['host']}:{socks5s[route]['port']}",
+                "http": f"socks5h://{socks5s[route]['host']}:{socks5s[route]['port']}",
+                "https": f"socks5h://{socks5s[route]['host']}:{socks5s[route]['port']}",
             }
 
-    # load headers
-    for option in options.split(","):
-        if option.startswith("dne_"):
-            key, value = option.split("=")
-            headers[key.replace("dne_", "")] = value
+    try:
+        max_bytes = int(web_cfg.general.get("max_sample_size") or _DLNEXEC_DEFAULT_MAX_BYTES)
+    except (TypeError, ValueError, AttributeError):
+        max_bytes = _DLNEXEC_DEFAULT_MAX_BYTES
+    if max_bytes <= 0:
+        max_bytes = _DLNEXEC_DEFAULT_MAX_BYTES
 
     try:
-        url = url_defang(url)
-        response = requests.get(url, headers=headers, proxies=proxies)
-        if response and response.status_code == 200:
-            return response.content
-    except Exception as e:
-        log.error(e)
-        print(e)
+        current_url = url_defang(url)
+        for _ in range(_DLNEXEC_MAX_REDIRECTS + 1):
+            validated_url, pinned_ip = _validate_dlnexec_url(current_url, resolve_dns=not bool(proxies))
+            with requests.Session() as session:
+                session.trust_env = False
+                if pinned_ip is not None:
+                    adapter = _PinnedIPHTTPAdapter(pinned_ip)
+                    session.mount("http://", adapter)
+                    session.mount("https://", adapter)
 
-    return response
+                with session.get(
+                    validated_url,
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=_DLNEXEC_TIMEOUT,
+                    allow_redirects=False,
+                    stream=True,
+                ) as resp:
+                    if resp.status_code in _DLNEXEC_REDIRECT_STATUSES and "location" in resp.headers:
+                        current_url = urljoin(validated_url, resp.headers["location"])
+                        continue
+
+                    if resp.status_code != 200:
+                        return False
+
+                    content_length = resp.headers.get("Content-Length")
+                    if content_length is not None:
+                        with suppress(ValueError):
+                            if int(content_length) > max_bytes:
+                                log.warning(
+                                    "Blocked dlnexec download exceeding max size (%s > %d): %s",
+                                    content_length,
+                                    max_bytes,
+                                    validated_url,
+                                )
+                                return False
+
+                    buf = bytearray()
+                    for chunk in resp.iter_content(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            log.warning("Aborted dlnexec download exceeding max size (%d bytes): %s", max_bytes, validated_url)
+                            return False
+                    return bytes(buf)
+
+        log.warning("Aborted dlnexec download after exceeding %d redirects: %s", _DLNEXEC_MAX_REDIRECTS, url)
+    except Exception as e:
+        log.error("dlnexec download failed for %s: %s", url, e)
+
+    return False
 
 
 def category_all_files(task_id: str, category: str, base_path: str):
@@ -1275,6 +1560,7 @@ search_term_map = {
     "options": "info.options",
     "tags_tasks": "info.id",
     "user_tasks": "info.user_id",
+    "submitter": "info.user_id",
     "package": "info.package",
     "ttp": "ttps.ttp",
     "malscore": "malscore",
@@ -1416,6 +1702,19 @@ def _build_es_user_filter(privs: bool, user_id: int):
     return user_filter
 
 
+def _user_id_by_username(username: str) -> int:
+    """Return the Django user id for username, or 0 when there is no such user."""
+    username = username.strip() if isinstance(username, str) else ""
+    if not username:
+        return 0
+    try:
+        from django.contrib.auth import get_user_model
+
+        return get_user_model().objects.filter(username=username).values_list("id", flat=True).first() or 0
+    except Exception:
+        return 0
+
+
 def perform_search(
     term: str, value: str, search_limit: int = 0, user_id: int = 0, privs: bool = False, web: bool = True, projection: dict = None
 ):
@@ -1458,6 +1757,13 @@ def perform_search(
     elif term in ("surisid", "id"):
         with suppress(Exception):
             query_val = int(value)
+    elif term == "submitter":
+        # Task owner by username: staff may search anyone, other users only themselves.
+        owner_id = _user_id_by_username(value)
+        if not owner_id or (not privs and owner_id != user_id):
+            return []
+        # The Elasticsearch branch matches on value, so it needs the id too.
+        query_val = value = owner_id
     elif term in ("ids", "options", "tags_tasks", "user_tasks"):
         try:
             ids = []
@@ -1781,11 +2087,10 @@ def process_new_task_files(request, samples: list, details: dict, opt_filename: 
     The function performs the following steps:
         1. Checks if each sample file is empty and logs an error if so.
         2. Validates the size of each sample file against the configured maximum size.
-        3. Reads the data from each sample file.
+        3. Streams the data from each sample file to temporary storage while computing downstream SQL Sample hashes.
         4. Sanitizes the filename or uses the optional filename provided.
-        5. Stores the sample file in temporary storage and calculates its SHA-256 hash.
-        6. Checks for duplicate file submissions if the unique flag is set.
-        7. Appends the processed file data, path, and SHA-256 hash to the list of files.
+        5. Checks for duplicate file submissions if the unique flag is set.
+        6. Appends the processed file reference (None for streamed content, path, and SHA-256 hash) to the list of files.
 
     Errors encountered during processing are appended to the details dictionary.
     """
@@ -1810,8 +2115,6 @@ def process_new_task_files(request, samples: list, details: dict, opt_filename: 
                     )
                     continue
 
-            data = sample.read()
-
             if opt_filename:
                 filename = opt_filename
             else:
@@ -1819,9 +2122,17 @@ def process_new_task_files(request, samples: list, details: dict, opt_filename: 
 
             # Moving sample from django temporary file to CAPE temporary storage for persistence, if configured by user.
             try:
-                path = store_temp_file(data, filename)
-                target_file = File(path)
-                sha256 = target_file.get_sha256()
+                with suppress(OSError, AttributeError):
+                    sample.seek(0)
+                reader = SampleHashReader(sample)
+                path = store_temp_file(reader, filename)
+                if reader.bytes_read > 0:
+                    sample_hashes = reader.digests()
+                    sha256 = sample_hashes["sha256"]
+                    path_key = path.decode("utf-8", "replace") if isinstance(path, bytes) else path
+                    details.setdefault("precomputed_hashes", {})[path_key] = sample_hashes
+                else:
+                    sha256 = File(path).calc_sha256()
             except OSError:
                 details["errors"].append(
                     {filename: "Temp folder from cuckoo.conf, disk is out of space. Clean some space before continue."}
@@ -1838,7 +2149,7 @@ def process_new_task_files(request, samples: list, details: dict, opt_filename: 
                 )
                 continue
 
-            list_of_files.append((data, path, sha256))
+            list_of_files.append((None, path, sha256))
 
     return list_of_files, details
 
@@ -1905,7 +2216,7 @@ def init_static_analysis_storage(task, sha256: str = "") -> bool:
             sha256 = getattr(sample, "sha256", "") or ""
         if not sha256 and target and path_exists(target):
             with suppress(Exception):
-                sha256 = File(target).get_sha256()
+                sha256 = File(target).calc_sha256()
 
     binaries_dir = os.path.join(root_dir, "storage", "binaries")
     path_mkdir(binaries_dir, exist_ok=True)

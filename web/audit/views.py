@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import sys
@@ -47,6 +48,15 @@ web_cfg = Config("web")
 db: AuditsMixIn = Database()
 
 anon_not_viewable_func_list = (
+    # Destructive / mutating endpoints must never be served anonymously under ANON_VIEW.
+    "create_test_session",
+    "reload_available_tests",
+    "delete_test_session",
+    "queue_test",
+    "queue_all_tests",
+    "unqueue_test",
+    "unqueue_all_tests",
+    "update_task_config",
 )
 
 # Conditional decorator for web authentication
@@ -67,6 +77,16 @@ class conditional_login_required:
             return func
         if not self.condition:
             return func
+        if func.__name__ in anon_not_viewable_func_list:
+
+            @functools.wraps(func)
+            def _staff_only(request, *args, **kwargs):
+                user = getattr(request, "user", None)
+                if not (getattr(user, "is_staff", False) or getattr(user, "is_superuser", False)):
+                    return HttpResponseForbidden("Restricted to administrators.")
+                return func(request, *args, **kwargs)
+
+            return self.decorator(_staff_only)
         return self.decorator(func)
 
 @conditional_login_required(login_required, settings.WEB_AUTHENTICATION)
@@ -430,8 +450,16 @@ def inner_unqueue_test(testrun: TestRun) -> Optional[int]:
     if testrun.cape_task_id is not None and testrun.status == TEST_QUEUED:
         task_id = testrun.cape_task_id
         cape_task = db.view_task(task_id)
+        if cape_task is None:
+            if getattr(testrun, "id", None) is not None:
+                db.unassign_cape_task_from_testrun(testrun.id)
+            testrun.status = TEST_UNQUEUED
+            testrun.cape_task_id = None
+            return task_id
         if cape_task.status == TASK_PENDING:
             db.delete_task(task_id)
+            if getattr(testrun, "id", None) is not None:
+                db.unassign_cape_task_from_testrun(testrun.id)
             testrun.status = TEST_UNQUEUED
             testrun.cape_task_id = None
             return task_id

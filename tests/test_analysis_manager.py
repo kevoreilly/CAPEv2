@@ -1390,6 +1390,292 @@ class TestAnalysisManager:
         assert "Disabled route 'gw1'" in caplog.text
         assert "Disabled route 'nexthop'" not in caplog.text
 
+    def test_run_analysis_on_guest_marks_failed_on_stuck_vm_and_start_error(
+        self,
+        db: _Database,
+        task: Task,
+        machine: Machine,
+        machinery_manager: MachineryManager,
+        mocker: MockerFixture,
+    ):
+        from lib.cuckoo.common.exceptions import CuckooGuestError
+
+        # 1. Watchdog stuck_vm_killed -> guest status set to "failed", returns False, memory dump skipped
+        am = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        am.cfg = mocker.MagicMock()
+        am.cfg.cuckoo.memory_dump = True
+        mocker.patch.object(am, "build_options", return_value={"id": task.id})
+        mocker.patch.object(am, "_db_unit", return_value="clock")
+
+        fake_gm = mocker.MagicMock()
+        fake_gm.get_status_from_db.return_value = "starting"
+
+        def _simulate_watchdog():
+            am.stuck_vm_killed = True
+
+        fake_gm.wait_for_completion.side_effect = _simulate_watchdog
+        mocker.patch("lib.cuckoo.core.analysis_manager.GuestManager", return_value=fake_gm)
+
+        assert am.run_analysis_on_guest() is False
+        fake_gm.set_status_in_db.assert_called_with("failed")
+        assert ("stopping",) not in [c.args for c in fake_gm.set_status_in_db.call_args_list]
+
+        dump_mock = mocker.patch.object(machinery_manager.machinery, "dump_memory")
+        am.dump_machine_memory()
+        dump_mock.assert_not_called()
+
+        # 2. start_analysis raising CuckooGuestError marks guest status "failed" before reraising
+        am2 = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        mocker.patch.object(am2, "build_options", return_value={"id": task.id})
+        mocker.patch.object(am2, "_db_unit", return_value="clock")
+        fake_gm2 = mocker.MagicMock()
+        fake_gm2.start_analysis.side_effect = CuckooGuestError("agent dead")
+        mocker.patch("lib.cuckoo.core.analysis_manager.GuestManager", return_value=fake_gm2)
+
+        with pytest.raises(CuckooGuestError, match="agent dead"):
+            am2.run_analysis_on_guest()
+        fake_gm2.set_status_in_db.assert_called_once_with("failed")
+
+    def test_machine_running_persists_and_clears_vnc_password_without_mutating_options_when_guac_disabled(
+        self,
+        db: _Database,
+        task: Task,
+        machine: Machine,
+        machinery_manager: MachineryManager,
+        mocker: MockerFixture,
+        monkeypatch,
+    ):
+        import contextlib
+        from lib.cuckoo.core.guest import GuestManager
+
+        machinery_manager.machine_lock = contextlib.nullcontext()
+        am = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        with db.session.begin():
+            am.prepare_task_and_machine_to_start()
+
+        events = []
+        bound = {}
+
+        def fake_bind(self_m, label, task_id):
+            bound[label] = task_id
+            events.append(("bind", label, task_id))
+
+        def fake_unbind(self_m, label):
+            bound.pop(label, None)
+            events.append(("unbind", label))
+
+        def fake_start(self_m, label):
+            events.append(("start", label, bound.get(label)))
+            db.set_vnc_password(bound[label], "VnC12345")
+
+        def fake_store_vnc_port(self_m, label, task_id):
+            events.append(("store_vnc_port", label, task_id))
+
+        monkeypatch.setattr(MockMachinery, "bind_vnc_task", fake_bind, raising=False)
+        monkeypatch.setattr(MockMachinery, "unbind_vnc_task", fake_unbind, raising=False)
+        monkeypatch.setattr(MockMachinery, "start", fake_start, raising=False)
+        monkeypatch.setattr(MockMachinery, "stop", lambda self_m, label: events.append(("stop", label)), raising=False)
+        monkeypatch.setattr(MockMachinery, "store_vnc_port", fake_store_vnc_port, raising=False)
+
+        seen_guest_options = {}
+
+        def fake_start_analysis(gm_self, options):
+            events.append(("start_analysis", db.view_task(task.id).get_attribute("vnc_password")))
+            seen_guest_options.update(options)
+
+        mocker.patch.object(GuestManager, "start_analysis", autospec=True, side_effect=fake_start_analysis)
+        mocker.patch.object(GuestManager, "get_status_from_db", side_effect=["starting", "stopping"])
+        mocker.patch.object(GuestManager, "wait_for_completion")
+        mocker.patch.object(GuestManager, "set_status_in_db")
+
+        assert Config("web").guacamole.enabled is False
+        with am.machine_running():
+            # Password is already in DB before routing/auxiliary/guest startup.
+            assert db.view_task(task.id).get_attribute("vnc_password") == "VnC12345"
+            assert am.run_analysis_on_guest() is True
+
+        assert db.view_task(task.id).get_attribute("vnc_password") is None
+        assert ("store_vnc_port", machine.label, task.id) not in events
+        assert "vnc_port=" not in (db.view_task(task.id).options or "")
+        assert "vnc_password" not in seen_guest_options
+        assert "VnC12345" not in str(seen_guest_options)
+        assert events[:4] == [
+            ("bind", machine.label, task.id),
+            ("start", machine.label, task.id),
+            ("unbind", machine.label),
+            ("start_analysis", "VnC12345"),
+        ]
+
+    def test_machine_running_clears_vnc_password_when_setup_fails_before_guest_start(
+        self,
+        db: _Database,
+        task: Task,
+        machine: Machine,
+        machinery_manager: MachineryManager,
+        monkeypatch,
+    ):
+        import contextlib
+
+        machinery_manager.machine_lock = contextlib.nullcontext()
+        am = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        with db.session.begin():
+            am.prepare_task_and_machine_to_start()
+
+        monkeypatch.setattr(MockMachinery, "start", lambda self_m, label: None, raising=False)
+        monkeypatch.setattr(MockMachinery, "stop", lambda self_m, label: None, raising=False)
+        # Simulate MultiMachinery returning False when sub-machinery lacks bind_vnc_task.
+        monkeypatch.setattr(MockMachinery, "bind_vnc_task", lambda self_m, label, tid: False, raising=False)
+        monkeypatch.setattr(MockMachinery, "get_vnc_password", lambda self_m, label: "EaRlY123", raising=False)
+
+        with pytest.raises(RuntimeError, match="routing setup failed"):
+            with am.machine_running():
+                assert db.view_task(task.id).get_attribute("vnc_password") == "EaRlY123"
+                raise RuntimeError("routing setup failed")
+
+        assert db.view_task(task.id).get_attribute("vnc_password") is None
+
+    def test_perform_analysis_clears_vnc_password_on_teardown(
+        self,
+        db: _Database,
+        task: Task,
+        machine: Machine,
+        machinery_manager: MachineryManager,
+        mocker: MockerFixture,
+    ):
+        import contextlib
+
+        am = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        with db.session.begin():
+            am.prepare_task_and_machine_to_start()
+        db.set_vnc_password(task.id, "TeArDoWn")
+        assert db.view_task(task.id).get_attribute("vnc_password") == "TeArDoWn"
+
+        mocker.patch.object(am, "init_storage", return_value=True)
+        mocker.patch.object(am, "category_checks", return_value=None)
+        mocker.patch.object(machinery_manager, "scale_pool")
+        mocker.patch.object(am, "machine_running", return_value=contextlib.nullcontext())
+        mocker.patch.object(am, "result_server", return_value=contextlib.nullcontext())
+        mocker.patch.object(am, "network_routing", return_value=contextlib.nullcontext())
+        mocker.patch.object(am, "run_auxiliary", return_value=contextlib.nullcontext())
+        mocker.patch.object(am, "run_analysis_on_guest", return_value=True)
+
+        assert am.perform_analysis() is True
+        assert db.view_task(task.id).get_attribute("vnc_password") is None
+
+    def test_machine_running_clears_vnc_password_on_dead_machine(
+        self,
+        db: _Database,
+        task: Task,
+        machine: Machine,
+        machinery_manager: MachineryManager,
+        mocker: MockerFixture,
+        monkeypatch,
+        tmp_cuckoo_root: pathlib.Path,
+    ):
+        from lib.cuckoo.common.exceptions import CuckooMachineError
+        from lib.cuckoo.core.analysis_manager import CuckooDeadMachine
+
+        am = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        with db.session.begin():
+            am.prepare_task_and_machine_to_start()
+        am.init_storage()
+        db.set_vnc_password(task.id, "DeAdVm12")
+
+        cleared_labels = []
+        monkeypatch.setattr(MockMachinery, "clear_vnc_password", lambda self_m, label: cleared_labels.append(label), raising=False)
+        mocker.patch.object(machinery_manager, "start_machine", side_effect=CuckooMachineError("vnc auth failed"))
+
+        with pytest.raises(CuckooDeadMachine):
+            with am.machine_running():
+                pass
+
+        assert db.view_task(task.id).get_attribute("vnc_password") is None
+        assert cleared_labels == [machine.label]
+
+    def test_machine_running_fallback_persist_redacts_vnc_password_on_db_error(
+        self,
+        db: _Database,
+        task: Task,
+        machine: Machine,
+        machinery_manager: MachineryManager,
+        monkeypatch,
+        caplog,
+        tmp_cuckoo_root: pathlib.Path,
+    ):
+        import contextlib
+        import logging
+        import traceback
+        from sqlalchemy.exc import OperationalError
+        import lib.cuckoo.core.database as db_mod
+        from lib.cuckoo.core.analysis_manager import CuckooDeadMachine
+
+        machinery_manager.machine_lock = contextlib.nullcontext()
+        am = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        with db.session.begin():
+            am.prepare_task_and_machine_to_start()
+        am.init_storage()
+
+        monkeypatch.setattr("lib.cuckoo.core.database.time.sleep", lambda _s: None)
+        monkeypatch.setattr(MockMachinery, "start", lambda self_m, label: None, raising=False)
+        monkeypatch.setattr(MockMachinery, "stop", lambda self_m, label: None, raising=False)
+        monkeypatch.setattr(MockMachinery, "bind_vnc_task", lambda self_m, label, tid: False, raising=False)
+        monkeypatch.setattr(MockMachinery, "get_vnc_password", lambda self_m, label: "FaLlBk99", raising=False)
+
+        def fail_set(task_id, password):
+            raise OperationalError(
+                "UPDATE tasks SET attributes=? WHERE tasks.id = ?",
+                (f'{{"vnc_password": "{password}"}}', task_id),
+                Exception("connection dropped"),
+            )
+
+        monkeypatch.setattr(db_mod._DATABASE, "set_vnc_password", fail_set)
+
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(CuckooDeadMachine) as exc_info:
+                with am.machine_running():
+                    pass
+
+        formatted_tb = "".join(traceback.format_exception(exc_info.value))
+        assert "FaLlBk99" not in caplog.text
+        assert "FaLlBk99" not in formatted_tb
+        assert "<redacted>" in caplog.text
+
+    def test_result_server_operational_error_does_not_push_to_scheduler_error_queue(
+        self,
+        db: _Database,
+        task: Task,
+        machine: Machine,
+        machinery_manager: MachineryManager,
+        mocker: MockerFixture,
+    ):
+        import queue
+
+        from lib.cuckoo.common.exceptions import CuckooOperationalError
+
+        err_queue: queue.Queue = queue.Queue()
+        am = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager, error_queue=err_queue)
+        mock_rs = mocker.MagicMock()
+        mock_rs.add_task.side_effect = CuckooOperationalError("ResultServer worker failed to start")
+        mocker.patch("lib.cuckoo.core.analysis_manager.ResultServer", return_value=mock_rs)
+
+        with pytest.raises(CuckooOperationalError, match="worker failed to start"):
+            with am.result_server():
+                pass
+
+        assert err_queue.empty()
+        mock_rs.del_task.assert_not_called()
+
+        # Non-operational/fatal exceptions still propagate to error_queue for scheduler shutdown.
+        mock_rs.add_task.side_effect = RuntimeError("fatal resultserver failure")
+        with pytest.raises(RuntimeError, match="fatal resultserver failure"):
+            with am.result_server():
+                pass
+
+        queued = err_queue.get_nowait()
+        assert isinstance(queued, RuntimeError)
+        assert "fatal resultserver failure" in str(queued)
+
+
 
 
 

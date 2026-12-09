@@ -16,7 +16,22 @@ from wsgiref.util import FileWrapper
 
 import pyzipper
 import requests
-import yara
+
+try:
+    import yara_x
+
+    HAVE_YARA_X = True
+except ImportError:
+    HAVE_YARA_X = False
+    yara_x = None
+
+try:
+    import yara
+
+    HAVE_YARA = True
+except ImportError:
+    HAVE_YARA = False
+    yara = None
 from bson.objectid import ObjectId
 from django.conf import settings
 from sqlalchemy import select
@@ -25,7 +40,8 @@ from django.http import StreamingHttpResponse
 from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
-from rest_framework.decorators import api_view
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.decorators import api_view, authentication_classes
 try:
     from apikey.authentication import ApiKeyAuthentication
 except ImportError:
@@ -41,6 +57,7 @@ from lib.cuckoo.common.exceptions import CuckooDemuxError
 from lib.cuckoo.common.path_utils import path_delete, path_exists
 from lib.cuckoo.common.saztopcap import saz_to_pcap
 from lib.cuckoo.common.utils import (
+    SampleHashReader,
     convert_to_printable,
     create_zip,
     delete_folder,
@@ -243,7 +260,14 @@ def tasks_create_static(request):
     task_ids = []
     for sample in files:
         with sample:
-            tmp_path = store_temp_file(sample.read(), sanitize_filename(sample.name))
+            with suppress(OSError, AttributeError):
+                sample.seek(0)
+            reader = SampleHashReader(sample)
+            tmp_path = store_temp_file(reader, sanitize_filename(sample.name))
+            precomputed_hashes = None
+            if reader.bytes_read > 0:
+                path_key = tmp_path.decode("utf-8", "replace") if isinstance(tmp_path, bytes) else tmp_path
+                precomputed_hashes = {path_key: reader.digests()}
             try:
                 task_id, extra_details = db.demux_sample_and_add_to_db(
                     tmp_path,
@@ -253,6 +277,7 @@ def tasks_create_static(request):
                     only_extraction=True,
                     user_id=request.user.id or 0,
                     attributes=attributes,
+                    precomputed_hashes=precomputed_hashes,
                 )
                 task_ids.extend(task_id)
                 if extra_details.get("erros"):
@@ -391,10 +416,12 @@ def tasks_create_file(request):
                     else:
                         details["error"].append({os.path.basename(tmp_path): "Failed to convert SAZ to PCAP"})
                         continue
+                path_key = tmp_path.decode("utf-8", "replace") if isinstance(tmp_path, bytes) else tmp_path
                 task_id = db.add_pcap(
                     file_path=tmp_path,
                     user_id=details["user_id"],
                     attributes=attributes,
+                    file_hashes=details.get("precomputed_hashes", {}).get(path_key),
                 )
                 details["task_ids"].append(task_id)
                 continue
@@ -404,6 +431,7 @@ def tasks_create_file(request):
                     priority=priority,
                     user_id=request.user.id or 0,
                     attributes=attributes,
+                    precomputed_hashes=details.get("precomputed_hashes"),
                 )
                 details["task_ids"].append(task_id)
                 continue
@@ -1071,6 +1099,109 @@ def tasks_view(request, task_id):
     return Response(resp)
 
 
+def _cfg_bool(val) -> bool:
+    """Convert config boolean values safely, handling strings like 'no' and '0'."""
+    if isinstance(val, str):
+        return val.strip().lower() in ("yes", "true", "on", "1")
+    return bool(val)
+
+
+def _task_vnc_auth_classes(cfg, api_cfg=None):
+    effective_api_cfg = apiconf if api_cfg is None else api_cfg
+    api_sec = getattr(effective_api_cfg, "api", None)
+    token_auth_enabled = _cfg_bool(api_sec.get("token_auth_enabled", False)) if hasattr(api_sec, "get") else False
+    oidc_cfg = getattr(cfg, "oauth_oidc", None)
+    oidc_enabled = _cfg_bool(oidc_cfg.get("enabled", False)) if hasattr(oidc_cfg, "get") else False
+    return [
+        cls
+        for cls in (
+            ApiKeyAuthentication if token_auth_enabled else None,
+            None if (token_auth_enabled and oidc_enabled) else SessionAuthentication,
+        )
+        if cls is not None
+    ]
+
+
+_TASK_VNC_AUTH_CLASSES = _task_vnc_auth_classes(web_conf, apiconf)
+
+
+@csrf_exempt
+@api_view(["GET"])
+@authentication_classes(_TASK_VNC_AUTH_CLASSES)
+def tasks_vnc(request, task_id):
+    """Return active VNC connection details (including ephemeral per-task password) for a running task."""
+    vnc_conf = getattr(apiconf, "taskvnc", None)
+    if not (vnc_conf and _cfg_bool(vnc_conf.get("enabled", False))):
+        return Response({"error": True, "error_value": "Task VNC API is Disabled"}, status=403)
+
+    if _cfg_bool(vnc_conf.get("auth_only", True)) and not getattr(request.user, "is_authenticated", False):
+        return Response({"error": True, "error_value": "Authentication required"}, status=401)
+
+    task = db.view_task(int(task_id), details=True)
+    if not task or task.status != TASK_RUNNING:
+        return Response({"error": True, "error_value": "Running task not found"}, status=404)
+
+    # Enforce owner or staff/superuser authorization on authenticated callers whenever
+    # TenancyMiddleware did not actively enforce tenant/owner scoping (e.g. middleware
+    # inactive, or loaded only for [object_storage] with [multitenancy] and [web_auth] off).
+    viewer = getattr(request, "viewer", None)
+    tenancy_scoped = False
+    if viewer is not None:
+        from lib.tenancy.policy import multitenancy_config
+
+        tenancy_scoped = bool(multitenancy_config().enabled) or not getattr(viewer, "see_all", False)
+    if not tenancy_scoped and getattr(request.user, "is_authenticated", False):
+        is_admin = bool(getattr(request.user, "is_superuser", False) or getattr(request.user, "is_staff", False))
+        user_id = getattr(request.user, "id", None)
+        if not is_admin and (user_id is None or getattr(task, "user_id", None) != user_id):
+            return Response({"error": True, "error_value": "Running task not found"}, status=404)
+
+    from lib.tenancy.storage.guac import local_vnc_port, worker_ip_for_task, worker_vnc_details_for_task
+
+    worker_ip = None
+    with suppress(Exception):
+        worker_ip = worker_ip_for_task(task.id)
+
+    vm_label = ""
+    vnc_port = None
+    vnc_password = None
+    if worker_ip:
+        w_machine, vnc_port, vnc_password = worker_vnc_details_for_task(task.id)
+        vm_label = str(w_machine or "")
+    else:
+        guest = getattr(task, "guest", None)
+        guest_label = getattr(guest, "label", None) if guest is not None else None
+        vm_label = str(guest_label or "")
+        if vm_label:
+            with suppress(Exception):
+                vnc_port = local_vnc_port(vm_label, retries=1)
+        if vnc_port is None:
+            opts = get_options(getattr(task, "options", "") or "")
+            raw_port = opts.get("vnc_port")
+            if raw_port is not None:
+                with suppress(TypeError, ValueError):
+                    parsed_port = int(raw_port)
+                    if parsed_port > 0:
+                        vnc_port = parsed_port
+        task_attrs = getattr(task, "attributes", None)
+        if isinstance(task_attrs, dict):
+            raw_pwd = task_attrs.get("vnc_password")
+            if isinstance(raw_pwd, str) and raw_pwd:
+                vnc_password = raw_pwd
+
+    data = {
+        "task_id": int(task.id),
+        "machine": vm_label,
+        "vnc_port": vnc_port,
+    }
+    if vnc_password:
+        data["vnc_password"] = vnc_password
+
+    resp = Response({"error": False, "data": data})
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
 @csrf_exempt
 @api_view(["GET"])
 def tasks_reschedule(request, task_id):
@@ -1188,11 +1319,13 @@ def tasks_status(request, task_id: int | str):
         resp = {"error": False, "data": status, "has_errors": bool(getattr(task, "errors", None))}
     elif request.method == "POST":
         requested_status = request.data.get("status", "")
-        static_preview_cfg = getattr(web_conf, "static_preview", None)
-        web_allow_stop = bool(static_preview_cfg.get("allow_stop", True)) if (static_preview_cfg and hasattr(static_preview_cfg, "get")) else True
-        if requested_status == "stop" and (apiconf.user_stop.enabled or web_allow_stop):
+        if requested_status == "stop":
+            if not apiconf.user_stop.enabled:
+                return Response({"error": True, "error_value": "Task stop API is disabled"})
             resp = stop_analysis_task(task_id, mode="stop")
-        elif requested_status == "finish" and apiconf.user_stop.enabled:
+        elif requested_status == "finish":
+            if not apiconf.user_stop.enabled:
+                return Response({"error": True, "error_value": "Task stop API is disabled"})
             guest = getattr(task, "guest", None)
             if task.status != TASK_RUNNING or guest is None or not getattr(guest, "name", None):
                 resp = {"error": True, "error_value": "Task is not running"}
@@ -1469,15 +1602,19 @@ def _parse_bulk_task_ids(raw_task_ids: str = "", start_id: str = "", end_id: str
     return task_ids, None
 
 
-def _cfg_bool(val) -> bool:
-    """Convert config boolean values safely, handling strings like 'no' and '0'."""
-    if isinstance(val, str):
-        return val.strip().lower() in ("yes", "true", "on", "1")
-    return bool(val)
+_BULK_REPORTS_AUTH_CLASSES = [
+    c
+    for c in (
+        ApiKeyAuthentication if _cfg_bool(apiconf.api.get("token_auth_enabled")) else None,
+        SessionAuthentication,
+    )
+    if c is not None
+]
 
 
 @csrf_exempt
 @api_view(["GET"])
+@authentication_classes(_BULK_REPORTS_AUTH_CLASSES)
 def tasks_reports_bulk(request, task_ids=None, report_format="json"):
     """Bulk download analysis reports as a ZIP archive with files named by sample SHA256."""
     if not _cfg_bool(apiconf.taskreport.get("enabled")) or not _cfg_bool(apiconf.taskreport.get("bulk_download")):
@@ -3203,12 +3340,25 @@ def yara_uploader(request):
             return Response({"status": "error", "message": "File must be a text file (UTF-8)"}, status=400)
 
         # Validate YARA
-        try:
-            yara.compile(source=content)
-        except yara.SyntaxError as e:
-            return Response({"status": "error", "message": f"YARA Syntax Error: {str(e)}"}, status=400)
-        except yara.Error as e:
-            return Response({"status": "error", "message": f"YARA Error: {str(e)}"}, status=400)
+        if HAVE_YARA_X:
+            try:
+                compiler = yara_x.Compiler(relaxed_re_syntax=True)
+                compiler.define_global("filename", "")
+                compiler.add_source(content)
+                compiler.build()
+            except yara_x.CompileError as e:
+                return Response({"status": "error", "message": f"YARA Syntax Error: {str(e)}"}, status=400)
+            except Exception as e:
+                return Response({"status": "error", "message": f"YARA Error: {str(e)}"}, status=400)
+        elif HAVE_YARA:
+            try:
+                yara.compile(source=content, externals={"filename": ""})
+            except yara.SyntaxError as e:
+                return Response({"status": "error", "message": f"YARA Syntax Error: {str(e)}"}, status=400)
+            except yara.Error as e:
+                return Response({"status": "error", "message": f"YARA Error: {str(e)}"}, status=400)
+        else:
+            return Response({"status": "error", "message": "Neither yara-x nor yara-python is installed"}, status=500)
 
         try:
             parser = plyara.Plyara()

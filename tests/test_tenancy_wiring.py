@@ -2475,7 +2475,7 @@ import django
 from django.conf import settings
 settings.configure(WEB_AUTHENTICATION=False, CUCKOO_PATH=".", COMMENTS=True, ANON_VIEW=False, ALLOW_DL_REPORTS_TO_ALL=False,
     MOLOCH_ENABLED=False, MOLOCH_BASE="", MOLOCH_NODE="", HUNT_ENABLED=False, REPROCESS_TASKS=False, ZIP_PWD=b"infected",
-    TEMP_PATH="/tmp", STATIC_URL="/static/", RATELIMIT_ERROR_MSG="", NOCAPTCHA=True, TWOFA=False,
+    TEMP_PATH="/tmp", STATIC_URL="/static/", RATELIMIT_ERROR_MSG="", NOCAPTCHA=True,
     INSTALLED_APPS=["django.contrib.auth", "django.contrib.contenttypes"],
     DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}})
 django.setup()
@@ -2985,19 +2985,26 @@ def test_recovery_following_endpoints_and_validate_task_enforce_target_acl(db, t
 
     victim = db.add_path(str(temp_pe32), user_id=7)
     own_rec = db.add_path(str(temp_pe64), user_id=8, custom=f"Recovery_{victim}")
+    user7_rec = db.add_path(str(temp_pe64), user_id=7, custom=f"Recovery_{victim}")
     ensure_acl_schema(db.engine)
     with db.session.begin():
         db.set_status(victim, "reported")
         db.set_status(own_rec, "recovered")
+        db.set_status(user7_rec, "recovered")
         set_task_acl(db.session, victim, user_id=7, tenant_id=1, visibility="private")
         set_task_acl(db.session, own_rec, user_id=8, tenant_id=2, visibility="private")
+        set_task_acl(db.session, user7_rec, user_id=7, tenant_id=1, visibility="private")
 
     set_current_viewer(_viewer(8, 2))
     denied = wu.validate_task(own_rec)
     assert denied["error"] is True and denied["error_value"] == "Task does not exist"
 
+    # Both source task_id and target rtid must be readable: user 7 owns victim but not user 8's own_rec.
     set_current_viewer(_viewer(7, 1))
-    allowed = wu.validate_task(own_rec)
+    denied_source = wu.validate_task(own_rec)
+    assert denied_source["error"] is True and denied_source["error_value"] == "Task does not exist"
+
+    allowed = wu.validate_task(user7_rec)
     assert allowed["error"] is False and allowed["rtid"] == victim
 
     # Legacy target task without a TaskAcl row falls back to tasks.user_id
@@ -3011,7 +3018,7 @@ def test_recovery_following_endpoints_and_validate_task_enforce_target_acl(db, t
     assert denied_fallback["error"] is True and denied_fallback["error_value"] == "Task does not exist"
 
     set_current_viewer(_viewer(7, 1))
-    allowed_fallback = wu.validate_task(own_rec)
+    allowed_fallback = wu.validate_task(user7_rec)
     assert allowed_fallback["error"] is False and allowed_fallback["rtid"] == victim
 
 
@@ -3562,6 +3569,84 @@ def test_tasks_machine_endpoint_authorizes_control_plane_token_and_local_admin(m
     status, body = _call(admin_req, ViewerContext(user_id=1, tenant_id=None, is_superuser=True, is_local_admin=True))
     assert status == 200
     assert body["machine"] == "win11_seabios_107"
+    assert "vnc_password" not in body
+
+    fake_task.attributes = {"vnc_password": "WoRkEr12"}
+    status, body = _call(good_tok_req, ViewerContext.anonymous())
+    assert status == 200
+    assert body["vnc_port"] == 5907
+    assert body["vnc_password"] == "WoRkEr12"
+
+    # Non-running tasks must never expose vnc_password via tasks_machine.
+    fake_task.status = "completed"
+    status, body = _call(good_tok_req, ViewerContext.anonymous())
+    assert status == 200
+    assert "vnc_password" not in body
+
+
+def test_worker_vnc_connection_for_task_reads_port_and_password_in_single_call(monkeypatch):
+    from lib.tenancy.storage import guac as storage_guac
+
+    calls = []
+
+    def fake_body(task_id):
+        calls.append(task_id)
+        return {"machine": "vm1", "vnc_port": 5908, "vnc_password": "AbCd1234"}
+
+    monkeypatch.setattr(storage_guac, "_worker_machine_body", fake_body)
+
+    assert storage_guac.worker_vnc_connection_for_task(42) == (5908, "AbCd1234")
+    assert calls == [42]
+    assert storage_guac.worker_vnc_port_for_task(42) == 5908
+
+
+def test_tasks_vnc_enforces_manage_and_allow_interactive_in_tenancy_middleware(db, private_task):
+    from lib.tenancy.context import reset_current_viewer, set_current_viewer
+    from lib.tenancy.hooks import _strip_untrusted_task_acl
+    from lib.tenancy.policy import PUBLIC, TENANT
+    from lib.tenancy.resources import ResourceEntitlements
+
+    # Submitter hook strips vnc_password for untrusted HTTP viewers alongside other internal-only attributes.
+    tok = set_current_viewer(_viewer(7, 1))
+    try:
+        assert _strip_untrusted_task_acl({"vnc_password": "forged", "ok": 1}) == {"ok": 1}
+    finally:
+        reset_current_viewer(tok)
+
+    task_id, _ = private_task
+    with db.session.begin():
+        set_task_acl(db.session, task_id, user_id=7, tenant_id=1, visibility=TENANT)
+
+    def tasks_vnc(request, task_id):
+        pass
+
+    req_path = f"/apiv2/tasks/vnc/{task_id}/"
+    # Same-tenant non-owner peer has can_read but NOT can_toggle -> denied.
+    peer = _viewer(99, 1)
+    assert _status(_mw(peer).process_view(_req(req_path), tasks_vnc, (), {"task_id": str(task_id)})) == 404
+
+    # Even on PUBLIC tasks, another tenant's reader cannot manage/fetch VNC credentials.
+    with db.session.begin():
+        set_task_acl(db.session, task_id, user_id=7, tenant_id=1, visibility=PUBLIC)
+    outsider = _viewer(8, 2)
+    assert _status(_mw(outsider).process_view(_req(req_path), tasks_vnc, (), {"task_id": str(task_id)})) == 404
+
+    # Owner with allow_interactive=False is blocked with 403.
+    owner = _viewer(7, 1)
+    mw_no_interactive = TenancyMiddleware(
+        lambda request: None,
+        viewer_resolver=lambda _u: owner,
+        entitlements_resolver=lambda _u: ResourceEntitlements(unrestricted=False, allow_interactive=False),
+    )
+    assert _status(mw_no_interactive.process_view(_req(req_path), tasks_vnc, (), {"task_id": str(task_id)})) == 403
+
+    # Owner with allow_interactive=True is permitted.
+    mw_interactive = TenancyMiddleware(
+        lambda request: None,
+        viewer_resolver=lambda _u: owner,
+        entitlements_resolver=lambda _u: ResourceEntitlements(unrestricted=False, allow_interactive=True),
+    )
+    assert mw_interactive.process_view(_req(req_path), tasks_vnc, (), {"task_id": str(task_id)}) is None
 
 
 def test_perform_search_files_pipeline_guards_replace_root_with_object_type_match():
@@ -3636,6 +3721,1174 @@ def test_task_x_hours_stats_are_scoped_to_the_viewer(db, monkeypatch, mt_enabled
     req.user = _User(8)
     resp = apiv2_views.task_x_hours(req)
     assert sum(resp.data["stats"].values()) == 5
+
+
+def test_tasks_reports_bulk_enforces_tenancy_for_path_query_and_recovery(db, temp_pe32, temp_pe64, mt_enabled):
+    from django.test import RequestFactory
+
+    from lib.tenancy.middleware import _RECOVERY_FOLLOWING_VIEW_NAMES, _TASK_ID_KWARGS
+    from lib.tenancy.policy import PRIVATE
+
+    assert "task_ids" in _TASK_ID_KWARGS
+    assert "tasks_reports_bulk" in _RECOVERY_FOLLOWING_VIEW_NAMES
+
+    def tasks_reports_bulk(request, task_ids=None, report_format="json"):
+        return None
+
+    victim = db.add_path(str(temp_pe32), user_id=7)
+    own = db.add_path(str(temp_pe64), user_id=8)
+    own_rec = db.add_path(str(temp_pe64), user_id=8, custom=f"Recovery_{victim}")
+    ensure_acl_schema(db.engine)
+    with db.session.begin():
+        db.set_status(victim, "reported")
+        db.set_status(own, "reported")
+        db.set_status(own_rec, "recovered")
+        set_task_acl(db.session, victim, user_id=7, tenant_id=1, visibility=PRIVATE)
+        set_task_acl(db.session, own, user_id=8, tenant_id=2, visibility=PRIVATE)
+        set_task_acl(db.session, own_rec, user_id=8, tenant_id=2, visibility=PRIVATE)
+
+    mw = TenancyMiddleware(lambda r: None, viewer_resolver=lambda _u: _viewer(user_id=8, tenant_id=2))
+    rf = RequestFactory()
+
+    # Own task allowed via path and via query
+    req_own_path = rf.get(f"/apiv2/tasks/get/reports/bulk/{own}/json/")
+    req_own_path.user = _User(8)
+    assert mw.process_view(req_own_path, tasks_reports_bulk, (), {"task_ids": str(own), "report_format": "json"}) is None
+
+    req_own_query = rf.get(f"/apiv2/tasks/get/reports/bulk/?task_ids={own}")
+    req_own_query.user = _User(8)
+    assert mw.process_view(req_own_query, tasks_reports_bulk, (), {}) is None
+
+    # Cross-tenant task denied via path, task_ids query, start_id/end_id query, mixed range, and recovery redirect
+    for url, kwargs in (
+        (f"/apiv2/tasks/get/reports/bulk/{victim}/json/", {"task_ids": str(victim)}),
+        (f"/apiv2/tasks/get/reports/bulk/{own},{victim}/json/", {"task_ids": f"{own},{victim}"}),
+        (f"/apiv2/tasks/get/reports/bulk/?task_ids={victim}", {}),
+        (f"/apiv2/tasks/get/reports/bulk/?task_ids={own}-{own},{victim}", {}),
+        (f"/apiv2/tasks/get/reports/bulk/?start_id={min(own, victim)}&end_id={max(own, victim)}", {}),
+        (f"/apiv2/tasks/get/reports/bulk/?task_ids={own_rec}", {}),
+    ):
+        req = rf.get(url)
+        req.user = _User(8)
+        res = mw.process_view(req, tasks_reports_bulk, (), kwargs)
+        assert res is not None and res.status_code == 404, f"Expected 404 for {url}"
+
+
+def test_vtupload_requires_manage_rights_and_blocks_anon_view(monkeypatch):
+    from django.conf import settings
+    from django.contrib.auth.models import AnonymousUser
+    from django.test import RequestFactory
+
+    from lib.tenancy.middleware import _ANON_NOT_VIEWABLE_VIEWS, _MANAGE_KEYWORDS, classify_view_action
+    from lib.tenancy.views import _check_storage_view_login_required
+
+    assert "vtupload" in _MANAGE_KEYWORDS
+    assert "vtupload" in _ANON_NOT_VIEWABLE_VIEWS
+
+    def vtupload(request, category, task_id, filename, dlfile):
+        return None
+
+    assert classify_view_action("/analysis/vtupload/sample/1/a/b/", vtupload) == "manage"
+
+    monkeypatch.setattr(settings, "WEB_AUTHENTICATION", True, raising=False)
+    monkeypatch.setattr(settings, "ANON_VIEW", True, raising=False)
+    req = RequestFactory().get("/analysis/vtupload/sample/1/a/b/")
+    req.user = AnonymousUser()
+    redirect_resp = _check_storage_view_login_required(req, "vtupload")
+    assert redirect_resp is not None and redirect_resp.status_code == 302
+
+    import analysis.views as analysis_views
+
+    assert "vtupload" in analysis_views.anon_not_viewable_func_list
+
+
+def test_audit_mutating_views_blocked_for_anonymous_and_non_staff(monkeypatch):
+    from django.conf import settings
+    from django.contrib.auth.models import AnonymousUser
+    from django.test import RequestFactory
+
+    import audit.views as audit_views
+
+    expected_mutating = {
+        "create_test_session",
+        "reload_available_tests",
+        "delete_test_session",
+        "queue_test",
+        "queue_all_tests",
+        "unqueue_test",
+        "unqueue_all_tests",
+        "update_task_config",
+    }
+    assert expected_mutating <= set(audit_views.anon_not_viewable_func_list)
+
+    monkeypatch.setattr(settings, "ANON_VIEW", True, raising=False)
+    monkeypatch.setattr(audit_views.web_cfg.audit_framework, "enabled", True, raising=False)
+
+    def delete_test_session(request, session_id):
+        return "deleted"
+
+    wrapped = audit_views.conditional_login_required(audit_views.login_required, True)(delete_test_session)
+
+    # Anonymous user gets redirected to login even under ANON_VIEW=True
+    anon_req = RequestFactory().post("/audit/delete_test_session/1/")
+    anon_req.user = AnonymousUser()
+    assert wrapped(anon_req, 1).status_code == 302
+
+    # Authenticated non-staff user gets 403 Forbidden
+    user_req = RequestFactory().post("/audit/delete_test_session/1/")
+    user_req.user = types.SimpleNamespace(is_authenticated=True, is_staff=False, is_superuser=False)
+    assert wrapped(user_req, 1).status_code == 403
+
+    # Staff admin is permitted
+    staff_req = RequestFactory().post("/audit/delete_test_session/1/")
+    staff_req.user = types.SimpleNamespace(is_authenticated=True, is_staff=True, is_superuser=False)
+    assert wrapped(staff_req, 1) == "deleted"
+
+    # Decorator wraps mutating views once (no redundant double login_required call)
+    wrap_calls = []
+
+    def counting_dec(fn):
+        wrap_calls.append(fn.__name__)
+        return fn
+
+    audit_views.conditional_login_required(counting_dec, True)(delete_test_session)
+    assert len(wrap_calls) == 1
+
+
+def test_tasks_reports_bulk_query_cap_and_validate_task_edge_cases(db, temp_pe32, temp_pe64, mt_enabled):
+    from django.test import RequestFactory
+
+    from lib.tenancy.context import reset_current_viewer, set_current_viewer
+    from lib.tenancy.hooks import wrap_submission_and_web_utils
+    from lib.tenancy.middleware import _MAX_TASK_ID_RANGE, _task_ids_from_query
+    from lib.tenancy.policy import PRIVATE
+
+    def tasks_reports_bulk(request, task_ids=None, report_format="json"):
+        return None
+
+    rf = RequestFactory()
+    # Repeated start_id x end_id cartesian blowup must fail closed in O(1) without expanding millions of IDs
+    qs = "&".join([f"start_id={i}" for i in range(1, 40)] + [f"end_id={i}" for i in range(1, 40)])
+    req_blowup = rf.get(f"/apiv2/tasks/get/reports/bulk/?{qs}")
+    assert _task_ids_from_query(req_blowup, tasks_reports_bulk) == ["<task id range limit exceeded>"]
+
+    # Total IDs across multiple task_ids params must stay bounded by _MAX_TASK_ID_RANGE
+    half = _MAX_TASK_ID_RANGE // 2 + 10
+    req_over = rf.get(f"/apiv2/tasks/get/reports/bulk/?task_ids=1-{half}&task_ids={half + 1}-{half * 2}")
+    assert _task_ids_from_query(req_over, tasks_reports_bulk) == ["<task id range limit exceeded>"]
+
+    # _wrapped_validate_task must enforce read ACL on non-recovered tasks, ignore falsy rtid=0, and fail closed on non-int IDs
+    victim = db.add_path(str(temp_pe32), user_id=7)
+    own = db.add_path(str(temp_pe64), user_id=8)
+    ensure_acl_schema(db.engine)
+    with db.session.begin():
+        set_task_acl(db.session, victim, user_id=7, tenant_id=1, visibility=PRIVATE)
+        set_task_acl(db.session, own, user_id=8, tenant_id=2, visibility=PRIVATE)
+
+    fake_web_utils = types.SimpleNamespace(
+        validate_task=lambda tid, *_a, **_kw: {"error": False, "rtid": 0}
+    )
+    wrap_submission_and_web_utils(web_utils_mod=fake_web_utils)
+    tok = set_current_viewer(_viewer(user_id=8, tenant_id=2))
+    try:
+        assert fake_web_utils.validate_task(victim)["error"] is True
+        assert fake_web_utils.validate_task(own)["error"] is False
+        assert fake_web_utils.validate_task("not-an-int")["error"] is True
+    finally:
+        reset_current_viewer(tok)
+
+
+def test_tenant_model_namespace_separation_and_inactive_tenant_revocation(monkeypatch):
+    from lib.tenancy import middleware as tmw
+    from lib.tenancy.policy import MultitenancyConfig
+    from lib.tenancy.resources import resolve_user_entitlements
+
+    cfg = MultitenancyConfig(enabled=True, mode="locked", default_visibility="tenant", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr(tmw, "multitenancy_config", lambda: cfg)
+    monkeypatch.setattr("lib.tenancy.resources.multitenancy_config", lambda: cfg)
+
+    active_tenant = types.SimpleNamespace(id=1, active=True)
+    inactive_tenant = types.SimpleNamespace(id=1, active=False)
+
+    grp_with_tenant = types.SimpleNamespace(id=10, name="grp-tenant-1")
+    grp_with_tenant.sandbox_policy = types.SimpleNamespace(
+        id=1,
+        group_id=10,
+        tenant_id=1,
+        tenant=active_tenant,
+        active=True,
+        is_tenant_boundary=True,
+        is_tenant_admin_group=False,
+        priority=10,
+        allowed_machines=["win10_*"],
+        allowed_tags=["win10"],
+        allowed_routes=["none"],
+    )
+    grp_direct_id_1 = types.SimpleNamespace(id=1, name="grp-direct-1", sandbox_policy=None)
+
+    u_tenant = types.SimpleNamespace(id=100, is_authenticated=True, is_superuser=False, groups=[grp_with_tenant])
+    u_group = types.SimpleNamespace(id=101, is_authenticated=True, is_superuser=False, groups=[grp_direct_id_1])
+
+    v_tenant = tmw.default_viewer_resolver(u_tenant)
+    v_group = tmw.default_viewer_resolver(u_group)
+    assert v_tenant.tenant_id == -1
+    assert v_group.tenant_id == 1
+    assert v_tenant.tenant_id != v_group.tenant_id
+
+    # Deactivating the Tenant revokes tenant resolution and group policy entitlements.
+    grp_with_tenant.sandbox_policy.tenant = inactive_tenant
+    v_inactive = tmw.default_viewer_resolver(u_tenant)
+    assert v_inactive.tenant_id is None
+    assert v_inactive.tenant_ids == ()
+    ent_inactive = resolve_user_entitlements(u_tenant, unassigned_policy="deny")
+    assert ent_inactive.allowed_machines == frozenset()
+
+    # Direct UserTenantMembership also maps into negative namespace and honors Tenant.active.
+    u_mem_active = types.SimpleNamespace(
+        id=102,
+        is_authenticated=True,
+        is_superuser=False,
+        tenant_membership=types.SimpleNamespace(tenant_id=5, tenant=types.SimpleNamespace(id=5, active=True), is_tenant_admin=True),
+        groups=[],
+    )
+    v_mem_active = tmw.default_viewer_resolver(u_mem_active)
+    assert v_mem_active.tenant_id == -5
+    assert v_mem_active.is_tenant_admin is True
+
+    u_mem_inactive = types.SimpleNamespace(
+        id=103,
+        is_authenticated=True,
+        is_superuser=False,
+        tenant_membership=types.SimpleNamespace(tenant_id=5, tenant=types.SimpleNamespace(id=5, active=False), is_tenant_admin=True),
+        groups=[],
+    )
+    v_mem_inactive = tmw.default_viewer_resolver(u_mem_inactive)
+    assert v_mem_inactive.tenant_id is None
+    assert v_mem_inactive.is_tenant_admin is False
+
+
+def test_gcs_refetch_banned_excludes_older_banned_tasks_for_same_sample(db, temp_pe32, monkeypatch):
+    from datetime import datetime, timedelta
+    from pathlib import Path
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    import lib.cuckoo.common.gcp as gcp_mod
+    from lib.cuckoo.common import hooks as core_hooks
+    from lib.cuckoo.core.data.task import TASK_BANNED, Task
+    from lib.tenancy import hooks as thooks
+    from lib.tenancy.acl import TaskAcl
+    from lib.tenancy.context import set_current_submission_visibility, set_current_viewer
+    from lib.tenancy.policy import MultitenancyConfig
+
+    cfg = MultitenancyConfig(enabled=True, mode="shared", default_visibility="public", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr(thooks, "multitenancy_config", lambda: cfg)
+    monkeypatch.setattr("lib.tenancy.policy.multitenancy_config", lambda: cfg)
+    monkeypatch.setenv("CAPE_AS_ROOT", "1")
+    monkeypatch.setattr(gcp_mod, "HAVE_GCP", True)
+    pe_bytes = Path(temp_pe32).read_bytes()
+    monkeypatch.setattr(gcp_mod, "download_from_gcs", lambda uri, dst: Path(dst).write_bytes(pe_bytes) or True)
+
+    core_hooks.clear_all_hooks()
+    ensure_acl_schema(db.engine)
+    try:
+        thooks.register_core_hooks()
+
+        # Tenant 1 older banned task outside the 1d window for the same sample.
+        set_current_viewer(_viewer(user_id=7, tenant_id=1))
+        set_current_submission_visibility("private")
+        old_tid = db.add_path(str(temp_pe32), user_id=7)
+
+        # Tenant 2 recent banned task inside the 1d window for the exact same sample.
+        set_current_viewer(_viewer(user_id=8, tenant_id=2))
+        set_current_submission_visibility("tenant")
+        recent_tid = db.add_path(str(temp_pe32), user_id=8)
+
+        with db.session.begin():
+            old_task = db.session.get(Task, old_tid)
+            old_task.status = TASK_BANNED
+            old_task.added_on = datetime.now() - timedelta(days=5)
+            recent_task = db.session.get(Task, recent_tid)
+            recent_task.status = TASK_BANNED
+
+        set_current_viewer(None)
+        set_current_submission_visibility(None)
+
+        gcp_mod.gcs_refetch_banned("1d", samples_bucket="test-bucket")
+
+        with Session(db.engine) as s:
+            all_tasks = s.scalars(select(Task).order_by(Task.id)).all()
+            assert len(all_tasks) == 3
+            new_tid = all_tasks[-1].id
+            acl = s.get(TaskAcl, new_tid)
+            assert acl is not None
+            assert (acl.user_id, acl.tenant_id, acl.visibility) == (8, 2, "tenant")
+    finally:
+        core_hooks.clear_all_hooks()
+
+
+def test_default_report_stamp_hook_skips_upload_at_stage_process(monkeypatch, caplog):
+    import logging
+
+    from lib.tenancy import hooks as thooks
+    from lib.tenancy.storage import reporting as storage_reporting
+
+    uploads = []
+    monkeypatch.setattr("lib.tenancy.storage.config.object_storage_config", lambda: types.SimpleNamespace(enabled=True))
+    monkeypatch.setattr(thooks, "multitenancy_config", lambda: types.SimpleNamespace(enabled=False))
+
+    def _record_upload(results, task=None):
+        uploads.append((results["info"]["id"], task))
+
+    monkeypatch.setattr(storage_reporting, "upload_analysis_artifacts", _record_upload)
+
+    thooks.default_report_stamp_hook({"info": {"id": 42}}, task={"id": 42}, stage="process")
+    assert uploads == []
+
+    thooks.default_report_stamp_hook({"info": {"id": 42}}, task={"id": 42}, stage="mongodb")
+    assert len(uploads) == 1
+
+    def _boom(results, task=None):
+        raise RuntimeError("s3 unavailable")
+
+    monkeypatch.setattr(storage_reporting, "upload_analysis_artifacts", _boom)
+    with caplog.at_level(logging.ERROR, logger="lib.tenancy.hooks"):
+        thooks.default_report_stamp_hook({"info": {"id": 42}}, task={"id": 42}, stage="elasticsearchdb")
+    assert "failed to upload analysis artifacts" in caplog.text
+
+
+def test_tasks_set_visibility_succeeds_without_mongodb_when_es_only(monkeypatch):
+    import sqlalchemy as sa
+    from sqlalchemy.orm import Session
+
+    import lib.cuckoo.common.config as config_mod
+    from lib.tenancy import views as tviews
+    from lib.tenancy.acl import resolve_task_scope
+
+    engine = sa.create_engine("sqlite://")
+    ensure_acl_schema(engine)
+    with Session(engine) as s:
+        set_task_acl(s, 42, user_id=7, tenant_id=1, visibility="private")
+        s.commit()
+
+    monkeypatch.setattr(tviews, "multitenancy_config", lambda: types.SimpleNamespace(enabled=True))
+    monkeypatch.setattr("lib.tenancy.policy.multitenancy_config", lambda: types.SimpleNamespace(enabled=True))
+    real_config = config_mod.Config
+    monkeypatch.setattr(
+        config_mod,
+        "Config",
+        lambda name: types.SimpleNamespace(
+            mongodb=types.SimpleNamespace(enabled=False),
+            elasticsearchdb=types.SimpleNamespace(enabled=True),
+        )
+        if name == "reporting"
+        else real_config(name),
+    )
+    es_calls = []
+
+    def _fail_mongo(*a, **kw):
+        raise AssertionError("MongoDB should not be called when disabled")
+
+    monkeypatch.setattr(tviews, "_default_mongo_update_one", _fail_mongo)
+    req = types.SimpleNamespace(method="POST", user=None, viewer=_viewer(7, 1), POST={"visibility": "tenant"})
+    resp = tviews.tasks_set_visibility(
+        req,
+        42,
+        scope_loader=lambda tid: (Session(engine, expire_on_commit=False, future=True), resolve_task_scope(Session(engine), tid)),
+        es_update_by_query=lambda q, sc: es_calls.append((q, sc)),
+    )
+    assert _status(resp) == 200
+    assert len(es_calls) == 1
+    assert es_calls[0][1]["params"]["stamp"]["visibility"] == "tenant"
+
+
+def test_ctx_scoped_search_skips_es_filter_on_calls_index():
+    from lib.cuckoo.common import hooks as core_hooks
+    from lib.tenancy import hooks as thooks
+
+    seen = []
+
+    class FakeES:
+        def search(self, index=None, body=None, query=None, **kw):
+            seen.append((index, body))
+            return {"hits": {"hits": []}}
+
+    fake_mod = types.SimpleNamespace(es=FakeES(), get_calls_index=lambda: "calls-*")
+    core_hooks.clear_all_hooks()
+    core_hooks.register_es_filter(lambda body: dict(body, _tenancy_filtered=True))
+    try:
+        thooks._ensure_own_report_wrappers(fake_mod, core_hooks, include_es=True)
+        tok = thooks._own_report_lookup_ctx.set(True)
+        try:
+            fake_mod.es.search(index="analysis-*", body={"query": {"term": {"info.id": 1}}})
+            fake_mod.es.search(index="calls-*", body={"query": {"match": {"_id": "abc"}}})
+            fake_mod.es.search(index="calls-2026-11-26", body={"query": {"match": {"_id": "def"}}})
+        finally:
+            thooks._own_report_lookup_ctx.reset(tok)
+    finally:
+        core_hooks.clear_all_hooks()
+
+    assert seen[0][1].get("_tenancy_filtered") is True
+    assert "_tenancy_filtered" not in seen[1][1]
+    assert "_tenancy_filtered" not in seen[2][1]
+
+
+def test_wrapped_reschedule_and_samples_use_explicit_transactions(db, temp_pe32, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    from lib.cuckoo.common import hooks as core_hooks
+    from lib.cuckoo.core.data.task import Task
+    from lib.tenancy import hooks as thooks
+    from lib.tenancy.context import set_current_entitlements, set_current_viewer
+    from lib.tenancy.policy import MultitenancyConfig
+    from lib.tenancy.resources import ResourceEntitlements
+
+    cfg = MultitenancyConfig(enabled=True, mode="locked", default_visibility="private", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr(thooks, "multitenancy_config", lambda: cfg)
+    monkeypatch.setattr("lib.tenancy.policy.multitenancy_config", lambda: cfg)
+
+    tid = db.add_path(str(temp_pe32), user_id=7, machine="win10_secret")
+    sha256 = db.view_task(tid).sample.sha256
+    ensure_acl_schema(db.engine)
+    with db.session.begin():
+        set_task_acl(db.session, tid, user_id=7, tenant_id=1, visibility=PRIVATE)
+        db.session.get(Task, tid).status = "completed"
+
+    core_hooks.clear_all_hooks()
+    try:
+        thooks.register_core_hooks()
+        set_current_viewer(_viewer(user_id=7, tenant_id=1))
+        set_current_entitlements(
+            ResourceEntitlements(unrestricted=False, allowed_machines=frozenset({"win10_other"}), allowed_routes=frozenset({"none"}))
+        )
+
+        # Denied reschedule must commit the restoration of source task status/custom.
+        assert db.reschedule(tid) is None
+        with Session(db.engine) as check_sess:
+            row = check_sess.get(Task, tid)
+            assert row.status == "completed"
+            assert row.custom != "Recovery_None"
+
+        # count_samples and check_file_uniq must run cleanly inside explicit transactions without leaving open tx.
+        assert db.count_samples() == 1
+        assert not db.session().in_transaction()
+        assert db.check_file_uniq(sha256) is True
+        assert not db.session().in_transaction()
+    finally:
+        core_hooks.clear_all_hooks()
+
+
+def test_wrapped_comments_allows_anonymous_post_when_auth_and_mt_disabled(monkeypatch):
+    from django.contrib.auth.models import AnonymousUser
+    from django.test import RequestFactory
+
+    import analysis.views as av
+    from lib.cuckoo.common import hooks as core_hooks
+    from lib.tenancy import hooks as thooks
+    from lib.tenancy.policy import MultitenancyConfig
+
+    cfg = MultitenancyConfig(enabled=False, mode="shared", default_visibility="public", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr(thooks, "multitenancy_config", lambda: cfg)
+    monkeypatch.setattr("lib.tenancy.policy.multitenancy_config", lambda: cfg)
+    monkeypatch.setattr(av.settings, "WEB_AUTHENTICATION", False)
+    monkeypatch.setattr(av.settings, "COMMENTS", True)
+
+    core_hooks.clear_all_hooks()
+    try:
+        thooks.register_core_hooks()
+        writes = []
+        monkeypatch.setattr(av, "enabledconf", {"mongodb": True})
+        monkeypatch.setattr(av, "es_as_db", False)
+        monkeypatch.setattr(av, "mongo_find_one", lambda *a, **kw: {"_id": "oid-1", "info": {"comments": []}}, raising=False)
+        monkeypatch.setattr(av, "mongo_update_one", lambda *a, **kw: writes.append(a), raising=False)
+        monkeypatch.setattr(av, "redirect", lambda *a, **kw: "redirected-to-report")
+
+        req = RequestFactory().post("/analysis/5/comments/", {"commentbox": "hello"})
+        req.user = AnonymousUser()
+        assert av.comments(req, 5) == "redirected-to-report"
+        assert len(writes) == 1
+    finally:
+        core_hooks.clear_all_hooks()
+
+
+def test_dispatch_object_storage_view_stages_procdump(monkeypatch, tmp_path):
+    from lib.tenancy import views as tviews
+    from lib.tenancy.storage import config as storage_cfg
+    from lib.tenancy.storage import views as storage_views
+
+    monkeypatch.setattr(storage_cfg, "central_mode_config", lambda: types.SimpleNamespace(enabled=True))
+    monkeypatch.setattr("analysis.views.CUCKOO_ROOT", str(tmp_path))
+
+    staged = []
+
+    def _fake_stage_one(req, task_id, relpath, dest):
+        staged.append((task_id, relpath, dest))
+        if relpath.endswith(".zip"):
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            Path(dest).write_bytes(b"PK")
+
+    from pathlib import Path
+
+    monkeypatch.setattr(storage_views, "central_stage_one", _fake_stage_one)
+
+    def procdump(request, task_id, process_id, start, end, zipped=False):
+        return None
+
+    req = types.SimpleNamespace(user=types.SimpleNamespace(is_authenticated=True), path="/analysis/procdump/12/444/0/1/")
+    res = tviews.dispatch_object_storage_view(req, procdump, (), {"task_id": "12", "process_id": "444"})
+    assert res is None
+    assert [r for _, r, _ in staged] == ["memory/444.dmp", "memory/444.dmp.zip"]
+    assert (tmp_path / "storage" / "analyses" / "12" / "memory" / "444.dmp.zip").exists()
+
+
+def test_object_storage_es_only_and_sql_fallbacks(db, temp_pe32, monkeypatch):
+    import lib.cuckoo.common.config as config_mod
+    from lib.tenancy.context import set_current_viewer
+    from lib.tenancy.policy import MultitenancyConfig
+    from lib.tenancy.storage import artifact_storage, scope as storage_scope, views as storage_views
+
+    cfg = MultitenancyConfig(enabled=True, mode="locked", default_visibility="private", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr(storage_scope, "multitenancy_config", lambda: cfg)
+    monkeypatch.setattr("lib.tenancy.policy.multitenancy_config", lambda: cfg)
+    monkeypatch.setattr(
+        config_mod,
+        "Config",
+        lambda name: types.SimpleNamespace(
+            mongodb=types.SimpleNamespace(enabled=False),
+            elasticsearchdb=types.SimpleNamespace(enabled=False),
+        ),
+    )
+
+    tid = db.add_path(str(temp_pe32), user_id=7)
+    sha256 = db.view_task(tid).sample.sha256
+    ensure_acl_schema(db.engine)
+    with db.session.begin():
+        set_task_acl(db.session, tid, user_id=7, tenant_id=1, visibility=PRIVATE)
+
+    owner = types.SimpleNamespace(id=7, is_authenticated=True, is_superuser=False)
+    outsider = types.SimpleNamespace(id=8, is_authenticated=True, is_superuser=False)
+    monkeypatch.setattr("lib.tenancy.storage.artifact_storage.object_storage_config", lambda: types.SimpleNamespace(enabled=False))
+
+    set_current_viewer(_viewer(7, 1))
+    assert storage_scope.viewer_can_view_sample(owner, sha256=sha256) is True
+    assert storage_views._task_sample_sha256(types.SimpleNamespace(user=owner), tid) == sha256
+    _store, container = artifact_storage._store_and_container(tid, scope={"info.user_id": 7})
+    assert container == str(tid)
+
+    set_current_viewer(_viewer(8, 2))
+    assert storage_scope.viewer_can_view_sample(outsider, sha256=sha256) is False
+    assert storage_views._task_sample_sha256(types.SimpleNamespace(user=outsider), tid) == ""
+    from django.http import Http404
+
+    with pytest.raises(Http404):
+        artifact_storage._store_and_container(tid, scope={"info.user_id": 8})
+
+
+def test_inactive_tenant_denies_locked_mode_entitlements_and_reconciles_idp_groups(monkeypatch):
+    from lib.tenancy.policy import MultitenancyConfig
+    from lib.tenancy.resources import reconcile_idp_groups_to_django_groups, resolve_user_entitlements
+
+    cfg = MultitenancyConfig(enabled=True, mode="locked", default_visibility="tenant", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr("lib.tenancy.resources.multitenancy_config", lambda: cfg)
+
+    inactive_tenant = types.SimpleNamespace(id=1, active=False)
+    active_tenant = types.SimpleNamespace(id=2, active=True)
+
+    grp_inactive_t = types.SimpleNamespace(id=10, name="grp-inactive-tenant")
+    pol_inactive_t = types.SimpleNamespace(
+        id=1,
+        group=grp_inactive_t,
+        group_id=10,
+        tenant_id=1,
+        tenant=inactive_tenant,
+        active=True,
+        idp_groups=["okta-inactive-tenant"],
+        allowed_machines=["win10_*"],
+        allowed_routes=["none"],
+    )
+    grp_inactive_t.sandbox_policy = pol_inactive_t
+
+    grp_inactive_p = types.SimpleNamespace(id=11, name="grp-inactive-policy")
+    pol_inactive_p = types.SimpleNamespace(
+        id=2,
+        group=grp_inactive_p,
+        group_id=11,
+        tenant_id=2,
+        tenant=active_tenant,
+        active=False,
+        idp_groups=["okta-inactive-policy"],
+        allowed_machines=["win11_*"],
+        allowed_routes=["none"],
+    )
+    grp_inactive_p.sandbox_policy = pol_inactive_p
+
+    grp_active = types.SimpleNamespace(id=12, name="grp-active")
+    pol_active = types.SimpleNamespace(
+        id=3,
+        group=grp_active,
+        group_id=12,
+        tenant_id=2,
+        tenant=active_tenant,
+        active=True,
+        idp_groups=["okta-active"],
+        allowed_machines=["win10_active"],
+        allowed_routes=["none"],
+    )
+    grp_active.sandbox_policy = pol_active
+
+    grp_manual = types.SimpleNamespace(id=13, name="grp-manual")
+    pol_manual = types.SimpleNamespace(
+        id=4,
+        group=grp_manual,
+        group_id=13,
+        tenant_id=None,
+        tenant=None,
+        active=True,
+        idp_groups=[],
+    )
+    grp_manual.sandbox_policy = pol_manual
+
+    # Default unassigned_policy=None under mode="locked": inactive tenant must fail closed to deny_all(), not allow_all().
+    u_groups = types.SimpleNamespace(id=200, is_authenticated=True, is_superuser=False, groups=[grp_inactive_t])
+    ent_groups = resolve_user_entitlements(u_groups)
+    assert ent_groups.unrestricted is False
+    assert ent_groups.allowed_machines == frozenset()
+    assert ent_groups.allow_interactive is False
+
+    # explicit_policies path with only inactive-tenant/inactive policies also fails closed under mode="locked".
+    u_explicit = types.SimpleNamespace(
+        id=201,
+        is_authenticated=True,
+        is_superuser=False,
+        sandbox_policies=[pol_inactive_t, pol_inactive_p],
+    )
+    ent_explicit = resolve_user_entitlements(u_explicit)
+    assert ent_explicit.unrestricted is False
+    assert ent_explicit.allowed_machines == frozenset()
+
+    # reconcile_idp_groups_to_django_groups must not add deactivated-tenant/policy groups and must remove stale ones.
+    class _FakeGroups:
+        def __init__(self, initial):
+            self._items = list(initial)
+
+        def add(self, *items):
+            for it in items:
+                if it not in self._items:
+                    self._items.append(it)
+
+        def remove(self, *items):
+            for it in items:
+                if it in self._items:
+                    self._items.remove(it)
+
+        def all(self):
+            return list(self._items)
+
+    u_idp = types.SimpleNamespace(
+        id=202,
+        is_authenticated=True,
+        groups=_FakeGroups([grp_inactive_t, grp_inactive_p, grp_manual]),
+    )
+    matched = reconcile_idp_groups_to_django_groups(
+        u_idp,
+        ["okta-inactive-tenant", "okta-inactive-policy", "okta-active"],
+        policies=[pol_inactive_t, pol_inactive_p, pol_active, pol_manual],
+    )
+    assert matched == [grp_active]
+    assert u_idp.groups.all() == [grp_manual, grp_active]
+
+
+def test_tasks_machine_blocks_synthetic_anonymous_admin_and_requested_machine_fallback(monkeypatch):
+    import json
+
+    from django.contrib.auth.models import AnonymousUser
+    from django.test import RequestFactory
+
+    from lib.tenancy import middleware as tmw
+    from lib.tenancy import views as tviews
+    from lib.tenancy.policy import MultitenancyConfig
+
+    mt_off = MultitenancyConfig(enabled=False, mode="shared", default_visibility="public", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr(tmw, "multitenancy_config", lambda: mt_off)
+    monkeypatch.setattr(tviews, "multitenancy_config", lambda: mt_off)
+    monkeypatch.setattr(tmw, "_web_authentication_enabled", lambda: False)
+
+    fake_task = types.SimpleNamespace(
+        id=55,
+        status="running",
+        machine="requested-other-vm",
+        guest=types.SimpleNamespace(label="bound-guest-vm"),
+        attributes={"vnc_password": "SeCrEt99"},
+    )
+    port_calls = []
+
+    def _port(label):
+        port_calls.append(label)
+        return 5911 if label == "bound-guest-vm" else 5999
+
+    def _call(req):
+        res = tviews.tasks_machine(
+            req,
+            55,
+            viewer_resolver=tmw.default_viewer_resolver,
+            task_loader=lambda tid: fake_task if tid == 55 else None,
+            vnc_port_resolver=_port,
+            control_plane_token_getter=lambda: "",
+        )
+        status = getattr(res, "status_code", None) or res.get("status_code")
+        body = json.loads(res.content) if hasattr(res, "content") else res
+        return status, body
+
+    rf = RequestFactory()
+    # Unauthenticated AnonymousUser with synthetic local_admin viewer from MT=off & web_auth=off must get 404.
+    anon_req = rf.get("/apiv2/tasks/machine/55/")
+    anon_req.user = AnonymousUser()
+    anon_req.viewer = tmw.default_viewer_resolver(anon_req.user)
+    assert anon_req.viewer.is_local_admin is True
+    st, body = _call(anon_req)
+    assert st == 404
+    assert "SeCrEt99" not in str(body)
+
+    # Authenticated non-staff/non-superuser with synthetic local_admin viewer must also get 404.
+    reg_req = rf.get("/apiv2/tasks/machine/55/")
+    reg_req.user = types.SimpleNamespace(id=7, is_authenticated=True, is_staff=False, is_superuser=False)
+    reg_req.viewer = tmw.default_viewer_resolver(reg_req.user)
+    assert reg_req.viewer.is_local_admin is True
+    st, body = _call(reg_req)
+    assert st == 404
+    assert "SeCrEt99" not in str(body)
+
+    # Authenticated staff and superuser are permitted.
+    staff_req = rf.get("/apiv2/tasks/machine/55/")
+    staff_req.user = types.SimpleNamespace(id=2, is_authenticated=True, is_staff=True, is_superuser=False)
+    st, body = _call(staff_req)
+    assert st == 200 and body["vnc_password"] == "SeCrEt99" and body["machine"] == "bound-guest-vm"
+
+    # Under multitenancy with local_admins_manage_all_tenants=no, a tenant-scoped superuser is denied.
+    mt_scoped = MultitenancyConfig(enabled=True, mode="locked", default_visibility="tenant", local_admins_manage_all_tenants=False)
+    monkeypatch.setattr(tmw, "multitenancy_config", lambda: mt_scoped)
+    monkeypatch.setattr(tviews, "multitenancy_config", lambda: mt_scoped)
+    scoped_super_req = rf.get("/apiv2/tasks/machine/55/")
+    scoped_super_req.user = types.SimpleNamespace(id=1, is_authenticated=True, is_staff=True, is_superuser=True, groups=[])
+    st, body = _call(scoped_super_req)
+    assert st == 404 and "SeCrEt99" not in str(body)
+
+    # Without a bound guest, tasks_machine must NOT fall back to requested task.machine or resolve its VNC port.
+    monkeypatch.setattr(tmw, "multitenancy_config", lambda: mt_off)
+    monkeypatch.setattr(tviews, "multitenancy_config", lambda: mt_off)
+    fake_task.guest = None
+    port_calls.clear()
+    super_req = rf.get("/apiv2/tasks/machine/55/")
+    super_req.user = types.SimpleNamespace(id=1, is_authenticated=True, is_staff=False, is_superuser=True)
+    st, body = _call(super_req)
+    assert st == 200
+    assert body["machine"] == ""
+    assert body["vnc_port"] is None
+    assert port_calls == []
+
+
+def test_post_reporting_uploads_object_storage_without_mongo_or_es_and_es_order_follows_jsondump(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from lib.cuckoo.common import hooks as core_hooks
+    from lib.cuckoo.core import plugins as plugins_mod
+    from lib.tenancy import hooks as thooks
+    from lib.tenancy.storage.config import ObjectStorageConfig
+    from modules.reporting.elasticsearchdb import ElasticSearchDB
+    from modules.reporting.jsondump import JsonDump
+
+    assert ElasticSearchDB.order == 9999
+    assert ElasticSearchDB.order > JsonDump.order
+
+    analysis_dir = tmp_path / "storage" / "analyses" / "77"
+    (analysis_dir / "reports").mkdir(parents=True)
+    store_root = tmp_path / "store"
+    cfg = ObjectStorageConfig(enabled=True, backend="local", local_root=str(store_root), prefix="results")
+    monkeypatch.setattr("lib.tenancy.storage.config.object_storage_config", lambda: cfg)
+    monkeypatch.setattr("lib.tenancy.storage.reporting.object_storage_config", lambda: cfg)
+    monkeypatch.setattr("lib.tenancy.storage.reporting.CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(thooks, "multitenancy_config", lambda: types.SimpleNamespace(enabled=False))
+
+    class _FakeJsonDump:
+        order = 10
+
+        def set_path(self, p):
+            self.p = p
+
+        def set_task(self, t):
+            self.t = t
+
+        def set_options(self, o):
+            self.o = o
+
+        conf_path = str(tmp_path / "analysis.conf")
+
+        def run(self, results):
+            (Path(self.p) / "reports" / "report.json").write_text('{"ok": true}')
+
+    monkeypatch.setattr(plugins_mod, "CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(plugins_mod, "list_plugins", lambda group="": [_FakeJsonDump] if group == "reporting" else [])
+    monkeypatch.setattr(plugins_mod, "AnalysisConfig", lambda _p: {})
+
+    task = {"id": 77, "attributes": {}}
+    results = {"info": {"id": 77}, "statistics": {"reporting": []}}
+
+    core_hooks.clear_all_hooks()
+    core_hooks.register_report_hook(thooks.default_report_stamp_hook)
+    try:
+        runner = plugins_mod.RunReporting(task=task, results=results)
+        runner.cfg = types.SimpleNamespace(get=lambda _name: types.SimpleNamespace(enabled=True))
+        assert runner.run() == 0
+    finally:
+        core_hooks.clear_all_hooks()
+
+    uploaded_report = store_root / "results" / "77" / "reports" / "report.json"
+    assert uploaded_report.exists()
+    assert uploaded_report.read_text() == '{"ok": true}'
+    assert task.get("_object_storage_uploaded") is True
+
+    # A second post_reporting hook call with the same task must be a no-op (no duplicate upload).
+    upload_calls = []
+    monkeypatch.setattr(
+        "lib.tenancy.storage.reporting.ObjectStorage.run",
+        lambda self, res: upload_calls.append(res["info"]["id"]),
+    )
+    thooks.default_report_stamp_hook({"info": {"id": 77}}, task=task, stage="post_reporting")
+    assert upload_calls == []
+
+
+def test_task_visible_for_scope_evaluates_explicit_scope_without_mongodb(db, temp_pe32, monkeypatch):
+    import lib.cuckoo.common.config as config_mod
+    from lib.tenancy.context import reset_current_viewer, set_current_viewer
+    from lib.tenancy.policy import MultitenancyConfig, ViewerContext, viewer_scope_match
+    from lib.tenancy.storage import artifact_storage
+
+    cfg = MultitenancyConfig(enabled=True, mode="locked", default_visibility="private", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr("lib.tenancy.policy.multitenancy_config", lambda: cfg)
+
+    tid_priv = db.add_path(str(temp_pe32), user_id=7)
+    tid_tenant = db.add_path(str(temp_pe32), user_id=7)
+    tid_pub = db.add_path(str(temp_pe32), user_id=9)
+    ensure_acl_schema(db.engine)
+    with db.session.begin():
+        set_task_acl(db.session, tid_priv, user_id=7, tenant_id=1, visibility=PRIVATE)
+        set_task_acl(db.session, tid_tenant, user_id=7, tenant_id=1, visibility="tenant")
+        set_task_acl(db.session, tid_pub, user_id=9, tenant_id=3, visibility="public")
+
+    monkeypatch.setattr(
+        config_mod,
+        "Config",
+        lambda name: types.SimpleNamespace(
+            mongodb=types.SimpleNamespace(enabled=False),
+            elasticsearchdb=types.SimpleNamespace(enabled=False),
+        ),
+    )
+
+    # Even with an ambient local_admin viewer, an explicit narrower scope must be enforced (not ignored).
+    tok_admin = set_current_viewer(ViewerContext(user_id=1, tenant_id=None, is_superuser=True, is_local_admin=True))
+    try:
+        assert artifact_storage._task_visible_for_scope(tid_priv, {"info.user_id": 8}) is False
+        assert artifact_storage._task_visible_for_scope(tid_priv, viewer_scope_match(_viewer(8, 2))) is False
+        assert artifact_storage._task_visible_for_scope(tid_priv, {"$where": "1==1"}) is False
+    finally:
+        reset_current_viewer(tok_admin)
+
+    # Even with ambient viewer=None, an explicit matching scope must succeed against SQL TaskAcl.
+    tok_none = set_current_viewer(None)
+    try:
+        assert artifact_storage._task_visible_for_scope(tid_priv, {"info.user_id": 7}) is True
+        assert artifact_storage._task_visible_for_scope(tid_tenant, viewer_scope_match(_viewer(8, 1))) is True
+        assert artifact_storage._task_visible_for_scope(tid_priv, viewer_scope_match(_viewer(8, 1))) is False
+        assert (
+            artifact_storage._task_visible_for_scope(
+                tid_priv, viewer_scope_match(ViewerContext(user_id=8, tenant_id=1, is_tenant_admin=True))
+            )
+            is True
+        )
+        assert artifact_storage._task_visible_for_scope(tid_pub, viewer_scope_match(ViewerContext.anonymous())) is True
+        assert artifact_storage._task_visible_for_scope(tid_priv, viewer_scope_match(ViewerContext.anonymous())) is False
+    finally:
+        reset_current_viewer(tok_none)
+
+    # When Elasticsearch is enabled (without Mongo), ES receives a filter derived from explicit `scope`, not ambient viewer.
+    monkeypatch.setattr(
+        config_mod,
+        "Config",
+        lambda name: types.SimpleNamespace(
+            mongodb=types.SimpleNamespace(enabled=False),
+            elasticsearchdb=types.SimpleNamespace(enabled=True),
+        ),
+    )
+    es_bodies = []
+
+    class _FakeES:
+        def search(self, index=None, body=None, **_kw):
+            es_bodies.append(body)
+            return {"hits": {"hits": []}}
+
+    fake_es_mod = types.ModuleType("dev_utils.elasticsearchdb")
+    fake_es_mod.elastic_handler = _FakeES()
+    fake_es_mod.get_analysis_index = lambda: "analysis-*"
+    fake_es_mod.get_query_by_info_id = lambda tid: {"term": {"info.id": tid}}
+    monkeypatch.setitem(sys.modules, "dev_utils.elasticsearchdb", fake_es_mod)
+
+    tok_admin2 = set_current_viewer(ViewerContext(user_id=1, tenant_id=None, is_superuser=True, is_local_admin=True))
+    try:
+        assert artifact_storage._task_visible_for_scope(tid_priv, {"info.user_id": 8}) is False
+        assert len(es_bodies) == 1
+        assert {"term": {"info.user_id": 8}} in es_bodies[0]["query"]["bool"]["filter"]
+    finally:
+        reset_current_viewer(tok_admin2)
+
+
+def test_resolve_tenant_from_user_stops_parent_walk_on_inactive_intermediate(monkeypatch):
+    from lib.tenancy import middleware as tmw
+    from lib.tenancy.policy import MultitenancyConfig
+
+    cfg = MultitenancyConfig(enabled=True, mode="locked", default_visibility="tenant", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr(tmw, "multitenancy_config", lambda: cfg)
+
+    grp_grandparent = types.SimpleNamespace(id=100, name="grandparent")
+    grp_grandparent.sandbox_policy = types.SimpleNamespace(
+        id=1,
+        group_id=100,
+        parent_group=None,
+        inherit_parent_tasks=True,
+        tenant_id=None,
+        tenant=None,
+        is_tenant_boundary=True,
+        is_tenant_admin_group=False,
+        priority=10,
+        active=True,
+    )
+
+    grp_mid_inactive_pol = types.SimpleNamespace(id=200, name="mid-inactive-policy")
+    grp_mid_inactive_pol.sandbox_policy = types.SimpleNamespace(
+        id=2,
+        group_id=200,
+        parent_group=grp_grandparent,
+        inherit_parent_tasks=True,
+        tenant_id=None,
+        tenant=None,
+        is_tenant_boundary=True,
+        is_tenant_admin_group=False,
+        priority=20,
+        active=False,
+    )
+
+    grp_child1 = types.SimpleNamespace(id=300, name="child-1")
+    grp_child1.sandbox_policy = types.SimpleNamespace(
+        id=3,
+        group_id=300,
+        parent_group=grp_mid_inactive_pol,
+        inherit_parent_tasks=True,
+        tenant_id=None,
+        tenant=None,
+        is_tenant_boundary=True,
+        is_tenant_admin_group=False,
+        priority=30,
+        active=True,
+    )
+
+    u1 = types.SimpleNamespace(id=1, is_authenticated=True, is_superuser=False, groups=[grp_child1])
+    v1 = tmw.default_viewer_resolver(u1)
+    assert v1.tenant_id == 300
+    assert v1.tenant_ids == (300,)
+
+    # Same when intermediate policy is active=True but its Tenant is active=False.
+    grp_mid_inactive_tenant = types.SimpleNamespace(id=201, name="mid-inactive-tenant")
+    grp_mid_inactive_tenant.sandbox_policy = types.SimpleNamespace(
+        id=4,
+        group_id=201,
+        parent_group=grp_grandparent,
+        inherit_parent_tasks=True,
+        tenant_id=9,
+        tenant=types.SimpleNamespace(id=9, active=False),
+        is_tenant_boundary=True,
+        is_tenant_admin_group=False,
+        priority=20,
+        active=True,
+    )
+    grp_child2 = types.SimpleNamespace(id=301, name="child-2")
+    grp_child2.sandbox_policy = types.SimpleNamespace(
+        id=5,
+        group_id=301,
+        parent_group=grp_mid_inactive_tenant,
+        inherit_parent_tasks=True,
+        tenant_id=None,
+        tenant=None,
+        is_tenant_boundary=True,
+        is_tenant_admin_group=False,
+        priority=30,
+        active=True,
+    )
+
+    u2 = types.SimpleNamespace(id=2, is_authenticated=True, is_superuser=False, groups=[grp_child2])
+    v2 = tmw.default_viewer_resolver(u2)
+    assert v2.tenant_id == 301
+    assert v2.tenant_ids == (301,)
+
+
+def test_procdump_staging_respects_anon_view_and_validate_task_fails_closed_on_db_error(db, temp_pe32, monkeypatch, tmp_path):
+    from django.conf import settings as dj_settings
+
+    from lib.tenancy import views as tviews
+    from lib.tenancy.context import reset_current_viewer, set_current_viewer
+    from lib.tenancy.hooks import wrap_submission_and_web_utils
+    from lib.tenancy.storage import config as storage_cfg
+    from lib.tenancy.storage import views as storage_views
+
+    # 1. L12a: anonymous procdump stages when WEB_AUTHENTICATION=True & ANON_VIEW=True, redirects when ANON_VIEW=False.
+    monkeypatch.setattr(storage_cfg, "central_mode_config", lambda: types.SimpleNamespace(enabled=True))
+    monkeypatch.setattr("analysis.views.CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(dj_settings, "WEB_AUTHENTICATION", True)
+
+    staged = []
+    monkeypatch.setattr(storage_views, "central_stage_one", lambda req, tid, rel, dst: staged.append(rel))
+
+    def procdump(request, task_id, process_id, start, end, zipped=False):
+        return None
+
+    anon_req = types.SimpleNamespace(
+        user=types.SimpleNamespace(is_authenticated=False),
+        path="/analysis/procdump/12/444/0/1/",
+        get_full_path=lambda: "/analysis/procdump/12/444/0/1/",
+    )
+
+    monkeypatch.setattr(dj_settings, "ANON_VIEW", True)
+    res_anon_ok = tviews.dispatch_object_storage_view(anon_req, procdump, (), {"task_id": "12", "process_id": "444"})
+    assert res_anon_ok is None
+    assert staged == ["memory/444.dmp", "memory/444.dmp.zip"]
+
+    staged.clear()
+    monkeypatch.setattr(dj_settings, "ANON_VIEW", False)
+    res_anon_redir = tviews.dispatch_object_storage_view(anon_req, procdump, (), {"task_id": "12", "process_id": "444"})
+    assert getattr(res_anon_redir, "status_code", None) == 302
+    assert staged == []
+
+    # 2. L12b: _wrapped_validate_task fails closed if db.session.get(Task, tid) raises (even with MT disabled).
+    tid = db.add_path(str(temp_pe32), user_id=7)
+    fake_web_utils = types.SimpleNamespace(validate_task=lambda t, *_a, **_kw: {"error": False, "rtid": t})
+    wrap_submission_and_web_utils(web_utils_mod=fake_web_utils)
+
+    class _ExplodingSession:
+        def begin(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, *_a, **_kw):
+            raise RuntimeError("db connection lost")
+
+    monkeypatch.setattr(
+        "lib.cuckoo.core.database.Database",
+        lambda: types.SimpleNamespace(engine=db.engine, session=_ExplodingSession()),
+    )
+    tok = set_current_viewer(_viewer(user_id=8, tenant_id=2))
+    try:
+        denied = fake_web_utils.validate_task(tid)
+        assert denied == {"error": True, "error_value": "Task does not exist"}
+    finally:
+        reset_current_viewer(tok)
+
+
+def test_gcs_refetch_banned_preserves_exact_task_scope_under_time_skew_and_failed_download(db, temp_pe32, monkeypatch):
+    from datetime import datetime, timedelta
+    from pathlib import Path
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    import lib.cuckoo.common.cleaners_utils as cleaners_mod
+    import lib.cuckoo.common.gcp as gcp_mod
+    from lib.cuckoo.common import hooks as core_hooks
+    from lib.cuckoo.core.data.task import TASK_BANNED, Task
+    from lib.tenancy import hooks as thooks
+    from lib.tenancy.acl import TaskAcl
+    from lib.tenancy.context import set_current_submission_visibility, set_current_viewer
+    from lib.tenancy.policy import MultitenancyConfig
+
+    cfg = MultitenancyConfig(enabled=True, mode="shared", default_visibility="public", local_admins_manage_all_tenants=True)
+    monkeypatch.setattr(thooks, "multitenancy_config", lambda: cfg)
+    monkeypatch.setattr("lib.tenancy.policy.multitenancy_config", lambda: cfg)
+    monkeypatch.setenv("CAPE_AS_ROOT", "1")
+    monkeypatch.setattr(gcp_mod, "HAVE_GCP", True)
+    pe_bytes = Path(temp_pe32).read_bytes()
+
+    # Simulate shifting convert_into_time (which previously skewed _wrapped_refetch vs gcp.py).
+    base_cutoff = datetime.now() - timedelta(hours=12)
+    cutoff_calls = {"n": 0}
+
+    def _skewed_cutoff(_spec):
+        cutoff_calls["n"] += 1
+        return base_cutoff + timedelta(seconds=cutoff_calls["n"] * 60)
+
+    monkeypatch.setattr(cleaners_mod, "convert_into_time", _skewed_cutoff)
+
+    dl_calls = {"n": 0}
+
+    def _flaky_download(_uri, dst):
+        dl_calls["n"] += 1
+        if dl_calls["n"] == 1:
+            return False  # First in-window task download fails; second task must still inherit its OWN ACL.
+        Path(dst).write_bytes(pe_bytes)
+        return True
+
+    monkeypatch.setattr(gcp_mod, "download_from_gcs", _flaky_download)
+
+    core_hooks.clear_all_hooks()
+    ensure_acl_schema(db.engine)
+    try:
+        thooks.register_core_hooks()
+
+        # Tenant 1 task just inside base_cutoff but before skewed cutoff (would bleed under 2-query skew).
+        set_current_viewer(_viewer(user_id=7, tenant_id=1))
+        set_current_submission_visibility("private")
+        tid_t1 = db.add_path(str(temp_pe32), user_id=7)
+
+        # Tenant 2 task in window whose download fails.
+        set_current_viewer(_viewer(user_id=8, tenant_id=2))
+        set_current_submission_visibility("tenant")
+        tid_t2 = db.add_path(str(temp_pe32), user_id=8)
+
+        # Tenant 3 task in window for the exact same sample whose download succeeds.
+        set_current_viewer(_viewer(user_id=9, tenant_id=3))
+        set_current_submission_visibility("private")
+        tid_t3 = db.add_path(str(temp_pe32), user_id=9)
+
+        with db.session.begin():
+            t1 = db.session.get(Task, tid_t1)
+            t1.status = TASK_BANNED
+            t1.added_on = base_cutoff + timedelta(seconds=10)
+            t2 = db.session.get(Task, tid_t2)
+            t2.status = TASK_BANNED
+            t2.added_on = base_cutoff + timedelta(hours=1)
+            t3 = db.session.get(Task, tid_t3)
+            t3.status = TASK_BANNED
+            t3.added_on = base_cutoff + timedelta(hours=2)
+
+        set_current_viewer(None)
+        set_current_submission_visibility(None)
+
+        gcp_mod.gcs_refetch_banned("1d", samples_bucket="test-bucket")
+        assert cutoff_calls["n"] == 1
+
+        with Session(db.engine) as s:
+            all_tasks = s.scalars(select(Task).order_by(Task.id)).all()
+            assert len(all_tasks) == 4
+            new_tid = all_tasks[-1].id
+            acl = s.get(TaskAcl, new_tid)
+            assert acl is not None
+            assert (acl.user_id, acl.tenant_id, acl.visibility) == (9, 3, "private")
+    finally:
+        core_hooks.clear_all_hooks()
+
+
 
 
 

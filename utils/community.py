@@ -62,9 +62,15 @@ def flare_capa(proxy=None):
         http = _http_client(proxy)
         data = http.request("GET", "https://github.com/mandiant/capa-rules/archive/master.zip").data
         dest_folder = os.path.join(CUCKOO_ROOT, "data")
+        dest_folder_abs = os.path.abspath(dest_folder)
         shutil.rmtree((os.path.join(dest_folder, "capa-rules-master")), ignore_errors=True)
         shutil.rmtree((os.path.join(dest_folder, "capa-rules")), ignore_errors=True)
-        zipfile.ZipFile(BytesIO(data)).extractall(path=dest_folder)
+        with zipfile.ZipFile(BytesIO(data)) as z:
+            for member in z.infolist():
+                target_path = os.path.abspath(os.path.join(dest_folder_abs, member.filename))
+                if not target_path.startswith(dest_folder_abs + os.sep) and target_path != dest_folder_abs:
+                    continue
+                z.extract(member, path=dest_folder_abs)
         os.rename(os.path.join(dest_folder, "capa-rules-master"), os.path.join(dest_folder, "capa-rules"))
 
         # shutil.rmtree((os.path.join(dest_folder, "capa-signatures")), ignore_errors=True)
@@ -105,10 +111,41 @@ def is_blocklisted(category: str, relpath: str, filepath: str) -> bool:
 
 
 def clean_category(folder: str) -> None:
-    """Delete the installed content of a category, rooted at CUCKOO_ROOT."""
+    """Delete untracked community content of a category, rooted at CUCKOO_ROOT, preserving git-tracked core files."""
     target = os.path.join(CUCKOO_ROOT, folder)
-    if path_exists(target):
-        shutil.rmtree(target)
+    if os.path.islink(target):
+        log.warning("Refusing to clean symlinked category folder: %s", target)
+        return
+    if not path_exists(target):
+        return
+    tracked = core_tracked_files()
+    if not tracked:
+        log.warning(
+            "Refusing to clean %s because core git-tracked files could not be determined",
+            target,
+        )
+        return
+
+    for root, dirs, files in os.walk(target, topdown=False):
+        for fname in files:
+            fpath = os.path.join(root, fname)
+            rel = os.path.normpath(os.path.relpath(fpath, CUCKOO_ROOT))
+            if rel in tracked:
+                continue
+            with suppress(OSError):
+                os.unlink(fpath)
+        for dname in dirs:
+            dpath = os.path.join(root, dname)
+            if os.path.islink(dpath):
+                rel = os.path.normpath(os.path.relpath(dpath, CUCKOO_ROOT))
+                if rel not in tracked:
+                    with suppress(OSError):
+                        os.unlink(dpath)
+            else:
+                with suppress(OSError):
+                    os.rmdir(dpath)
+    with suppress(OSError):
+        os.rmdir(target)
 
 
 def core_tracked_files():
@@ -124,7 +161,7 @@ def core_tracked_files():
     tracked = None
     try:
         proc = subprocess.run(
-            ["git", "-C", CUCKOO_ROOT, "ls-files", "-z"],
+            ["git", "-C", CUCKOO_ROOT, "-c", f"safe.directory={CUCKOO_ROOT}", "ls-files", "-z"],
             capture_output=True,
             timeout=60,
             check=False,
@@ -224,8 +261,11 @@ def install(
             if not member.name.startswith(name_start) or name_start == member.name:
                 continue
 
+            target_folder_abs = os.path.abspath(os.path.join(CUCKOO_ROOT, folder))
             relpath = member.name[len(name_start) + 1 :]
-            filepath = os.path.join(CUCKOO_ROOT, folder, relpath)
+            filepath = os.path.abspath(os.path.join(target_folder_abs, relpath))
+            if not filepath.startswith(target_folder_abs + os.sep) and filepath != target_folder_abs:
+                continue
             if member.name.lower().endswith((".gitignore", "readme.md", "-ci.yml")):
                 continue
 

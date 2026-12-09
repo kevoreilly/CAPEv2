@@ -26,9 +26,5 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
-        run: |
-          sudo USE_UV=True bash ./installer/cape2.sh yara
-
       - name: Run unit tests
-        run: uv run pytest tests/test_yara.py -s --import-mode=append
+        run: uv run python -m pytest tests/test_yara.py tests/test_yara_x_thread_affinity.py -s --import-mode=append

@@ -27,8 +27,7 @@ cat << EndOfHelp
         Suricata - Install latest suricata with performance boost
         PostgreSQL - Install latest PostgresSQL
         PostgreSQL_Utility - Install pg_activity
-        Yara - Install latest yara
-        Yara-x - Install latest yara-x
+        Yara / Yara-x - Install latest yara-x CLI and Python bindings
         Volatility3 - Install Volatility3 and windows symbols
         Mongo - Install latest mongodb
         LetsEncrypt - Install dependencies and retrieves certificate
@@ -248,9 +247,9 @@ function librenms_sneck_config() {
         echo '#ipmi_sensor|/usr/lib/nagios/plugins/check_ipmi_sensor --nosel'
     fi
     echo 'virtqemud_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "^/usr/sbin/virtqemud" 1:1'
-    echo 'cape_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(poetry|uv|\.venv).*bin/python cuckoo.py" 1:1'
-    echo 'cape_processor_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(poetry|uv|\.venv).*bin/python.*process.py" 1:'
-    echo 'cape_rooter_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(poetry|uv|\.venv).*bin/python rooter.py" 1'
+    echo 'cape_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(poetry|uv|\.venv).*bin/python3? cuckoo.py" 1:1'
+    echo 'cape_processor_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(poetry|uv|\.venv).*bin/python3?.*process.py" 1:'
+    echo 'cape_rooter_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(poetry|uv|\.venv).*bin/python3? rooter.py" 1'
     if [ "$clamav_enable" -ge 1 ]; then
         echo "clamav|/usr/lib/nagios/plugins/check_clamav -w $librenms_clamav_warn -c $librenms_clamav_crit"
     else
@@ -258,10 +257,10 @@ function librenms_sneck_config() {
     fi
     if [ "$MONGO_ENABLE" -ge 1 ]; then
         echo "mongodb|/usr/lib/nagios/plugins/check_mongodb.py $librenms_mongo_args"
-        echo 'cape_web_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(granian.*web\.wsgi|cape-web|(poetry|uv|\.venv).*bin/python manage.py)" 1:'
+        echo 'cape_web_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(granian.*web\.wsgi|cape-web|(poetry|uv|\.venv).*bin/python3? manage.py)" 1:'
     else
         echo "#mongodb|/usr/lib/nagios/plugins/check_mongodb.py $librenms_mongo_args"
-        echo 'cape_web_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(granian.*web\.wsgi|cape-web|(poetry|uv|\.venv).*bin/python manage.py)" 0'
+        echo 'cape_web_procs|/usr/lib/nagios/plugins/check_procs --ereg-argument-array "(granian.*web\.wsgi|cape-web|(poetry|uv|\.venv).*bin/python3? manage.py)" 0'
     fi
 }
 
@@ -392,6 +391,10 @@ function install_modsecurity() {
 
 
 function install_nginx() {
+    if [ -z "${1:-}" ]; then
+        echo "[!] Usage: $0 nginx <domain.com>" >&2
+        return 1
+    fi
     echo "[+] Install nginx"
     if [ ! -d nginx-"$nginx_version" ]; then
         wget http://nginx.org/download/nginx-"$nginx_version".tar.gz
@@ -574,17 +577,18 @@ fi
 server {
     listen 80 default_server;
     server_name $1;
-    return 301 https://$host$request_uri;
+    return 301 https://\$host\$request_uri;
 }
 
 server {
-    if ($http_user_agent = "") {
+    if (\$http_user_agent = "") {
         return 444;
     }
     # SSL configuration
-    listen 443 ssl http2;
-    #listen [::]:443 ssl http2;
-    listen 443 http3 reuseport;  # UDP listener for QUIC+HTTP/3
+    listen 443 ssl;
+    http2 on;
+    #listen [::]:443 ssl;
+    listen 443 quic reuseport;  # UDP listener for QUIC+HTTP/3
     #ssl        on; # Obsolete in Nginx > 1.25.1
     ssl_protocols       TLSv1.2 TLSv1.3; # QUIC requires TLS 1.3
     ssl_certificate         /etc/letsencrypt/live/$1/fullchain.pem;
@@ -593,13 +597,13 @@ server {
     ssl_verify_client on;
 
     add_header Alt-Svc 'h3=":443"; ma=86400'; # Advertise that QUIC is available
-    add_header QUIC-Status $quic;     # Sent when QUIC was used
+    add_header QUIC-Status \$http3;     # Sent when QUIC/HTTP3 was used
 
     server_name $1 www.$1;
     location / {
-        try_files $uri $uri/ =404;
+        try_files \$uri \$uri/ =404;
     }
-}:
+}
 EOF
     fi
 
@@ -645,6 +649,10 @@ fi
 }
 
 function install_letsencrypt(){
+    if [ -z "${1:-}" ]; then
+        echo "[!] Usage: $0 letsencrypt <domain.com>" >&2
+        return 1
+    fi
     echo "[+] Install and configure letsencrypt"
     sudo apt-get install -y python3 python3-venv libaugeas0
     sudo pip install certbot certbot-nginx --break-system-packages
@@ -837,81 +845,6 @@ function install_yara_x() {
         sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
             "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" yara-x
     )
-}
-
-function install_yara_python() {
-    # Refactored from extra/yara_installer.sh
-    echo '[+] Installing yara-python'
-
-    # Git clone method (commented out for now, prefer PyPI)
-    # if [ ! -d /tmp/yara-python ]; then
-    #     git clone --recursive https://github.com/VirusTotal/yara-python /tmp/yara-python
-    # fi
-
-    # Build and install using the modern pip interface with config-settings
-    # This replaces the legacy setup.py build approach
-
-    # Install from PyPI
-    sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-        "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" yara-python \
-        --no-binary :all: \
-        --config-setting="--global-option=build" \
-        --config-setting="--global-option=--enable-cuckoo" \
-        --config-setting="--global-option=--enable-magic" \
-        --config-setting="--global-option=--enable-profiling"
-
-    # Install from local source (commented out)
-    # sudo -u ${USER} $PYTHON_MGR --directory $CAPE_ROOT $PYTHON_MGR_CMD pip install /tmp/yara-python \
-    #     --no-binary :all: \
-    #     --config-settings="--global-option=build" \
-    #     --config-settings="--global-option=--enable-cuckoo" \
-    #     --config-settings="--global-option=--enable-magic" \
-    #     --config-settings="--global-option=--enable-profiling" \
-    #     --config-settings="--global-option=--dynamic-linking"
-
-    # if [ -d /tmp/yara-python ]; then
-    #     rm -rf /tmp/yara-python
-    # fi
-}
-
-function install_yara() {
-    echo '[+] Checking for old YARA version to uninstall'
-    dpkg -l|grep "yara-v[0-9]\{1,2\}.[0-9]\{1,2\}.[0-9]\{1,2\}"|cut -d " " -f 3|sudo xargs dpkg --purge --force-all 2>/dev/null
-
-    echo '[+] Installing Yara'
-
-    sudo apt-get install -y libtool libjansson-dev libmagic1 libmagic-dev jq autoconf libyara-dev
-
-    cd /tmp || return
-    yara_info=$(curl -s https://api.github.com/repos/VirusTotal/yara/releases/latest)
-    yara_version=$(echo "$yara_info" | jq -r .tag_name)
-    yara_repo_url=$(echo "$yara_info" | jq -r .zipball_url)
-    if [ ! -f "$yara_version" ]; then
-        wget -q "$yara_repo_url"
-        unzip -o -q "$yara_version"
-        #wget "https://github.com/VirusTotal/yara/archive/v$yara_version.zip" && unzip "v$yara_version.zip"
-    fi
-    directory=$(ls | grep "VirusTotal-yara-*")
-    mkdir -p /tmp/yara_builded/DEBIAN
-    cd "$directory" || return
-    ./bootstrap.sh
-    ./configure --enable-cuckoo --enable-magic --enable-profiling
-    make -j"$(getconf _NPROCESSORS_ONLN)"
-    yara_version_only=$(echo $yara_version|cut -c 2-)
-    echo -e "Package: yara\nVersion: $yara_version_only\nArchitecture: $ARCH\nMaintainer: $MAINTAINER\nDescription: yara-$yara_version" > /tmp/yara_builded/DEBIAN/control
-    make -j"$(nproc)" install DESTDIR=/tmp/yara_builded
-    dpkg-deb --build --root-owner-group /tmp/yara_builded
-    dpkg -i --force-overwrite /tmp/yara_builded.deb
-    # checkinstall -D --pkgname="yara-${yara_version}" --pkgversion="$yara_version_only" --default
-    ldconfig
-
-    # Run yara installer function (integrated)
-    install_yara_python
-
-    if [ -d yara-python ]; then
-        sudo rm -rf yara-python
-    fi
-
 }
 
 function install_libvirt() {
@@ -1359,6 +1292,11 @@ EOF
         echo "net.ipv4.ip_forward=1" >> /etc/sysctl.conf
     fi
 
+    # enable IPv4 TCP request socket migration
+    if ! grep -q -E '^net.ipv4.tcp_migrate_req=1' /etc/sysctl.conf; then
+        echo "net.ipv4.tcp_migrate_req=1" >> /etc/sysctl.conf
+    fi
+
     sudo modprobe br_netfilter
     sudo sysctl -p
 }
@@ -1443,16 +1381,8 @@ function install_CAPE() {
         sudo usermod -aG libvirt ${USER}
     fi
 
-    # libmagic / jansson headers needed by python-magic and optional legacy yara-python builds
+    # libmagic / jansson headers needed by python-magic
     sudo apt-get install -y libjansson-dev libmagic1 libmagic-dev
-    # Install prebuilt yara-x wheel (matches migrate-uv; use `cape2.sh yara` for legacy yara-python)
-    echo "[+] Installing yara-x into ${CAPE_ROOT}/.venv"
-    sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-        "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" yara-x
-
-    if [ -d /tmp/yara-python ]; then
-        sudo rm -rf /tmp/yara-python
-    fi
 
     cd "$CAPE_ROOT/" || return
     # copy *.conf.default and *.env.default to their destination so we have all properly updated fields
@@ -1831,8 +1761,8 @@ function sync_installed_systemd_units() {
             svc_name=$(basename "$svc_src")
             local svc_dest="$systemd_dir/$svc_name"
             [ -f "$svc_dest" ] || continue
-            # Do not overwrite masked unit symlinks (e.g. -> /dev/null) in /etc/systemd/system
-            if [ "$systemd_dir" = "/etc/systemd/system" ] && [ -L "$svc_dest" ]; then
+            # Do not follow or overwrite symlinked units (e.g. masked -> /dev/null or dev symlink -> $CAPE_ROOT/systemd/)
+            if [ -L "$svc_dest" ]; then
                 continue
             fi
 
@@ -1953,7 +1883,7 @@ function migrate_to_uv() {
         grep -qi '^plyara==' "$freeze_file" && extra_args="$extra_args --extra yara" || true
         grep -qi '^fastmcp==' "$freeze_file" && extra_args="$extra_args --extra mcp" || true
         grep -qi '^fastapi==' "$freeze_file" && extra_args="$extra_args --group dist" || true
-        grep -qi '^volatility3==' "$freeze_file" && had_volatility3=1 || true
+        grep -qiE '^volatility3([= @]|$)' "$freeze_file" && had_volatility3=1 || true
         grep -qi '^libvirt-python==' "$freeze_file" && had_libvirt=1 || true
         grep -qiE '^batch[-_]deobfuscator([= @]|$)' "$freeze_file" && had_batch_deobfuscator=1 || true
     fi
@@ -1985,10 +1915,6 @@ function migrate_to_uv() {
             echo "    Ensure libvirt-dev and pkg-config are installed, then re-run: sudo bash ${CAPE_ROOT}/installer/cape2.sh libvirt"
         fi
     fi
-
-    echo "[+] Installing yara-x into ${CAPE_ROOT}/.venv"
-    sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-        "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" yara-x
 
     if [ "$had_batch_deobfuscator" -eq 1 ]; then
         echo "[+] Reinstalling batch_deobfuscator into ${CAPE_ROOT}/.venv"
@@ -2083,7 +2009,6 @@ case "$COMMAND" in
     dependencies
     install_mongo
     install_CAPE
-    install_yara
     install_suricata
     install_systemd
     install_jemalloc
@@ -2106,7 +2031,6 @@ case "$COMMAND" in
     install_CAPE
     install_volatility3
     install_mongo
-    install_yara
     install_suricata
     install_systemd
     install_jemalloc
@@ -2132,9 +2056,7 @@ case "$COMMAND" in
     install_systemd;;
 'suricata')
     install_suricata;;
-'yara')
-    install_yara;;
-'yara-x')
+'yara'|'yara-x')
     install_yara_x;;
 'volatility3')
     install_volatility3;;
@@ -2173,9 +2095,9 @@ case "$COMMAND" in
 'issues')
     issues;;
 'nginx')
-    install_nginx;;
+    install_nginx "$2";;
 'letsencrypt')
-    install_letsencrypt;;
+    install_letsencrypt "$2";;
 'clamav')
     install_clamav;;
 'prometheus')

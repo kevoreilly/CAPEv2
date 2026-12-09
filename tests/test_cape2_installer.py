@@ -321,7 +321,6 @@ def test_migrate_to_uv_installs_yara_x_and_seeds_env_files(tmp_path):
     uv_calls = uv_log.read_text(encoding="utf-8")
     assert f"venv --python 3.14 --allow-existing {cape_root}/.venv" in uv_calls
     assert "sync --locked --no-install-project --inexact --python 3.14" in uv_calls
-    assert f"pip install --python {cape_root}/.venv/bin/python yara-x" in uv_calls
     assert "yara-python" not in uv_calls
     assert (cape_root / "conf" / "cape-web.env").read_text(encoding="utf-8") == "#GRANIAN_PORT=8000\n"
     assert "granian --interface wsgi" in (dest_systemd / "cape-web.service").read_text(encoding="utf-8")
@@ -725,3 +724,94 @@ def test_migrate_to_uv_warns_when_libvirt_sockets_missing(tmp_path):
                 present_res = _run_migrate(run_dir)
             os.unlink(sock_path)
             assert "Neither " not in present_res.stdout
+
+
+def test_installer_nginx_yara_sneck_volatility3_and_systemd_symlink_fixes(tmp_path):
+    cape2_src = CAPE2_SH.read_text(encoding="utf-8")
+
+    # H-27: Nginx config uses valid Nginx >=1.25 QUIC/HTTP3 directives and escaped Nginx variables, without stray colon.
+    assert "listen 443 quic reuseport;" in cape2_src
+    assert "listen 443 http3 reuseport;" not in cape2_src
+    assert r"add_header QUIC-Status \$http3;" in cape2_src
+    assert r"return 301 https://\$host\$request_uri;" in cape2_src
+    assert r"try_files \$uri \$uri/ =404;" in cape2_src
+    assert "}:\nEOF" not in cape2_src
+
+    # yara-python rebuild was removed in favor of yara-x declared directly in pyproject.toml.
+    assert "yara-python" not in cape2_src
+    assert "function install_yara_python()" not in cape2_src
+    assert "function install_yara()" not in cape2_src
+
+    # M-36: migrate_to_uv detects PEP 610 volatility3 @ git+... freeze lines as well as volatility3==.
+    assert "grep -qiE '^volatility3([= @]|$)'" in cape2_src
+
+    # M-37: librenms_sneck_config matches both bin/python and bin/python3.
+    assert r"(poetry|uv|\.venv).*bin/python3? cuckoo.py" in cape2_src
+    assert r"(poetry|uv|\.venv).*bin/python3? rooter.py" in cape2_src
+    assert r"(poetry|uv|\.venv).*bin/python3? manage.py" in cape2_src
+
+    # L-6: sync_installed_systemd_units skips symlinked units in /lib/systemd/system too,
+    # avoiding mutating git-tracked files under $CAPE_ROOT/systemd/.
+    cape_root = tmp_path / "CAPEv2"
+    src_systemd = cape_root / "systemd"
+    dest_systemd = tmp_path / "lib_systemd"
+    fake_bin = tmp_path / "bin"
+    src_systemd.mkdir(parents=True)
+    dest_systemd.mkdir(parents=True)
+    fake_bin.mkdir(parents=True)
+
+    original_src = "[Service]\nExecStart=/usr/local/bin/uv run --no-sync python cuckoo.py\n"
+    (src_systemd / "cape.service").write_text(original_src, encoding="utf-8")
+    (dest_systemd / "cape.service").symlink_to(src_systemd / "cape.service")
+    _write_exe(fake_bin / "sudo", '#!/bin/bash\nexec "$@"\n')
+    _write_exe(fake_bin / "systemctl", "#!/bin/bash\nexit 0\n")
+
+    script = (
+        "set -euo pipefail\n"
+        f"CAPE_ROOT={str(cape_root)!r}\n"
+        "PYTHON_MGR=/usr/local/bin/uv\n"
+        f"SYSTEMD_UNIT_DIR={str(dest_systemd)!r}\n"
+        f"eval \"$(awk '/^function sync_installed_systemd_units\\(\\)/,/^\\}}/' {str(CAPE2_SH)!r})\"\n"
+        "sync_installed_systemd_units\n"
+    )
+    env = dict(os.environ)
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+    subprocess.run(["bash", "-c", script], env=env, check=True)
+    assert (dest_systemd / "cape.service").is_symlink()
+    assert (src_systemd / "cape.service").read_text(encoding="utf-8") == original_src
+
+
+def test_cape2_uses_yara_x_from_pyproject_without_legacy_yara_python():
+    cape2_src = CAPE2_SH.read_text(encoding="utf-8")
+    pyproject_src = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+    assert '"yara-x>=' in pyproject_src
+    assert '"yara-python' not in pyproject_src
+
+    assert "function install_yara_python()" not in cape2_src
+    assert "function install_yara()" not in cape2_src
+    assert "yara-python" not in cape2_src
+    assert "'yara'|'yara-x')\n    install_yara_x;;" in cape2_src
+
+    base_block = cape2_src.split("'base')\n", 1)[1].split(";;", 1)[0]
+    all_block = cape2_src.split("'all')\n", 1)[1].split(";;", 1)[0]
+    assert "install_yara" not in base_block
+    assert "install_yara" not in all_block
+
+
+def test_install_nginx_and_letsencrypt_require_domain_and_dispatcher_forwards_arg2():
+    cape2_src = CAPE2_SH.read_text(encoding="utf-8")
+    assert "'nginx')\n    install_nginx \"$2\";;" in cape2_src
+    assert "'letsencrypt')\n    install_letsencrypt \"$2\";;" in cape2_src
+
+    # Extract full function definitions safely (install_nginx contains heredocs with column-0 `}`).
+    nginx_fn = cape2_src.split("function install_nginx() {", 1)[1].split("function install_letsencrypt(){", 1)[0]
+    nginx_src = "function install_nginx() {" + nginx_fn
+    le_fn = cape2_src.split("function install_letsencrypt(){", 1)[1].split("function install_fail2ban() {", 1)[0]
+    le_src = "function install_letsencrypt(){" + le_fn
+
+    for fn_name, fn_src in (("install_nginx", nginx_src), ("install_letsencrypt", le_src)):
+        script = f"set -euo pipefail\n{fn_src}\n{fn_name}\n"
+        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+        assert res.returncode == 1
+        assert "<domain.com>" in res.stderr

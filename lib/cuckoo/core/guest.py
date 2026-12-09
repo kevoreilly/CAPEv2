@@ -4,6 +4,7 @@
 # https://github.com/cuckoosandbox/cuckoo/blob/master/cuckoo/core/guest.py
 
 import datetime
+import errno
 import glob
 import json
 import logging
@@ -76,8 +77,8 @@ def analyzer_zipfile(platform):
     return data
 
 
-def _is_timeout_error(exc: BaseException) -> bool:
-    """Return True if *exc* or any nested cause/arg is a socket or HTTP timeout."""
+def _iter_exception_chain(exc: BaseException):
+    """Yield *exc* and every nested cause, context, or exception argument once."""
     seen = set()
     stack = [exc]
     while stack:
@@ -85,8 +86,7 @@ def _is_timeout_error(exc: BaseException) -> bool:
         if cur is None or id(cur) in seen:
             continue
         seen.add(id(cur))
-        if isinstance(cur, (requests.Timeout, TimeoutError, socket.timeout, Urllib3TimeoutError)):
-            return True
+        yield cur
         if cur.__cause__ is not None:
             stack.append(cur.__cause__)
         if cur.__context__ is not None:
@@ -94,12 +94,34 @@ def _is_timeout_error(exc: BaseException) -> bool:
         for arg in getattr(cur, "args", ()):
             if isinstance(arg, BaseException):
                 stack.append(arg)
+
+
+def _is_timeout_error(exc: BaseException) -> bool:
+    """Return True if *exc* or any nested cause/arg is a socket or HTTP timeout."""
+    return any(
+        isinstance(cur, (requests.Timeout, TimeoutError, socket.timeout, Urllib3TimeoutError))
+        for cur in _iter_exception_chain(exc)
+    )
+
+
+def _is_connection_refused_error(exc: BaseException) -> bool:
+    """Return True if *exc* or any nested cause/arg indicates a refused connection."""
+    for cur in _iter_exception_chain(exc):
+        if isinstance(cur, ConnectionRefusedError):
+            return True
+        # 10061 is Windows WSAECONNREFUSED when surfaced as a plain OSError.
+        if isinstance(cur, OSError) and cur.errno in (errno.ECONNREFUSED, 10061):
+            return True
     return False
 
 
 def _raise_guest_http_error(method: str, exc: BaseException):
     if _is_timeout_error(exc):
         raise CuckooGuestError(f"CAPE Agent HTTP request to {method} timed out: {exc}") from exc
+    if _is_connection_refused_error(exc):
+        raise CuckooGuestError(
+            f"CAPE Agent refused connection on {method} (agent not running, crashed, or stopped): {exc}"
+        ) from exc
     raise CuckooGuestError(
         "CAPE Agent failed without error status, please try "
         "upgrading to the latest version of agent.py (>= 0.10) and "

@@ -8,7 +8,22 @@ import pathlib
 import tempfile
 
 import pytest
-import yara
+
+try:
+    import yara_x
+
+    HAVE_YARA_X = True
+except ImportError:
+    HAVE_YARA_X = False
+    yara_x = None
+
+try:
+    import yara
+
+    HAVE_YARA = True
+except ImportError:
+    HAVE_YARA = False
+    yara = None
 
 from lib.cuckoo.common.dictionary import Dictionary  # ,ProcDump
 from lib.cuckoo.common.objects import File  # ,ProcDump
@@ -217,7 +232,11 @@ def yara_compiled():
                 $a
         }
         """
-    return yara.compile(source=yara_hello_source)
+    if HAVE_YARA_X:
+        return yara_x.compile(yara_hello_source)
+    if HAVE_YARA:
+        return yara.compile(source=yara_hello_source)
+    pytest.skip("Neither yara-x nor yara-python is installed")
 
 
 class TestFiles:
@@ -261,13 +280,30 @@ class TestFiles:
         # init_yara() idempotency guard that would make a downstream File.init_yara() a no-op,
         # the leak made tests/test_yara.py::test_get_yaras find no "CAPE" rules and fail.
         saved_rules = File.yara_rules
+        saved_init = File.yara_initialized
         File.yara_rules = {"hello": yara_compiled}
+        File.yara_initialized = True
         try:
             assert hello_file["file"].get_yara(category="hello") == [
                 {"meta": {}, "addresses": {"a": 0}, "name": "hello", "strings": ["hello"]}
             ]
         finally:
             File.yara_rules = saved_rules
+            File.yara_initialized = saved_init
+
+    def test_get_yara_falls_back_to_legacy_yara_when_yara_x_missing(self, hello_file, monkeypatch):
+        if not HAVE_YARA:
+            pytest.skip("yara-python not installed")
+        import lib.cuckoo.common.objects as objects_mod
+
+        legacy_rules = yara.compile(source='rule hello { strings: $a = "hello" condition: $a }')
+        monkeypatch.setattr(objects_mod, "HAVE_YARA_X", False)
+        monkeypatch.setattr(objects_mod, "yara_x", None)
+        monkeypatch.setattr(File, "yara_rules", {"hello": legacy_rules})
+        monkeypatch.setattr(File, "yara_initialized", True)
+        assert hello_file["file"].get_yara(category="hello") == [
+            {"meta": {}, "addresses": {"a": 0}, "name": "hello", "strings": ["hello"]}
+        ]
 
     @pytest.mark.skip(reason="TODO - init yara was removed from objects.py it was init in too many not related parts")
     def test_get_yara_no_categories(self, test_files):
@@ -295,6 +331,98 @@ class TestFiles:
 
     def test_predict_arch_none(self, empty_file):
         assert None is empty_file["file"].predict_arch()
+
+    def test_get_type_does_not_read_full_file_into_memory(self, tmp_path, temp_pe64, monkeypatch):
+        """File.get_type() must inspect only the PE header slice / mmap instead of calling read_bytes()."""
+        archive = tmp_path / "large.bin"
+        archive.write_bytes(b"NOT_A_PE_ARCHIVE" * 1024)
+
+        def fail_read_bytes(_self):
+            raise AssertionError("File.get_type() must not call Path.read_bytes() on the entire file")
+
+        monkeypatch.setattr(pathlib.Path, "read_bytes", fail_read_bytes)
+
+        non_pe = File(str(archive))
+        assert non_pe.get_type() is not None
+        assert non_pe._file_data is None
+        assert non_pe.pe is None
+
+        pe_file = File(temp_pe64)
+        assert pe_file.get_type() == "PE32+ executable (GUI) x86-64, for MS Windows"
+        assert pe_file._file_data is None
+        assert pe_file.pe is not None
+
+    def test_calc_sha256_and_calc_hashes_without_extended(self, tmp_path):
+        """calc_sha256() and calc_hashes(include_extended=False) skip slower extended hashers until requested."""
+        import hashlib
+
+        payload = bytes(range(256)) * 2048  # 512 KiB so TLSH has enough entropy
+        sample = tmp_path / "payload.bin"
+        sample.write_bytes(payload)
+
+        f_fast = File(str(sample))
+        assert f_fast.calc_sha256() == hashlib.sha256(payload).hexdigest()
+        assert f_fast._md5 is None
+        assert f_fast._extended_hashes_calculated is False
+
+        f_fast.calc_hashes(include_extended=False)
+        assert f_fast._md5 == hashlib.md5(payload).hexdigest()
+        assert f_fast._sha1 == hashlib.sha1(payload).hexdigest()
+        assert f_fast._sha512 == hashlib.sha512(payload).hexdigest()
+        assert f_fast._sha3_384 is None
+        assert f_fast._extended_hashes_calculated is False
+
+        f_full = File(str(sample))
+        f_full.calc_hashes(include_extended=True)
+        assert f_fast.get_crc32() == f_full.get_crc32()
+        assert f_fast.get_sha3_384() == f_full.get_sha3_384()
+        assert f_fast.get_tlsh() == f_full.get_tlsh()
+        assert f_fast._extended_hashes_calculated is True
+
+    def test_get_yara_x_reads_match_slices_without_loading_file_data(self, tmp_path, monkeypatch):
+        """YARA-X branch must seek/read matched byte slices (incl. xor_key) without calling Path.read_bytes()."""
+        from types import SimpleNamespace
+
+        from lib.cuckoo.common import objects as objects_mod
+
+        raw = b"0123" + bytes(b ^ 0x5A for b in b"secret") + b"tail"
+        sample = tmp_path / "yara_x_slice.bin"
+        sample.write_bytes(raw)
+
+        class FakeScanner:
+            def __init__(self, _rules):
+                pass
+
+            def set_global(self, _k, _v):
+                pass
+
+            def scan_file(self, _path):
+                match_obj = SimpleNamespace(offset=4, length=6, xor_key=0x5A)
+                pattern = SimpleNamespace(identifier="$s", matches=[match_obj])
+                rule = SimpleNamespace(identifier="xor_hit", metadata={"author": "test"}, patterns=[pattern])
+                return SimpleNamespace(matching_rules=[rule])
+
+        fake_yara_x = SimpleNamespace(
+            Scanner=FakeScanner,
+            CompileError=RuntimeError,
+            ScanError=RuntimeError,
+            TimeoutError=RuntimeError,
+        )
+
+        monkeypatch.setattr(objects_mod, "HAVE_YARA_X", True)
+        monkeypatch.setattr(objects_mod, "yara_x", fake_yara_x)
+        monkeypatch.setattr(File, "yara_initialized", True)
+        monkeypatch.setattr(File, "yara_rules", {"binaries": object()})
+        monkeypatch.setattr(
+            pathlib.Path,
+            "read_bytes",
+            lambda _self: (_ for _ in ()).throw(AssertionError("get_yara() must not read entire file")),
+        )
+
+        f = File(str(sample))
+        hits = f.get_yara("binaries")
+        assert hits == [{"name": "xor_hit", "meta": {"author": "test"}, "strings": ["secret"], "addresses": {"s": 4}}]
+        assert f._file_data is None
 
 
 class TestMisc:

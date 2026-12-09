@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+from fnmatch import fnmatchcase
 import functools
 import json
 import logging
@@ -190,7 +191,7 @@ def _enforce_task_entitlements(
 
 
 # Attributes only dist or AnalysisManager set internally.
-_DIST_ONLY_ATTRIBUTES = ("task_acl", "main_task_id", "parent_sample", "effective_route")
+_DIST_ONLY_ATTRIBUTES = ("task_acl", "main_task_id", "parent_sample", "effective_route", "vnc_password")
 
 
 def _strip_untrusted_task_acl(attributes: Any) -> Any:
@@ -633,15 +634,31 @@ def _ensure_own_report_wrappers(mod: Any, core_hooks: Any, *, include_es: bool =
             and not getattr(orig_search, "_cape_tenancy_wrapped", False)
         ):
 
-            def _ctx_scoped_search(index: Any, body: Any = None, query: Any = None, _os=orig_search, **kw: Any):
+            def _ctx_scoped_search(index: Any, body: Any = None, query: Any = None, _os=orig_search, _mod=mod, **kw: Any):
                 if not _own_report_lookup_ctx.get():
                     if body is not None:
                         return _os(index=index, body=body, **kw)
                     if query is not None:
                         return _os(index=index, query=query, **kw)
                     return _os(index=index, **kw)
+                calls_idx = None
+                get_calls_idx = getattr(_mod, "get_calls_index", None)
+                if not callable(get_calls_idx):
+                    es_db = sys.modules.get("dev_utils.elasticsearchdb")
+                    if es_db is None:
+                        with contextlib.suppress(Exception):
+                            import dev_utils.elasticsearchdb as es_db  # type: ignore[import-not-found]
+                    get_calls_idx = getattr(es_db, "get_calls_index", None) if es_db is not None else None
+                if callable(get_calls_idx):
+                    with contextlib.suppress(Exception):
+                        calls_idx = get_calls_idx()
+                is_calls_index = bool(
+                    calls_idx
+                    and isinstance(index, str)
+                    and (index == calls_idx or fnmatchcase(index, str(calls_idx)))
+                )
                 eff_body = body if body is not None else ({"query": query} if query is not None else {})
-                if isinstance(eff_body, dict):
+                if not is_calls_index and isinstance(eff_body, dict):
                     eff_body = core_hooks.apply_es_filter(eff_body)
                 return _os(index=index, body=eff_body, **kw)
 
@@ -787,7 +804,6 @@ def _wrap_compare_and_analysis_views() -> None:
                 if not getattr(user, "is_authenticated", False) and (
                     getattr(_amod.settings, "WEB_AUTHENTICATION", False)
                     or multitenancy_config().enabled
-                    or user is not None
                 ):
                     from django.contrib.auth.decorators import login_required
 
@@ -861,11 +877,12 @@ def _wrap_compare_and_analysis_views() -> None:
             setattr(a_mod, "on_demand", _wrapped_on_demand)
 
 
-# Per-call state for `gcs_refetch_banned`: tracks the banned task being refetched across
-# `SamplesMixIn.view_sample` and `utils.submit.submit_file` without mutating module globals.
-_refetch_state_ctx: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar(
-    "cape_tenancy_refetch_state", default=None
-)
+def _in_session_tx(sess: Any):
+    raw_sess = sess() if callable(sess) else sess
+    in_tx = bool(raw_sess is not None and hasattr(raw_sess, "in_transaction") and raw_sess.in_transaction())
+    if in_tx or not hasattr(sess, "begin"):
+        return contextlib.nullcontext()
+    return sess.begin()
 
 
 def wrap_submission_and_web_utils(
@@ -889,11 +906,6 @@ def wrap_submission_and_web_utils(
             @functools.wraps(orig_add)
             def _wrapped_task_add(self: Any, *args: Any, _orig=orig_add, **kwargs: Any):
                 inherited = _rescheduled_from.get()
-                if inherited is None:
-                    refetch_state = _refetch_state_ctx.get()
-                    if refetch_state is not None and refetch_state.get("current_tid") is not None:
-                        with inherit_task_scope(refetch_state.get("db") or self, refetch_state["current_tid"]):
-                            inherited = _rescheduled_from.get()
                 # A copy (reschedule) is checked against the current submitter's entitlements too:
                 # the source ran under older ones, or another member's.
                 obj = args[0] if args else kwargs.get("obj")
@@ -996,9 +1008,10 @@ def wrap_submission_and_web_utils(
                     if not new_id and _copy_denied.get()[0] and before is not None:
                         from lib.cuckoo.core.data.task import Task
 
-                        row = self.session.get(Task, int(task_id))
-                        if row is not None and row.status == "recovered":  # only reschedule's own change
-                            row.status, row.custom = before
+                        with _in_session_tx(self.session):
+                            row = self.session.get(Task, int(task_id))
+                            if row is not None and row.status == "recovered":  # only reschedule's own change
+                                row.status, row.custom = before
                     return new_id
                 finally:
                     _copy_denied.reset(denied)
@@ -1026,7 +1039,8 @@ def wrap_submission_and_web_utils(
                 from lib.cuckoo.core.data.task import Task
 
                 stmt = select(func.count(func.distinct(Task.sample_id))).where(Task.sample_id.isnot(None))
-                return self.session.execute(default_sql_task_query_filter(stmt, viewer)).scalar() or 0
+                with _in_session_tx(self.session):
+                    return self.session.execute(default_sql_task_query_filter(stmt, viewer)).scalar() or 0
 
             _wrapped_count_samples._cape_tenancy_wrapped = True  # type: ignore[attr-defined]
             _record_attr_patch(samples_cls, "count_samples", orig_count_samples)
@@ -1053,44 +1067,12 @@ def wrap_submission_and_web_utils(
                 if hours and int(hours) > 0:
                     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
                     stmt = stmt.where(Task.added_on >= now_utc - timedelta(hours=int(hours)))
-                return self.session.scalars(default_sql_task_query_filter(stmt, viewer)).first() is not None
+                with _in_session_tx(self.session):
+                    return self.session.scalars(default_sql_task_query_filter(stmt, viewer)).first() is not None
 
             _wrapped_check_uniq._cape_tenancy_wrapped = True  # type: ignore[attr-defined]
             _record_attr_patch(samples_cls, "check_file_uniq", orig_check_uniq)
             setattr(samples_cls, "check_file_uniq", _wrapped_check_uniq)
-
-        orig_view_sample = getattr(samples_cls, "view_sample", None)
-        if orig_view_sample is not None and not getattr(orig_view_sample, "_cape_tenancy_wrapped", False):
-
-            @functools.wraps(orig_view_sample)
-            def _wrapped_view_sample(self: Any, sample_id: Any, *a: Any, _orig=orig_view_sample, **kw: Any):
-                state = _refetch_state_ctx.get()
-                if state is not None:
-                    state["db"] = self
-                    by_sample = state.get("tasks_by_sample")
-                    if by_sample is None:
-                        by_sample = {}
-                        try:
-                            from sqlalchemy import select
-
-                            from lib.cuckoo.core.data.task import TASK_BANNED, Task
-
-                            rows = self.session.scalars(select(Task).where(Task.status == TASK_BANNED)).all()
-                            for t in rows:
-                                sid = getattr(t, "sample_id", None)
-                                tid = getattr(t, "id", None)
-                                if sid is not None and tid is not None:
-                                    by_sample.setdefault(sid, []).append(tid)
-                        except Exception:
-                            pass
-                        state["tasks_by_sample"] = by_sample
-                    q_list = by_sample.get(sample_id) or []
-                    state["current_tid"] = q_list.pop(0) if q_list else None
-                return _orig(self, sample_id, *a, **kw)
-
-            _wrapped_view_sample._cape_tenancy_wrapped = True  # type: ignore[attr-defined]
-            _record_attr_patch(samples_cls, "view_sample", orig_view_sample)
-            setattr(samples_cls, "view_sample", _wrapped_view_sample)
 
     custom_machines = machines_cls is not None
     if machines_cls is None:
@@ -1162,25 +1144,40 @@ def wrap_submission_and_web_utils(
                 res = _orig(task_id, *args, **kwargs)
                 if isinstance(res, dict) and not res.get("error"):
                     rtid = res.get("rtid")
-                    if rtid is not None and str(rtid) != str(task_id):
+                    tids_to_check: List[Any] = []
+                    if task_id is not None:
+                        tids_to_check.append(task_id)
+                    if rtid and str(rtid) != str(task_id):
+                        tids_to_check.append(rtid)
+                    if tids_to_check:
                         viewer = get_current_viewer()
                         if viewer is not None and not viewer.see_all:
                             from lib.cuckoo.core.data.task import Task
                             from lib.cuckoo.core.database import Database
                             from lib.tenancy.policy import can_read
 
+                            parsed_tids: List[int] = []
+                            for raw_tid in tids_to_check:
+                                try:
+                                    tid_int = int(raw_tid)
+                                except (TypeError, ValueError):
+                                    return {"error": True, "error_value": "Task does not exist"}
+                                if tid_int not in parsed_tids:
+                                    parsed_tids.append(tid_int)
+
                             db_inst = Database()
                             ensure_acl_schema_once(db_inst.engine)
-                            with db_inst.session.begin():
-                                t_obj = res.get("task")
-                                if t_obj is None:
-                                    try:
-                                        t_obj = db_inst.session.get(Task, int(rtid))
-                                    except Exception:
-                                        t_obj = None
-                                fb_uid = getattr(t_obj, "user_id", None) if t_obj is not None else None
-                                scope = resolve_task_scope(db_inst.session, int(rtid), fallback_user_id=fb_uid)
-                            if not can_read(viewer, scope):
+                            try:
+                                with db_inst.session.begin():
+                                    for tid_int in parsed_tids:
+                                        t_obj = res.get("task")
+                                        if t_obj is None or str(getattr(t_obj, "id", "")) != str(tid_int):
+                                            t_obj = db_inst.session.get(Task, tid_int)
+                                        fb_uid = getattr(t_obj, "user_id", None) if t_obj is not None else None
+                                        scope = resolve_task_scope(db_inst.session, tid_int, fallback_user_id=fb_uid)
+                                        if not can_read(viewer, scope):
+                                            return {"error": True, "error_value": "Task does not exist"}
+                            except Exception:
                                 return {"error": True, "error_value": "Task does not exist"}
                 return res
 
@@ -1365,68 +1362,22 @@ def wrap_submission_and_web_utils(
     try:
         from lib.cuckoo.common import gcp as gcp_mod
 
-        def _ensure_submit_file_wrapper(target_mod: Any) -> None:
-            if target_mod is None:
-                return
-            orig_sf = getattr(target_mod, "submit_file", None)
-            if not callable(orig_sf) or getattr(orig_sf, "_cape_refetch_wrapped", False):
-                return
-
-            @functools.wraps(orig_sf)
-            def _ctx_scoped_submit(*sa: Any, _osf=orig_sf, **skw: Any):
-                state = _refetch_state_ctx.get()
-                if state is not None:
-                    tid = state.get("current_tid")
-                    db_obj = skw.get("db") or (sa[0] if sa else None) or state.get("db")
-                    if tid is not None and db_obj is not None:
-                        with inherit_task_scope(db_obj, tid):
-                            return _osf(*sa, **skw)
-                return _osf(*sa, **skw)
-
-            _ctx_scoped_submit._cape_refetch_wrapped = True  # type: ignore[attr-defined]
-            _record_attr_patch(target_mod, "submit_file", orig_sf)
-            setattr(target_mod, "submit_file", _ctx_scoped_submit)
-            _rebind_from_imports("submit_file", {id(orig_sf): _ctx_scoped_submit})
-
-        try:
-            import utils.submit as submit_mod  # type: ignore[import-not-found]
-        except Exception:
-            submit_mod = sys.modules.get("utils.submit")
-        _ensure_submit_file_wrapper(submit_mod)
-        _ensure_submit_file_wrapper(gcp_mod)
-
         orig_refetch = getattr(gcp_mod, "gcs_refetch_banned", None)
         if orig_refetch is not None and not getattr(orig_refetch, "_cape_tenancy_wrapped", False):
 
             @functools.wraps(orig_refetch)
-            def _wrapped_refetch(*a: Any, _orig=orig_refetch, _gmod=gcp_mod, **kw: Any):
-                try:
-                    import utils.submit as cur_submit_mod  # type: ignore[import-not-found]
-                except Exception:
-                    cur_submit_mod = sys.modules.get("utils.submit")
-                _ensure_submit_file_wrapper(cur_submit_mod)
-                _ensure_submit_file_wrapper(_gmod)
+            def _wrapped_refetch(*a: Any, _orig=orig_refetch, **kw: Any):
+                from lib.cuckoo.common import hooks as core_hooks
 
-                g_db = getattr(_gmod, "db", None)
-                orig_list = getattr(g_db, "list_tasks", None) if g_db is not None else None
-                if callable(orig_list) and not getattr(orig_list, "_cape_refetch_wrapped", False):
-
-                    def _ctx_tracking_list(*la: Any, _ol=orig_list, **lkw: Any):
-                        for item in _ol(*la, **lkw):
-                            st = _refetch_state_ctx.get()
-                            if st is not None:
-                                st["current_tid"] = item.get("id") if isinstance(item, dict) else getattr(item, "id", None)
-                            yield item
-
-                    _ctx_tracking_list._cape_refetch_wrapped = True  # type: ignore[attr-defined]
-                    _record_attr_patch(g_db, "list_tasks", orig_list)
-                    setattr(g_db, "list_tasks", _ctx_tracking_list)
-
-                tok = _refetch_state_ctx.set({"db": g_db, "tasks_by_sample": None, "current_tid": None})
+                added = False
+                if inherit_task_scope not in core_hooks._task_copy_scope_hooks:
+                    core_hooks.register_task_copy_scope_hook(inherit_task_scope)
+                    added = True
                 try:
                     return _orig(*a, **kw)
                 finally:
-                    _refetch_state_ctx.reset(tok)
+                    if added and inherit_task_scope in core_hooks._task_copy_scope_hooks:
+                        core_hooks._task_copy_scope_hooks.remove(inherit_task_scope)
 
             _wrapped_refetch._cape_tenancy_wrapped = True  # type: ignore[attr-defined]
             _record_attr_patch(gcp_mod, "gcs_refetch_banned", orig_refetch)
@@ -1679,6 +1630,16 @@ def default_report_stamp_hook(results: Dict[str, Any], **context: Any) -> None:
                 pass
             _resync_local_acl_stamp(results, main_task_id)
         return
+    if stage == "post_reporting":
+        try:
+            from lib.tenancy.storage.config import object_storage_config
+            from lib.tenancy.storage.reporting import upload_analysis_artifacts
+
+            if object_storage_config().enabled:
+                upload_analysis_artifacts(results, task=task if isinstance(task, dict) else None)
+        except Exception:
+            log.exception("tenancy: failed to upload analysis artifacts at stage=%s", stage)
+        return
 
     if stage == "mongodb":
         _ensure_tenancy_indexes()
@@ -1691,7 +1652,7 @@ def default_report_stamp_hook(results: Dict[str, Any], **context: Any) -> None:
         except (TypeError, ValueError):
             pass
 
-    if stage != "acl_probe":
+    if stage not in ("acl_probe", "process"):
         try:
             from lib.tenancy.storage.config import object_storage_config
             from lib.tenancy.storage.reporting import upload_analysis_artifacts
@@ -1699,7 +1660,7 @@ def default_report_stamp_hook(results: Dict[str, Any], **context: Any) -> None:
             if object_storage_config().enabled:
                 upload_analysis_artifacts(results, task=task if isinstance(task, dict) else None)
         except Exception:
-            pass
+            log.exception("tenancy: failed to upload analysis artifacts at stage=%s", stage)
 
     info = results.get("info")
     if not isinstance(info, dict):
@@ -1869,4 +1830,6 @@ def register_core_hooks() -> bool:
         core_hooks.register_login_groups_hook(_reconcile_login_groups)
     if hasattr(core_hooks, "register_report_retrieved_hook"):
         core_hooks.register_report_retrieved_hook(_resync_retrieved_report)
+    if hasattr(core_hooks, "register_task_copy_scope_hook"):
+        core_hooks.register_task_copy_scope_hook(inherit_task_scope)
     return True

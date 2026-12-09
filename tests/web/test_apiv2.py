@@ -359,6 +359,86 @@ class TestYaraUploaderSanitization(SimpleTestCase):
             saved = (tmp_path / "data" / "yara" / "CAPE" / "AuthFamily.yar").read_text(encoding="utf-8")
             assert "analyst" in saved
 
+    def test_yara_uploader_prefers_yara_x_and_falls_back_to_yara(self):
+        class _FakeCompileError(Exception):
+            pass
+
+        compiled_sources = []
+
+        class _FakeCompiler:
+            def __init__(self, relaxed_re_syntax=False):
+                self.relaxed_re_syntax = relaxed_re_syntax
+                self.globals = {}
+
+            def define_global(self, key, val):
+                self.globals[key] = val
+
+            def add_source(self, src):
+                if "BROKEN" in src:
+                    raise _FakeCompileError("unexpected token")
+                compiled_sources.append(src)
+
+            def build(self):
+                return object()
+
+        fake_yara_x = SimpleNamespace(Compiler=_FakeCompiler, CompileError=_FakeCompileError)
+        fake_plyara = self._build_fake_plyara(
+            [{"rule_name": "test_x_rule", "metadata": [{"family": "YaraXFamily"}]}]
+        )
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            with (
+                patch("apiv2.views.HAVE_YARA_X", True),
+                patch("apiv2.views.yara_x", fake_yara_x),
+                patch("apiv2.views.HAVE_YARA", False),
+                patch("apiv2.views.yara", None),
+                patch("apiv2.views.HAVE_PLYARA", True),
+                patch("apiv2.views.plyara", fake_plyara, create=True),
+                patch.dict("apiv2.views.apiconf.yara_uploader", {"enabled": True, "auth_only": False}),
+                patch("apiv2.views.CUCKOO_ROOT", str(tmp_path)),
+                patch("apiv2.views.DIST_ENABLED", False),
+            ):
+                bad_resp = self._post_rule("rule BROKEN {")
+                assert bad_resp.status_code == 400
+                assert "YARA Syntax Error" in bad_resp.json()["message"]
+
+                ok_resp = self._post_rule('rule test_x_rule { condition: filename == "a" }')
+                assert ok_resp.status_code == 200
+                assert len(compiled_sources) == 1
+
+            # Fallback to legacy yara when yara-x is unavailable.
+            legacy_calls = []
+
+            class _FakeYaraSyntaxError(Exception):
+                pass
+
+            class _FakeYaraError(Exception):
+                pass
+
+            fake_yara = SimpleNamespace(
+                SyntaxError=_FakeYaraSyntaxError,
+                Error=_FakeYaraError,
+                compile=lambda source, externals=None: legacy_calls.append((source, externals)),
+            )
+            with (
+                patch("apiv2.views.HAVE_YARA_X", False),
+                patch("apiv2.views.yara_x", None),
+                patch("apiv2.views.HAVE_YARA", True),
+                patch("apiv2.views.yara", fake_yara),
+                patch("apiv2.views.HAVE_PLYARA", True),
+                patch("apiv2.views.plyara", fake_plyara, create=True),
+                patch.dict("apiv2.views.apiconf.yara_uploader", {"enabled": True, "auth_only": False}),
+                patch("apiv2.views.CUCKOO_ROOT", str(tmp_path)),
+                patch("apiv2.views.DIST_ENABLED", False),
+            ):
+                fallback_resp = self._post_rule('rule test_x_rule { condition: true }')
+                assert fallback_resp.status_code == 200
+                assert len(legacy_calls) == 1
+                assert legacy_calls[0][1] == {"filename": ""}
+
 
 @pytest.mark.usefixtures("db", "tmp_cuckoo_root")
 class TestTasksIocs(SimpleTestCase):
@@ -621,6 +701,42 @@ class TestBulkReportsDownload(SimpleTestCase):
                 ctx_all = analysis_views.index(anon_req)
                 assert ctx_all["config"]["bulk_download"] is True
                 assert ctx_all["config"]["bulk_max_reports"] == 5
+
+    def test_bulk_reports_preserves_session_user_for_per_user_report_permission(self):
+        from django.test import RequestFactory
+        from rest_framework.authentication import SessionAuthentication
+        import apiv2.views as apiv2_views
+
+        assert SessionAuthentication in apiv2_views.tasks_reports_bulk.cls.authentication_classes
+
+        rf = RequestFactory()
+        permitted_user = SimpleNamespace(
+            is_authenticated=True, is_active=True, userprofile=SimpleNamespace(reports=True)
+        )
+        denied_user = SimpleNamespace(
+            is_authenticated=True, is_active=True, userprofile=SimpleNamespace(reports=False)
+        )
+
+        with (
+            patch.dict("apiv2.views.apiconf.taskreport", {"enabled": True, "bulk_download": True}),
+            patch("apiv2.views.settings.ALLOW_DL_REPORTS_TO_ALL", False),
+        ):
+            # Session-authenticated user with userprofile.reports=True must NOT be clobbered to AnonymousUser
+            req_ok = rf.get("/apiv2/tasks/get/reports/bulk/")
+            req_ok.user = permitted_user
+            resp = apiv2_views.tasks_reports_bulk(req_ok)
+            assert resp.status_code == 200
+            assert resp.data == {"error": True, "error_value": "No Task IDs or range specified"}
+
+            from django.http import HttpResponse
+
+            req_denied = rf.get("/apiv2/tasks/get/reports/bulk/")
+            req_denied.user = denied_user
+            with patch("apiv2.views.render", side_effect=lambda _req, tpl, ctx: HttpResponse(f"{tpl}:{ctx['error']}")):
+                resp_denied = apiv2_views.tasks_reports_bulk(req_denied)
+            assert resp_denied.status_code == 200
+            assert "error.html:" in resp_denied.content.decode()
+            assert "permissions to download reports" in resp_denied.content.decode()
 
 
 @pytest.mark.usefixtures("db", "tmp_cuckoo_root")

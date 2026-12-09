@@ -43,7 +43,6 @@ from lib.common.constants import (
     TERMINATE_EVENT,
 )
 from lib.common.defines import (
-    ADVAPI32,
     EVENT_MODIFY_STATE,
     KERNEL32,
     MAX_PATH,
@@ -58,14 +57,6 @@ from lib.common.errors import format_ntstatus
 KERNEL32.OpenProcess.restype = c_void_p
 KERNEL32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 KERNEL32.CreateMutexW.restype = c_void_p
-ADVAPI32.OpenSCManagerA.restype = c_void_p
-ADVAPI32.OpenSCManagerA.argtypes = [wintypes.LPCSTR, wintypes.LPCSTR, wintypes.DWORD]
-ADVAPI32.OpenServiceW.restype = c_void_p
-ADVAPI32.OpenServiceW.argtypes = [c_void_p, wintypes.LPCWSTR, wintypes.DWORD]
-ADVAPI32.QueryServiceStatusEx.argtypes = [c_void_p, c_int, c_void_p, wintypes.DWORD, c_void_p]
-ADVAPI32.QueryServiceStatusEx.restype = wintypes.BOOL
-ADVAPI32.CloseServiceHandle.argtypes = [c_void_p]
-ADVAPI32.CloseServiceHandle.restype = wintypes.BOOL
 USER32.GetShellWindow.restype = c_void_p
 USER32.GetWindowThreadProcessId.argtypes = [c_void_p, c_void_p]
 USER32.GetWindowThreadProcessId.restype = wintypes.DWORD

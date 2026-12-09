@@ -12,6 +12,7 @@ from django.conf import settings
 
 from lib.cuckoo.common.hooks import run_login_groups_hooks
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.dispatch import receiver
 from django.shortcuts import render
 from django.utils.translation import gettext as _
@@ -393,29 +394,30 @@ class MySocialAccountAdapter(DefaultSocialAccountAdapter):
         domains), a short suffix from the IdP subject claim — or the user's pk
         if no subject is present — is appended to guarantee uniqueness.
         """
-        user = super().save_user(request, sociallogin, form)
-        extra = _claims(sociallogin.account.extra_data or {})
+        with transaction.atomic():
+            user = super().save_user(request, sociallogin, form)
+            extra = _claims(sociallogin.account.extra_data or {})
 
-        # ── username (provisioning only — kept stable across later logins) ──
-        identifier = (
-            extra.get("email")
-            or extra.get("preferred_username")
-            or extra.get("sub")
-            or user.username
-            or ""
-        )
-        if identifier:
-            base = (identifier.split("@")[0] if "@" in identifier else identifier)[:150]
-            if User.objects.filter(username=base).exclude(pk=user.pk).exists():
-                # Reserve room for the suffix so truncation can't drop the bit
-                # that makes the name unique (and can't exceed the 150 limit).
-                suffix = "_" + ((extra.get("sub") or "")[:8] or str(user.pk))
-                base = base[: 150 - len(suffix)] + suffix
-            user.username = base
+            # ── username (provisioning only — kept stable across later logins) ──
+            identifier = (
+                extra.get("email")
+                or extra.get("preferred_username")
+                or extra.get("sub")
+                or user.username
+                or ""
+            )
+            if identifier:
+                base = (identifier.split("@")[0] if "@" in identifier else identifier)[:150]
+                if User.objects.filter(username=base).exclude(pk=user.pk).exists():
+                    # Reserve room for the suffix so truncation can't drop the bit
+                    # that makes the name unique (and can't exceed the 150 limit).
+                    suffix = "_" + ((extra.get("sub") or "")[:8] or str(user.pk))
+                    base = base[: 150 - len(suffix)] + suffix
+                user.username = base
 
-        _apply_idp_roles_and_email(user, extra)
-        user.save()
-        return user
+            _apply_idp_roles_and_email(user, extra)
+            user.save()
+            return user
 
 
 @receiver(user_logged_in)

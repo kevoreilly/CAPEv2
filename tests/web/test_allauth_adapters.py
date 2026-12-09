@@ -65,6 +65,7 @@ def test_social_save_user_is_atomic_on_provisioning_failures(tmp_path):
         from allauth.account.models import EmailAddress
         from allauth.socialaccount.models import SocialAccount, SocialLogin
         from django.contrib.auth.models import User
+        from django.contrib.sessions.middleware import SessionMiddleware
         from django.db import IntegrityError
         from django.test import RequestFactory
         from users.models import UserProfile
@@ -82,6 +83,8 @@ def test_social_save_user_is_atomic_on_provisioning_failures(tmp_path):
 
         adapter = MySocialAccountAdapter()
         request = RequestFactory().get("/accounts/google/login/callback/")
+        SessionMiddleware(lambda r: None).process_request(request)
+        request.session.save()
 
         # Happy path provisions User, UserProfile, SocialAccount, and EmailAddress.
         user = adapter.save_user(request, build_login("alice@example.com", "sub-11111111"))

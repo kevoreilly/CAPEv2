@@ -37,6 +37,8 @@ from lib.common.constants import (
     LOGSERVER_PREFIX,
     OPT_CURDIR,
     OPT_EXECUTIONDIR,
+    OPT_FREE,
+    OPT_KERNEL_ANALYSIS,
     PATHS,
     PIPE,
     SHUTDOWN_MUTEX,
@@ -1397,6 +1399,86 @@ class CommandPipeHandler:
             self.analyzer.DCOMLAUNCH_PID = int(dcom_pid)
             self._inject_service_pid(dcom_pid)
 
+    def _ensure_msiserver_monitored(self, exclude_pid=None):
+        """Ensure Windows Installer (msiserver) is running and injected without tracking it.
+
+        Unlike one-shot service hooks, msiserver is demand-started and can idle-stop
+        and restart under a new PID, so this checks the live service PID each time.
+        """
+        if (
+            ANALYSIS_TIMED_OUT
+            or is_option_enabled(self.analyzer.options, OPT_FREE)
+            or is_option_enabled(self.analyzer.options, OPT_KERNEL_ANALYSIS)
+        ):
+            return False
+
+        with self.analyzer.service_lock:
+            try:
+                msiserver_pid = pid_from_service_name("msiserver")
+            except Exception as e:
+                log.warning("Failed to query PID for msiserver service: %s", e)
+                return False
+
+            if not msiserver_pid:
+                call_kwargs = {}
+                startupinfo_cls = getattr(subprocess, "STARTUPINFO", None)
+                if startupinfo_cls is not None:
+                    si = startupinfo_cls()
+                    # STARTF_USESHOWWINDOW / SW_HIDE
+                    si.dwFlags = 1
+                    si.wShowWindow = 0
+                    call_kwargs["startupinfo"] = si
+                try:
+                    subprocess.run(
+                        ["net", "start", "msiserver"],
+                        capture_output=True,
+                        text=True,
+                        errors="replace",
+                        timeout=30,
+                        **call_kwargs,
+                    )
+                except (OSError, subprocess.SubprocessError) as e:
+                    log.warning("Failed to start msiserver service: %s", e)
+                try:
+                    msiserver_pid = pid_from_service_name("msiserver")
+                except Exception as e:
+                    log.warning("Failed to query PID for msiserver service: %s", e)
+                    return False
+
+            if not msiserver_pid:
+                return False
+
+            pid_int = int(msiserver_pid)
+            if exclude_pid is not None and pid_int == int(exclude_pid):
+                return False
+            with self.analyzer.process_lock:
+                if self.analyzer.process_list.has_pid(pid_int):
+                    return False
+
+        injected = False
+        with self.analyzer.pid_inject_lock(pid_int):
+            with self.analyzer.process_lock:
+                if self.analyzer.process_list.has_pid(pid_int):
+                    return False
+            servproc = Process(options=self.analyzer.options, config=self.analyzer.config, pid=pid_int)
+            try:
+                filepath = servproc.get_filepath()
+                if servproc.inject(interest=filepath, nosleepskip=True, count_process=False):
+                    self.analyzer._register_package_critical_pids([pid_int])
+                    self.analyzer.LASTINJECT_TIME = timeit.default_timer()
+                    log.info("Injected into msiserver process with pid %d", pid_int)
+                    injected = True
+                else:
+                    log.warning("Failed to inject into msiserver process with pid %d", pid_int)
+            except Exception as e:
+                log.warning("Failed to monitor msiserver process with pid %d: %s", pid_int, e)
+            finally:
+                servproc.close()
+
+        if injected:
+            KERNEL32.Sleep(500)
+        return injected
+
     def _handle_shell(self, data):
         explorer_pid = get_explorer_pid()
         if explorer_pid:
@@ -1488,6 +1570,8 @@ class CommandPipeHandler:
             else:
                 log.warning("Skipping sc config for invalid service name: %r", servname)
             log.info('Announced starting service "%s"', servname)
+            if servname_str.strip().lower() == "msiserver":
+                self._ensure_msiserver_monitored()
             services_pid = None
             with self.analyzer.service_lock:
                 if not self.analyzer.MONITORED_SERVICES:
@@ -1603,6 +1687,8 @@ class CommandPipeHandler:
                         # Add the new process ID to the list of monitored processes.
                         self.analyzer.process_list.add_pid(process_id)
 
+                    if isinstance(filename, str) and filename.lower() == "msiexec.exe":
+                        self._ensure_msiserver_monitored(exclude_pid=process_id)
                     proc.inject(interest=filepath, nosleepskip=True)
                     self.analyzer.LASTINJECT_TIME = timeit.default_timer()
                     log.info("Injected into process with pid %s and name %s", proc.pid, filename)
@@ -1669,6 +1755,8 @@ class CommandPipeHandler:
                                     return
                                 if process_id not in INJECT_LIST:
                                     INJECT_LIST.append(process_id)
+                            if isinstance(filename, str) and filename.lower() == "msiexec.exe":
+                                self._ensure_msiserver_monitored(exclude_pid=process_id)
                             _ = proc.inject(interest)
                             self.analyzer.LASTINJECT_TIME = timeit.default_timer()
                             if not already_pending:

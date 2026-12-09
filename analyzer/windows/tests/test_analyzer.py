@@ -1061,6 +1061,118 @@ class TestAnalyzerMonitoring(unittest.TestCase):
         self.assertEqual(mock_k32.SetEvent.call_count, 2)
         ana.files.dump_files.assert_called_once()
 
+    @patch("analyzer.KERNEL32")
+    @patch("analyzer.subprocess.run")
+    @patch("analyzer.pid_from_service_name")
+    @patch("analyzer.Process")
+    def test_handle_process_msiexec_ensures_msiserver_monitored(self, mock_process, mock_pid, mock_run, mock_k32):
+        ana = self.analyzer
+        ana.config = MagicMock(category="file", target="C:\\Temp\\dropper.exe")
+        ana.files = MagicMock(files={})
+        ana.files.is_protected_filename.return_value = False
+        mock_pid.side_effect = [0, 2416]
+        mock_run.return_value = MagicMock(returncode=0, stderr="")
+
+        child_proc = MagicMock()
+        child_proc.get_filepath.return_value = r"C:\Windows\System32\msiexec.exe"
+        child_proc.is_64bit.return_value = True
+        child_proc.inject.return_value = True
+
+        svc_proc = MagicMock()
+        svc_proc.get_filepath.return_value = r"C:\Windows\System32\msiexec.exe"
+        svc_proc.inject.return_value = True
+
+        def make_proc(*_args, **kwargs):
+            return svc_proc if kwargs.get("pid") == 2416 else child_proc
+
+        mock_process.side_effect = make_proc
+
+        self.pipe_handler._handle_process(data=b"3100,4100")
+
+        mock_run.assert_called_once()
+        self.assertEqual(mock_run.call_args[0][0], ["net", "start", "msiserver"])
+        svc_proc.inject.assert_called_once_with(
+            interest=r"C:\Windows\System32\msiexec.exe",
+            nosleepskip=True,
+            count_process=False,
+        )
+        svc_proc.close.assert_called_once()
+        child_proc.inject.assert_called_once_with(r"C:\Windows\System32\msiexec.exe")
+        self.assertIn(2416, ana.CRITICAL_PROCESS_LIST)
+        self.assertIn(2416, ana.process_list.pids_notrack)
+        self.assertNotIn(2416, ana.process_list.pids)
+        mock_k32.Sleep.assert_called_once_with(500)
+
+    @patch("analyzer.KERNEL32")
+    @patch("analyzer.subprocess.run")
+    @patch("analyzer.pid_from_service_name")
+    @patch("analyzer.Process")
+    def test_ensure_msiserver_monitored_handles_restart_new_pid_and_dedup(
+        self, mock_process, mock_pid, mock_run, mock_k32
+    ):
+        ana = self.analyzer
+        ana.config = MagicMock()
+        svc_proc = MagicMock()
+        svc_proc.get_filepath.return_value = r"C:\Windows\System32\msiexec.exe"
+        svc_proc.inject.return_value = True
+        mock_process.return_value = svc_proc
+
+        # Already running under 2416: injects once without shelling out to net start.
+        mock_pid.return_value = 2416
+        self.assertTrue(self.pipe_handler._ensure_msiserver_monitored())
+        self.assertFalse(self.pipe_handler._ensure_msiserver_monitored())
+        mock_run.assert_not_called()
+        self.assertEqual(svc_proc.inject.call_count, 1)
+
+        # Service idle-stopped and restarted under new PID 2888: injects new PID.
+        mock_pid.return_value = 2888
+        self.assertTrue(self.pipe_handler._ensure_msiserver_monitored())
+        self.assertEqual(svc_proc.inject.call_count, 2)
+        self.assertEqual(ana.CRITICAL_PROCESS_LIST, [2416, 2888])
+        self.assertEqual(ana.process_list.pids_notrack, [2416, 2888])
+        self.assertEqual(mock_k32.Sleep.call_count, 2)
+
+    @patch("analyzer.pid_from_service_name", return_value=2416)
+    @patch("analyzer.Process")
+    def test_ensure_msiserver_monitored_skips_exclude_pid_and_disabled_modes(self, mock_process, _mock_pid):
+        ana = self.analyzer
+        self.assertFalse(self.pipe_handler._ensure_msiserver_monitored(exclude_pid=2416))
+
+        ana.options = {"free": "1"}
+        self.assertFalse(self.pipe_handler._ensure_msiserver_monitored())
+
+        ana.options = {"kernel_analysis": "yes"}
+        self.assertFalse(self.pipe_handler._ensure_msiserver_monitored())
+        mock_process.assert_not_called()
+
+    @patch("analyzer.Process")
+    def test_handle_service_msiserver_triggers_dynamic_monitoring(self, _mock_process):
+        ana = self.analyzer
+        ana.MONITORED_SERVICES = True
+        with patch.object(self.pipe_handler, "_ensure_msiserver_monitored") as mock_ensure:
+            self.pipe_handler._handle_service(b"msiserver")
+            mock_ensure.assert_called_once_with()
+
+            mock_ensure.reset_mock()
+            self.pipe_handler._handle_service(b"Spooler")
+            mock_ensure.assert_not_called()
+
+    @patch("analyzer.Process")
+    def test_inject_process_msiexec_triggers_msiserver_monitoring(self, mock_process):
+        ana = self.analyzer
+        ana.files = MagicMock()
+        ana.files.is_protected_filename.return_value = False
+        proc = MagicMock()
+        proc.pid = 3200
+        proc.get_filepath.return_value = r"C:\Windows\SysWOW64\msiexec.exe"
+        mock_process.return_value = proc
+
+        with patch.object(self.pipe_handler, "_ensure_msiserver_monitored") as mock_ensure:
+            self.pipe_handler._inject_process(process_id=3200, thread_id=4200, mode=0)
+
+        mock_ensure.assert_called_once_with(exclude_pid=3200)
+        proc.inject.assert_called_once_with(interest=r"C:\Windows\SysWOW64\msiexec.exe", nosleepskip=True)
+
     @patch("analyzer.Process")
     def test_inject_process(self, mock_process):
         random_pid = random.randint(1, 99999999)

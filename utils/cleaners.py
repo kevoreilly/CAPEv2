@@ -8,8 +8,14 @@ import sys
 CUCKOO_ROOT = os.path.join(os.path.abspath(os.path.dirname(__file__)), "..")
 sys.path.append(CUCKOO_ROOT)
 
-from lib.cuckoo.common.cleaners_utils import execute_cleanup
-from lib.cuckoo.core.database import init_database
+
+def _ensure_not_root() -> None:
+    """Refuse running cleaners as root unless explicitly overridden via CAPE_AS_ROOT=1."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and os.getenv("CAPE_AS_ROOT", "0") != "1":
+        sys.exit(
+            "Root is not allowed. Running cleaners as root breaks permissions on log/, storage/, and db/ "
+            "(run as the cape user, e.g. `sudo -Hu cape ...`, or set CAPE_AS_ROOT=1 to override)."
+        )
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -18,7 +24,10 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--clean",
-        help="Remove all tasks, samples, logs, and storage, and recreate the empty database schema (restart CAPE services afterward)",
+        help=(
+            "Remove all tasks, samples, logs, and storage, and recreate the empty database schema "
+            "(stop CAPE services first, run as the cape user, then start services afterward)"
+        ),
         action="store_true",
         required=False,
     )
@@ -123,5 +132,10 @@ if __name__ == "__main__":
     )
 
     args = parser.parse_args()
+    _ensure_not_root()
+
+    from lib.cuckoo.common.cleaners_utils import execute_cleanup
+    from lib.cuckoo.core.database import init_database
+
     init_database()
     execute_cleanup(vars(args))

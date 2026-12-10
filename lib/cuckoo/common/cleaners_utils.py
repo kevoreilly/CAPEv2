@@ -11,6 +11,11 @@ from datetime import datetime, timedelta, timezone
 from multiprocessing.pool import ThreadPool
 from typing import Callable, Optional, Union
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
 from sqlalchemy import delete, inspect, select
 
 from lib.cuckoo.common.config import Config, _BaseConfig
@@ -776,6 +781,56 @@ def dist_delete_data(data, dist_session_maker):
         db.session.remove()
 
 
+def _warn_if_cape_running() -> bool:
+    """Warn if cape.service appears to hold log/cuckoo.lock while --clean runs."""
+    if fcntl is None:
+        return False
+
+    lock_path = os.path.join(CUCKOO_ROOT, "log", "cuckoo.lock")
+    if not path_exists(lock_path):
+        return False
+
+    raw_fd = None
+    lock_file = None
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        raw_fd = os.open(lock_path, flags)
+        lock_file = os.fdopen(raw_fd, "r", encoding="utf-8", errors="replace")
+        raw_fd = None
+    except OSError:
+        if raw_fd is not None:
+            with suppress(OSError):
+                os.close(raw_fd)
+        return False
+
+    try:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            holder_pid = ""
+            with suppress(OSError):
+                lock_file.seek(0)
+                holder_pid = lock_file.read(32).strip()
+            pid_info = f" (PID {holder_pid})" if holder_pid.isdigit() else ""
+            log.warning(
+                "CAPE appears to be running%s (lock held on %s). Running --clean while CAPE services are active "
+                "can trigger PostgreSQL enum OID errors (cache lookup failed for type) and leave the machines table "
+                "empty until services are restarted. Stop cape, cape-processor, cape-web, and guac-web before --clean.",
+                pid_info,
+                lock_path,
+            )
+            return True
+        except OSError:
+            return False
+        else:
+            with suppress(OSError):
+                fcntl.flock(lock_file, fcntl.LOCK_UN)
+            return False
+    finally:
+        with suppress(OSError):
+            lock_file.close()
+
+
 def cuckoo_clean():
     """Clean up cuckoo setup.
     It deletes logs, all stored data from file system and configured databases (SQL
@@ -784,6 +839,8 @@ def cuckoo_clean():
     # Init logging.
     # This need to init a console logger handler, because the standard
     # logger (init_logging()) logs to a file which will be deleted.
+    _warn_if_cape_running()
+
     has_task_acl = False
     try:
         has_task_acl = "task_acl" in inspect(db.engine).get_table_names()
@@ -862,7 +919,7 @@ def cuckoo_clean():
         ensure_acl_schema(db.engine)
 
     log.info(
-        "Cleanup complete. Restart CAPE services (e.g. `sudo systemctl restart cape cape-processor cape-web guac-web`) "
+        "Cleanup complete. Start (or restart) CAPE services (e.g. `sudo systemctl start cape cape-processor cape-web guac-web`) "
         "to repopulate the machines table and reopen log/database handles."
     )
 

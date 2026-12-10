@@ -1186,6 +1186,26 @@ def test_detect_it_easy_info_and_trid_info_timeout_expired(monkeypatch, caplog):
     assert any("TrID: timed out after 15s" in r.message for r in caplog.records)
 
 
+def test_trid_info_runs_with_c_locale(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(file_extra_info, "trid_binary", "/tmp/fake_trid", raising=False)
+    monkeypatch.setattr(file_extra_info, "definitions", "/tmp/fake.trd", raising=False)
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
+    seen = {}
+
+    def fake_check_output(cmd, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return "\n" * 6 + "100.0% (.EXE) Win64 Executable (generic)\n"
+
+    monkeypatch.setattr(subprocess, "check_output", fake_check_output)
+
+    assert file_extra_info.trid_info("/tmp/sample.bin") == ["100.0% (.EXE) Win64 Executable (generic)"]
+    assert seen["env"]["LC_ALL"] == "C"
+    assert seen["env"]["LANG"] == "en_US.UTF-8"
+
+
 def test_shared_extractor_pool_recovery_preserves_task_budgets_and_cache(tmp_path, monkeypatch):
     from concurrent.futures.process import BrokenProcessPool
     from lib.cuckoo.common import process_timeout

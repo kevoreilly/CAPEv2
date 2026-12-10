@@ -430,12 +430,15 @@ def detect_it_easy_info(file_path: str):
 def trid_info(file_path: dict):
     trid_timeout = int(processing_conf.trid.get("timeout", 30) or 0) or None
     try:
+        # TrID is statically linked against an old glibc that aborts on the host's locale files,
+        # and every locales update rebuilds them. The C locale is built in and loads no files.
         output = subprocess.check_output(
             [trid_binary, f"-d:{definitions}", file_path],
             stderr=subprocess.STDOUT,
             text=True,
             errors="replace",
             timeout=trid_timeout,
+            env={**os.environ, "LC_ALL": "C"},
         )
         return output.split("\n")[6:-1]
     except subprocess.TimeoutExpired:
@@ -445,7 +448,6 @@ def trid_info(file_path: dict):
         log.warning(
             "You need to configure your server to make TrID work properly. Run trid by hand on file as example to ensure that it works properly."
         )
-        log.warning("sudo rm -f /usr/lib/locale/locale-archive && sudo locale-gen --no-archive")
     except PermissionError:
         log.error(
             "You have permission error. FIX IT! sudo chown cape:cape /opt/CAPEv2/data/trid -R && sudo chmod a+x /opt/CAPEv2/data/trid/trid"

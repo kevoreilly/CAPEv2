@@ -586,3 +586,65 @@ def test_files_clean_before_fails_closed_when_mongodb_disconnected_or_errors(tmp
     assert not target.exists()
 
 
+def test_cleaners_cli_refuses_root_unless_overridden(monkeypatch):
+    import importlib.util
+    import os
+    from pathlib import Path
+
+    cleaners_script = Path(__file__).resolve().parent.parent / "utils" / "cleaners.py"
+    spec = importlib.util.spec_from_file_location("cape_utils_cleaners", cleaners_script)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.delenv("CAPE_AS_ROOT", raising=False)
+    with pytest.raises(SystemExit, match="Root is not allowed"):
+        mod._ensure_not_root()
+
+    monkeypatch.setenv("CAPE_AS_ROOT", "0")
+    with pytest.raises(SystemExit, match="Root is not allowed"):
+        mod._ensure_not_root()
+
+    monkeypatch.setenv("CAPE_AS_ROOT", "1")
+    mod._ensure_not_root()
+
+    monkeypatch.delenv("CAPE_AS_ROOT", raising=False)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    mod._ensure_not_root()
+
+
+def test_cuckoo_clean_warns_when_cuckoo_lock_held(db, tmp_path, monkeypatch, caplog):
+    import fcntl
+    import logging
+
+    from lib.cuckoo.core import startup
+
+    lock_path = tmp_path / "log" / "cuckoo.lock"
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_text("424242\n", encoding="utf-8")
+
+    monkeypatch.setattr(cleaners_utils, "CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(startup, "CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(cleaners_utils, "db", db)
+    monkeypatch.setattr(cleaners_utils.repconf.mongodb, "enabled", False)
+    monkeypatch.setattr(cleaners_utils.repconf.elasticsearchdb, "enabled", False)
+
+    # Unlocked lockfile produces no running-instance warning.
+    with caplog.at_level(logging.WARNING, logger=cleaners_utils.log.name):
+        assert cleaners_utils._warn_if_cape_running() is False
+    assert not any("CAPE appears to be running" in r.message for r in caplog.records)
+
+    # Active exclusive flock (simulating a running cape.service) logs a warning with PID.
+    caplog.clear()
+    with open(lock_path, "r+", encoding="utf-8") as held_lock:
+        fcntl.flock(held_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            with caplog.at_level(logging.WARNING, logger=cleaners_utils.log.name):
+                cleaners_utils.cuckoo_clean()
+        finally:
+            fcntl.flock(held_lock, fcntl.LOCK_UN)
+
+    warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("CAPE appears to be running (PID 424242)" in msg for msg in warnings)
+    assert (tmp_path / "log").is_dir()

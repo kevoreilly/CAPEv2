@@ -21,11 +21,15 @@ To sum up, this command does the following:
    storages: file system, SQL database, and MongoDB/ElasticSearch database. Use it only
    if you are sure you would clean up all the data.
 
-After executing the ``uv run --no-sync python utils/cleaners.py --clean`` utility,
-CAPE drops and recreates the empty SQL schema and directory layout. Restart CAPE
-services afterward so the ``machines`` table is repopulated and running services
-reopen recreated log and database handles::
+Stop CAPE services before running ``--clean``, execute the cleaner as the ``cape`` user
+(so recreated ``log/``, ``storage/``, and ``db/`` directories keep ``cape`` ownership and
+live connections do not hit PostgreSQL enum OID errors), and start CAPE services afterward
+so the ``machines`` table is repopulated::
 
-   $ sudo systemctl restart cape cape-processor cape-web guac-web
+   $ sudo systemctl stop cape cape-processor cape-web guac-web
+   $ sudo -Hu cape uv run --no-sync python utils/cleaners.py --clean
+   $ sudo systemctl start cape cape-processor cape-web guac-web
 
-After any other option, you don't need to restart the service.
+For routine scheduled retention that keeps active services and the ``machines`` table intact,
+use ``--delete-older-than`` (e.g. ``7d``, with ``-dm`` to also remove MongoDB data) instead of
+``--clean``. After any other option, you don't need to restart the service.

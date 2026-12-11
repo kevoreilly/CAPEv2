@@ -1126,7 +1126,6 @@ def cuckoo_clean_bson_suri_logs():
     # logger (init_logging()) logs to a file which will be deleted.
     create_structure()
     from glob import glob
-    
 
     with db.transaction():
         task_ids = [

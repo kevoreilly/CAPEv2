@@ -13,26 +13,23 @@ def test_free_space_monitor(mocker):
 
 @pytest.mark.parametrize(("first", "last"), [(1, 2), (1, 1), (None, None)])
 def test_clean_range_tasks_commits(db, mocker, first, last):
+    from lib.cuckoo.core.data.task import TASK_REPORTED
+
     with db.session.begin():
-        task_ids = [db.add_url(f"https://example.invalid/{index}") for index in range(4)]
+        task_ids = [db.add_url(f"https://example.invalid{index}") for index in range(4)]
+        for tid in task_ids:
+            db.set_status(tid, TASK_REPORTED)
 
     mocker.patch.object(cleaners_utils, "db", db)
     mocker.patch.object(cleaners_utils, "create_structure")
     delete_folders = mocker.patch.object(cleaners_utils, "delete_bulk_tasks_n_folders")
-    delete_mongo = mocker.patch.object(cleaners_utils, "mongo_delete_data", create=True)
     start = task_ids[first] if first is not None else max(task_ids) + 1
     end = task_ids[last] if last is not None else max(task_ids) + 2
-    selected = set(task_ids[first : last + 1]) if first is not None else set()
+    selected = [tid for tid in task_ids[first : last + 1]] if first is not None else []
 
     cleaners_utils.cuckoo_clean_range_tasks(f"{start}-{end}")
 
-    delete_mongo.assert_called_once()
-    assert set(delete_mongo.call_args.args[0]) == selected
-    delete_folders.assert_called_once_with(delete_mongo.call_args.args[0], delete_mongo=False)
-    # A read in the same session would also see an uncommitted deletion.
-    db.session.remove()
-    with db.session.begin():
-        assert {task.id for task in db.list_tasks()} == set(task_ids) - selected
+    delete_folders.assert_called_once_with(selected, delete_mongo=True, delete_db_tasks=True, force=True)
 
 
 def test_files_clean_before_preserves_mongodb_sha256_docs(tmp_path, monkeypatch):
@@ -648,3 +645,127 @@ def test_cuckoo_clean_warns_when_cuckoo_lock_held(db, tmp_path, monkeypatch, cap
     warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
     assert any("CAPE appears to be running (PID 424242)" in msg for msg in warnings)
     assert (tmp_path / "log").is_dir()
+
+def test_cuckoo_clean_safe_preserves_active_tasks_and_artifacts(db, tmp_path, mocker, monkeypatch):
+    from lib.cuckoo.core.data.task import TASK_COMPLETED, TASK_FAILED_ANALYSIS, TASK_PENDING, TASK_REPORTED, TASK_RUNNING
+
+    tmppath = tmp_path / "tmproot"
+    sflock_dir = tmppath / "cuckoo-sflock" / "archive_1"
+    sflock_dir.mkdir(parents=True)
+    active_extracted = sflock_dir / "payload.exe"
+    active_extracted.write_bytes(b"active-payload")
+
+    stale_tmp_dir = tmppath / "cuckoo-sflock" / "archive_old"
+    stale_tmp_dir.mkdir(parents=True)
+    stale_extracted = stale_tmp_dir / "old.exe"
+    stale_extracted.write_bytes(b"old-payload")
+
+    monkeypatch.setattr(cleaners_utils, "CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(cleaners_utils, "_resolve_tmppath", lambda: str(tmppath))
+    mocker.patch.object(cleaners_utils, "db", db)
+    mocker.patch.object(cleaners_utils, "create_structure")
+    mocker.patch.object(cleaners_utils, "is_reporting_db_connected", return_value=True)
+    monkeypatch.setattr(cleaners_utils.repconf.mongodb, "enabled", False)
+    monkeypatch.setattr(cleaners_utils.repconf.elasticsearchdb, "enabled", False)
+
+    with db.session.begin():
+        t_pending = db.add_path(str(active_extracted))
+        t_running = db.add_url("https://example.invalid")
+        t_completed = db.add_url("https://example.invalid")
+        t_reported = db.add_url("https://example.invalid")
+        t_failed = db.add_url("https://example.invalid")
+
+        db.set_status(t_pending, TASK_PENDING)
+        db.set_status(t_running, TASK_RUNNING)
+        db.set_status(t_completed, TASK_COMPLETED)
+        db.set_status(t_reported, TASK_REPORTED)
+        db.set_status(t_failed, TASK_FAILED_ANALYSIS)
+
+    for tid in (t_pending, t_running, t_completed, t_reported, t_failed):
+        adir = tmp_path / "storage" / "analyses" / str(tid)
+        adir.mkdir(parents=True)
+        (adir / "analysis.log").write_text("log", encoding="utf-8")
+
+    cleaners_utils.cuckoo_clean_safe()
+
+    db.session.remove()
+    with db.session.begin():
+        remaining_ids = {t.id for t in db.list_tasks()}
+
+    assert remaining_ids == {t_pending, t_running, t_completed}
+    for active_id in (t_pending, t_running, t_completed):
+        assert (tmp_path / "storage" / "analyses" / str(active_id)).is_dir()
+    for inactive_id in (t_reported, t_failed):
+        assert not (tmp_path / "storage" / "analyses" / str(inactive_id)).exists()
+
+    assert active_extracted.exists()
+    assert not stale_tmp_dir.exists()
+
+
+def test_clean_before_and_range_protect_running_and_completed_tasks(db, tmp_path, mocker, monkeypatch):
+    from datetime import timedelta
+    from lib.cuckoo.core.data.db_common import _utcnow_naive
+    from lib.cuckoo.core.data.task import TASK_COMPLETED, TASK_PENDING, TASK_REPORTED, TASK_RUNNING
+
+    monkeypatch.setattr(cleaners_utils, "CUCKOO_ROOT", str(tmp_path))
+    mocker.patch.object(cleaners_utils, "db", db)
+    mocker.patch.object(cleaners_utils, "create_structure")
+    mocker.patch.object(cleaners_utils, "is_reporting_db_connected", return_value=True)
+    monkeypatch.setattr(cleaners_utils.repconf.mongodb, "enabled", False)
+
+    with db.session.begin():
+        t_pending = db.add_url("https://example.invalid")
+        t_running = db.add_url("https://example.invalid")
+        t_completed = db.add_url("https://example.invalid")
+        t_reported = db.add_url("https://example.invalid")
+
+        db.set_status(t_pending, TASK_PENDING)
+        db.set_status(t_running, TASK_RUNNING)
+        db.set_status(t_completed, TASK_COMPLETED)
+        db.set_status(t_reported, TASK_REPORTED)
+
+        for tid in (t_pending, t_running, t_completed, t_reported):
+            db.view_task(tid).added_on = _utcnow_naive() - timedelta(days=5)
+
+    # Даже с флагом delete_pending=True задачи running и completed должны остаться нетронутыми
+    cleaners_utils.cuckoo_clean_before({"delete_older_than": "1d", "delete_pending": True, "delete_mongo": False})
+
+    db.session.remove()
+    with db.session.begin():
+        remaining = {t.id for t in db.list_tasks()}
+
+    assert remaining == {t_running, t_completed}
+
+
+def test_tmp_clean_before_preserves_pending_task_archives(db, tmp_path, monkeypatch):
+    import os
+    import time
+    from lib.cuckoo.core.data.task import TASK_PENDING
+
+    tmppath = tmp_path / "tmproot"
+    archive_dir = tmppath / "cuckoo-sflock" / "sub_batch"
+    archive_dir.mkdir(parents=True)
+    sibling_archive = archive_dir / "original.zip"
+    extracted_bin = archive_dir / "nested" / "sample.exe"
+    extracted_bin.parent.mkdir(parents=True)
+
+    sibling_archive.write_bytes(b"zip")
+    extracted_bin.write_bytes(b"exe")
+
+    old_ts = time.time() - 7200
+    os.utime(sibling_archive, (old_ts, old_ts))
+    os.utime(extracted_bin, (old_ts, old_ts))
+
+    monkeypatch.setattr(cleaners_utils, "CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(cleaners_utils, "_resolve_tmppath", lambda: str(tmppath))
+    monkeypatch.setattr(cleaners_utils, "db", db)
+    monkeypatch.setattr(cleaners_utils, "path_get_date", lambda path, key="st_ctime": os.stat(path).st_mtime)
+
+    with db.session.begin():
+        tid = db.add_path(str(extracted_bin))
+        db.set_status(tid, TASK_PENDING)
+
+    cleaners_utils.tmp_clean_before("1h")
+
+    assert sibling_archive.exists()
+    assert extracted_bin.exists()

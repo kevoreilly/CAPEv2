@@ -767,7 +767,7 @@ def delete_bulk_tasks_n_folders(ids: list, delete_mongo: bool, delete_db_tasks=F
         return
 
     # 2. Delete from MongoDB in larger, highly-efficient batches or range
-    if delete_mongo:
+    if delete_mongo and repconf.mongodb.enabled:
         if mongo_is_cluster() and not force:
             response = input("You are deleting mongo data in cluster, are you sure you want to continue? y/n")
             if response.lower() in ("n", "not"):
@@ -1032,7 +1032,12 @@ def cuckoo_clean_safe():
             if (repconf.elasticsearchdb.enabled and not repconf.elasticsearchdb.searchonly)
             else []
         )
-        delete_bulk_tasks_n_folders(inactive_ids, delete_mongo=True, delete_db_tasks=True, force=True)
+        delete_bulk_tasks_n_folders(
+            inactive_ids,
+            delete_mongo=bool(repconf.mongodb.enabled),
+            delete_db_tasks=True,
+            force=True,
+        )
 
         for tid in es_ids:
             try:

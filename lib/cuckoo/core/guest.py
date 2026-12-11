@@ -31,6 +31,7 @@ from lib.cuckoo.common.constants import ANALYSIS_BASE_PATH, CUCKOO_GUEST_PORT, C
 from lib.cuckoo.common.exceptions import CuckooGuestCriticalTimeout, CuckooGuestError
 from lib.cuckoo.common.path_utils import path_exists, path_mkdir
 from lib.cuckoo.common.utils import sanitize_filename
+from lib.cuckoo.core.data.db_common import to_utc_naive
 from lib.cuckoo.core.database import Database, run_db_unit
 
 log = logging.getLogger(__name__)
@@ -426,6 +427,8 @@ class GuestManager:
         for key, value in options.items():
             # Encode datetime objects the way xmlrpc encodes them.
             if isinstance(value, datetime.datetime):
+                if key == "clock":
+                    value = to_utc_naive(value)
                 config.append(f"{key} = {value.strftime('%Y%m%dT%H:%M:%S')}")
             else:
                 config.append(f"{key} = {value}")

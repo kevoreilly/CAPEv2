@@ -59,4 +59,5 @@ def set_clock(clock, timeout):
     st.wMinute = clock.minute
     st.wSecond = clock.second
     st.wMilliseconds = 0
-    KERNEL32.SetLocalTime(ctypes.byref(st))
+    if not KERNEL32.SetSystemTime(ctypes.byref(st)):
+        log.warning("Failed to set guest system clock via SetSystemTime")

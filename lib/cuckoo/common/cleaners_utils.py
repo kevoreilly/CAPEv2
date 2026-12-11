@@ -16,7 +16,7 @@ try:
 except ImportError:
     fcntl = None
 
-from sqlalchemy import delete, inspect, select
+from sqlalchemy import delete, inspect, select, update
 
 from lib.cuckoo.common.config import Config, _BaseConfig
 from lib.cuckoo.common.constants import CUCKOO_ROOT
@@ -34,15 +34,20 @@ from lib.cuckoo.core.data.task import (
     TASK_PENDING,
     TASK_RECOVERED,
     TASK_REPORTED,
+    TASK_RUNNING,
+    TASK_COMPLETED,
     Task
 )
 from lib.cuckoo.core.startup import check_webgui_mongo, create_structure, init_console_logging
+
+PROTECTED_STATUSES = (TASK_PENDING, TASK_RUNNING, TASK_COMPLETED)
 
 log = logging.getLogger(__name__)
 
 config = Config()
 repconf = Config("reporting")
 webconf = Config("web")
+
 class _LazyThreadPool:
     """Defers ThreadPool(50) creation until the first .map()/attribute use.
 
@@ -107,6 +112,75 @@ elif repconf.elasticsearchdb.enabled:
 DB_BATCH_SIZE = 1000
 CLEANED_TMP_SUBDIRS = ("cuckoo-tmp", "cape-external", "cuckoo-sflock", "cape-pubsub")
 
+
+def _get_protected_tmp_paths(tmp_folder_path: str) -> set[str]:
+    """Collect realpaths of targets, their parent temp dirs, and sibling extracted files for active tasks."""
+    protected = set()
+    tmp_real = os.path.realpath(tmp_folder_path)
+
+    try:
+        with db.transaction():
+            targets = db.session.execute(
+                select(Task.target).where(Task.status.in_(PROTECTED_STATUSES), Task.target.isnot(None))
+            ).scalars().all()
+    except Exception as e:
+        log.warning("Unable to query active task targets to protect tmppath: %s", e)
+        return {tmp_real}
+
+    cleaned_roots_real = {
+        os.path.realpath(os.path.join(tmp_folder_path, folder))
+        for folder in CLEANED_TMP_SUBDIRS
+    }
+    protected_subtrees = set()
+
+    for target in targets:
+        if not target:
+            continue
+        target_real = os.path.realpath(target)
+        protected.add(target_real)
+
+        try:
+            if os.path.commonpath([tmp_real, target_real]) != tmp_real:
+                continue
+        except ValueError:
+            continue
+
+        curr = os.path.dirname(target_real)
+        top_task_dir = None
+        while curr and curr != tmp_real and curr not in cleaned_roots_real:
+            protected.add(curr)
+            top_task_dir = curr
+            parent = os.path.dirname(curr)
+            if parent == curr:
+                break
+            curr = parent
+
+        if top_task_dir:
+            protected_subtrees.add(top_task_dir)
+
+    for subtree in protected_subtrees:
+        protected.add(subtree)
+        for root, dirs, files in os.walk(subtree):
+            for name in dirs + files:
+                protected.add(os.path.realpath(os.path.join(root, name)))
+
+    return protected
+
+
+def _filter_unprotected_task_ids(ids: list[int], protected_statuses=PROTECTED_STATUSES) -> list[int]:
+    """Return only task IDs whose current status in SQL is NOT in protected_statuses."""
+    if not ids:
+        return []
+    safe_ids = []
+    for i in range(0, len(ids), DB_BATCH_SIZE):
+        batch = ids[i : i + DB_BATCH_SIZE]
+        with db.transaction():
+            stmt = select(Task.id).where(
+                Task.id.in_(batch),
+                Task.status.notin_(protected_statuses),
+            )
+            safe_ids.extend(db.session.execute(stmt).scalars().all())
+    return safe_ids
 
 def _resolve_tmppath() -> str:
     """Resolve `[cuckoo] tmppath` safely as str, defaulting to `/tmp`."""
@@ -659,50 +733,64 @@ def is_contiguous_range(ids: list) -> bool:
     return (sorted_ids[-1] - sorted_ids[0] + 1) == len(ids)
 
 
-def delete_bulk_tasks_n_folders(ids: list, delete_mongo: bool, delete_db_tasks=False, db_batch_size=None, force=False):
+def delete_bulk_tasks_n_folders(ids: list, delete_mongo: bool, delete_db_tasks=False, db_batch_size=None, force=False, protected_statuses=PROTECTED_STATUSES,):
+    if not ids:
+        return
     if db_batch_size is None:
         db_batch_size = DB_BATCH_SIZE
 
-    # 1. Delete folders sequentially in small batches of 10 to yield disk I/O
+    verified_ids = []
+
     for i in range(0, len(ids), 10):
         ids_tmp = ids[i : i + 10]
-        for id in ids_tmp:
+        if protected_statuses:
+            safe_set = set(_filter_unprotected_task_ids(ids_tmp, protected_statuses))
+        else:
+            safe_set = set(ids_tmp)
+
+        for tid in ids_tmp:
+            if tid not in safe_set:
+                log.info("Skipping task %s: currently in protected status", tid)
+                continue
             try:
-                path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(id))
+                path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(tid))
                 if path_is_dir(path):
                     delete_folder(path)
+                verified_ids.append(tid)
             except Exception as e:
                 log.error(e)
 
+    if not verified_ids:
+        return
+
     # 2. Delete from MongoDB in larger, highly-efficient batches or range
-    if delete_mongo and ids:
+    if delete_mongo:
         if mongo_is_cluster() and not force:
             response = input("You are deleting mongo data in cluster, are you sure you want to continue? y/n")
             if response.lower() in ("n", "not"):
                 sys.exit()
 
-        # Check for fast range deletion
-        if is_contiguous_range(ids) and len(ids) > 100:
-            range_start = min(ids)
-            range_end = max(ids) + 1
+        if is_contiguous_range(verified_ids) and len(verified_ids) > 100:
+            range_start = min(verified_ids)
+            range_end = max(verified_ids) + 1
             log.info("Contiguous range detected. Deleting MongoDB calls/analyses in range: %d to %d", range_start, range_end)
             from dev_utils.mongodb import mongo_delete_data_range
             mongo_delete_data_range(range_start=range_start, range_end=range_end)
         else:
-            # Otherwise delete in larger batches
-            for i in range(0, len(ids), db_batch_size):
-                ids_batch = ids[i : i + db_batch_size]
+            for i in range(0, len(verified_ids), db_batch_size):
+                ids_batch = verified_ids[i : i + db_batch_size]
                 mongo_delete_data(ids_batch)
 
-    # 3. Delete from SQL database in larger, highly-efficient batches
-    if delete_db_tasks and ids:
-        for i in range(0, len(ids), db_batch_size):
-            ids_batch = ids[i : i + db_batch_size]
-            # One transaction per batch: a failed batch is rolled back and logged without
-            # poisoning the remaining batches.
+    # 3. Delete from SQL database with status guard on DELETE level
+    if delete_db_tasks:
+        for i in range(0, len(verified_ids), db_batch_size):
+            ids_batch = verified_ids[i : i + db_batch_size]
             try:
                 with db.transaction():
-                    db.delete_tasks(task_ids=ids_batch)
+                    stmt = delete(Task).where(Task.id.in_(ids_batch))
+                    if protected_statuses:
+                        stmt = stmt.where(Task.status.notin_(protected_statuses))
+                    db.session.execute(stmt)
             except Exception as e:
                 log.error("Failed to delete tasks from DB: %s", str(e))
 
@@ -711,15 +799,21 @@ def fail_job(tid):
     log.info("set %s job to failed", tid)
     try:
         with db.transaction():
-            db.set_status(tid, TASK_FAILED_ANALYSIS)
+            db.session.execute(
+                update(Task)
+                .where(Task.id == tid, Task.status == TASK_PENDING)
+                .values(status=TASK_FAILED_ANALYSIS)
+            )
     except Exception as e:
         log.error("failed to set task %s as failed: %s", tid, e)
     finally:
-        # Called from resolver_pool worker threads: drop this thread's scoped session.
         db.session.remove()
 
 
 def delete_data(tid):
+    if not _filter_unprotected_task_ids([tid], PROTECTED_STATUSES):
+        log.info("Skipping task %s: currently in protected status", tid)
+        return
     try:
         log.info("removing %s from analysis db", tid)
         if repconf.mongodb.enabled:
@@ -731,21 +825,16 @@ def delete_data(tid):
     _sql_deleted = False
     try:
         with db.transaction():
-            _sql_deleted = db.delete_task(tid)
+            res = db.session.execute(
+                delete(Task).where(Task.id == tid, Task.status.notin_(PROTECTED_STATUSES))
+            )
+            _sql_deleted = res.rowcount > 0
         if not _sql_deleted:
-            log.info("task %s not found in DB", tid)
+            log.info("task %s not found in DB or is in protected status", tid)
     except Exception as e:
         log.error("failed to remove task %s from DB: %s", tid, e)
     finally:
-        # Called from resolver_pool worker threads: drop this thread's scoped session.
         db.session.remove()
-    # delete_folder OUTSIDE the begin() block: an rmtree failure mid-delete must NOT roll back the (committed)
-    # SQL delete and resurrect a task pointing at a half-deleted tree, re-broken every nightly run. A folder
-    # failure is a disk orphan-by-path (logged).
-    # NOTE: unlike the apiv2/remove() paths (SQL commit -> THEN Mongo), the report delete above runs FIRST and
-    # mongo_delete_data() swallows its own exceptions (returns None; the elif arm is Elasticsearch-only), so a
-    # surviving report + committed SQL delete (an unreapable doc) is still reachable here and is NOT detected.
-    # Closing that needs a status-returning Mongo delete so the commit can be conditioned on it.
     if _sql_deleted:
         try:
             delete_folder(os.path.join(CUCKOO_ROOT, "storage", "analyses", str(tid)))
@@ -924,6 +1013,76 @@ def cuckoo_clean():
     )
 
 
+def cuckoo_clean_safe():
+    """Safely clean completed/inactive tasks without disrupting pending, running, or processing jobs."""
+    create_structure()
+
+    with db.transaction():
+        inactive_stmt = select(Task.id).where(Task.status.notin_(PROTECTED_STATUSES))
+        inactive_ids = list(db.session.execute(inactive_stmt).scalars().all())
+
+    log.info("Safe clean: found %d completed/inactive tasks to remove", len(inactive_ids))
+
+    if inactive_ids:
+        es_ids = (
+            _filter_unprotected_task_ids(inactive_ids, PROTECTED_STATUSES)
+            if (repconf.elasticsearchdb.enabled and not repconf.elasticsearchdb.searchonly)
+            else []
+        )
+        delete_bulk_tasks_n_folders(inactive_ids, delete_mongo=True, delete_db_tasks=True, force=True)
+
+        for tid in es_ids:
+            try:
+                delete_analysis_and_related_calls(tid)
+            except Exception as e:
+                log.error("Failed to delete ES analysis %s: %s", tid, e)
+
+
+    protected_paths = set()
+    with db.transaction():
+        active_tasks = db.session.execute(
+            select(Task.id, Task.target, Task.sample_id).where(Task.status.in_(PROTECTED_STATUSES))
+        ).all()
+        active_sample_ids = {row.sample_id for row in active_tasks if row.sample_id is not None}
+
+        for row in active_tasks:
+            if row.target:
+                protected_paths.add(os.path.realpath(row.target))
+
+        if active_sample_ids:
+            db.session.execute(delete(Sample).where(Sample.id.notin_(active_sample_ids)))
+        else:
+            db.session.execute(delete(Sample))
+
+        active_sha256s = {
+            sha.lower()
+            for sha in db.session.execute(select(Sample.sha256)).scalars().all()
+            if sha
+        }
+
+    binaries_folder = os.path.join(CUCKOO_ROOT, "storage", "binaries")
+    if path_exists(binaries_folder):
+        for root, _, filenames in os.walk(binaries_folder):
+            for fname in filenames:
+                bin_path = os.path.join(root, fname)
+                if fname.lower() in active_sha256s or os.path.realpath(bin_path) in protected_paths:
+                    continue
+                try:
+                    path_delete(bin_path)
+                except OSError as e:
+                    log.error("Failed to delete unused binary %s: %s", bin_path, e)
+
+    if repconf.mongodb.enabled:
+        try:
+            delete_unused_file_data_in_mongo()
+        except Exception as e:
+            log.error("Failed to clean unused file docs in MongoDB: %s", e)
+
+    files_clean_before("0s")
+    tmp_clean_before("0s")
+    log.info("Safe cleanup complete. Active tasks (%d) were preserved.", len(active_tasks))
+
+
 def cuckoo_clean_failed_tasks():
     """Clean up failed tasks
     It deletes all stored data from file system and configured databases (SQL
@@ -967,6 +1126,7 @@ def cuckoo_clean_bson_suri_logs():
     # logger (init_logging()) logs to a file which will be deleted.
     create_structure()
     from glob import glob
+    
 
     with db.transaction():
         task_ids = [
@@ -1053,12 +1213,18 @@ def cuckoo_clean_lower_score(malscore: int):
 
 def tmp_clean_before(timerange: Union[str, int]):
     """Clean up tmp folder
-    It deletes all items in tmp folder before now - timerange.
+    It deletes all items in tmp folder before now - timerange,
+    preserving targets and extracted archives for pending/running/completed tasks.
     """
     older_than = convert_into_time(timerange)
     older_than_utc = older_than.astimezone(timezone.utc)
     tmp_folder_path = _resolve_tmppath()
-    # 3rd party?
+    protected_paths = _get_protected_tmp_paths(tmp_folder_path)
+
+    if os.path.realpath(tmp_folder_path) in protected_paths:
+        log.warning("Skipping tmp cleanup because active task targets could not be verified")
+        return
+
     for folder in CLEANED_TMP_SUBDIRS:
         target_dir = os.path.join(tmp_folder_path, folder)
         if not path_exists(target_dir):
@@ -1070,6 +1236,13 @@ def tmp_clean_before(timerange: Union[str, int]):
                 is_symlink = os.path.islink(path)
                 if not is_symlink and not path_exists(path):
                     continue
+
+                real_path = os.path.realpath(path)
+                if real_path in protected_paths or os.path.abspath(path) in protected_paths:
+                    if name in directories:
+                        to_prune.append(name)
+                    continue
+
                 try:
                     path_ctime = os.lstat(path).st_ctime if is_symlink else path_get_date(path)
                 except OSError:
@@ -1126,16 +1299,19 @@ def cuckoo_clean_before(args: dict):
 
     tags_tasks_like = args.get("tags_tasks_filter", False)
     delete_pending = args.get("delete_pending", False)
+    protected_statuses = (TASK_RUNNING, TASK_COMPLETED) if delete_pending else PROTECTED_STATUSES
 
     with db.transaction():
-        old_tasks = db.list_tasks(
-            added_before=added_before,
-            category=category,
-            not_status=False if delete_pending else TASK_PENDING,
-            tags_tasks_like=tags_tasks_like
+        stmt = select(Task.id).where(
+            Task.added_on < added_before,
+            Task.status.notin_(protected_statuses),
         )
-        # We need this to cleanup file system and MongoDB calls collection
-        id_arr = [e.id for e in old_tasks]
+        if category:
+            stmt = stmt.where(Task.category == category)
+        if tags_tasks_like:
+            stmt = stmt.where(Task.tags_tasks.like(f"%{tags_tasks_like}%"))
+        id_arr = list(db.session.execute(stmt).scalars().all())
+
     log.info("number of matching records %s before suri/custom filter", len(id_arr))
     if id_arr and args.get("suricata_zero_alert_filter"):
         result = list(
@@ -1154,30 +1330,12 @@ def cuckoo_clean_before(args: dict):
     # delete_bulk_tasks_n_folders(id_arr, args.get("delete_mongo"), db_delete_before=1)
     # resolver_pool.map(lambda tid: delete_data(tid), id_arr)
     # ids = [tid["info.id"] for tid in tids]
-    for i in range(0, len(id_arr), 100):
-        ids_tmp = id_arr[i : i + 100]
-        for id in ids_tmp:
-            try:
-                path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(id))
-                if path_is_dir(path):
-                    delete_folder(path)
-            except Exception as e:
-                log.error(e)
-
-    if args.get("delete_mongo"):
-        if mongo_is_cluster():
-            response = input("You are deleting mongo data in cluster, are you sure you want to continue? y/n")
-            if response.lower() in ("n", "not"):
-                sys.exit()
-        mongo_delete_data(id_arr)
-
-    if args.get("suricata_zero_alert_filter") or args.get("custom_include_filter"):
-        if id_arr:
-            with db.transaction():
-                db.delete_tasks(task_ids=id_arr)
-    else:
-        with db.transaction():
-            db.delete_tasks(added_before=added_before, category=category, tags_tasks_like=tags_tasks_like)
+    delete_bulk_tasks_n_folders(
+        id_arr,
+        delete_mongo=bool(args.get("delete_mongo")),
+        delete_db_tasks=True,
+        protected_statuses=protected_statuses,
+    )
 
 
 def cuckoo_clean_sorted_pcap_dump():
@@ -1215,23 +1373,27 @@ def cuckoo_clean_sorted_pcap_dump():
             rtmp = 0
 
         if rtmp and len(rtmp) > 0:
+            candidate_ids = [int(e["info"]["id"]) for e in rtmp if e.get("info", {}).get("id")]
+            safe_ids = set(_filter_unprotected_task_ids(candidate_ids, PROTECTED_STATUSES))
             for e in rtmp:
-                if e["info"]["id"]:
+                tid = e.get("info", {}).get("id")
+                if tid:
+                    if int(tid) not in safe_ids:
+                        continue
                     try:
-                        # ToDo replace to $in
                         if repconf.mongodb.enabled:
                             mongo_update_one(
-                                "analysis", {"info.id": int(e["info"]["id"])}, {"$unset": {"network.sorted_pcap_id": ""}}
+                                "analysis", {"info.id": int(tid)}, {"$unset": {"network.sorted_pcap_id": ""}}
                             )
                         elif repconf.elasticsearchdb.enabled:
-                            es.update(index=e["index"], id=e["info"]["id"], body={"network.sorted_pcap_id": ""})
+                            es.update(index=e["index"], id=tid, body={"network.sorted_pcap_id": ""})
                     except Exception:
-                        log.info(("failed to remove sorted pcap from db for id %s", e["info"]["id"]))
+                        log.info("failed to remove sorted pcap from db for id %s", tid)
                     try:
-                        path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(e["info"]["id"]), "dump_sorted.pcap")
+                        path = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(tid), "dump_sorted.pcap")
                         path_delete(path)
-                    except Exception as e:
-                        log.info(("failed to remove sorted_pcap from disk %s", e))
+                    except Exception as err:
+                        log.info("failed to remove sorted_pcap from disk %s", err)
                 else:
                     done = True
         else:
@@ -1263,23 +1425,19 @@ def cuckoo_clean_pending_tasks(timerange: str = None, delete: bool = False):
 
 
 def cuckoo_clean_range_tasks(range_: str):
-    """Clean up tasks between range: 1-5
-    It deletes all stored data from file system and configured databases (SQL
-    and MongoDB for selected tasks.
-    """
-    # Init logging.
-    # This need to init a console logger handler, because the standard
-    # logger (init_logging()) logs to a file which will be deleted.
+    """Clean up tasks between range: 1-5 (excluding active/pending tasks)."""
     create_structure()
     start_str, end_str = range_.split("-")
     start = int(start_str.strip())
     end = int(end_str.strip())
     with db.transaction():
-        ids: list[int] = [task.id for task in db.list_tasks(id_after=(start - 1), id_before=(end + 1))]
-    delete_bulk_tasks_n_folders(ids, delete_mongo=False)
-    mongo_delete_data(ids)
-    with db.transaction():
-        db.delete_tasks(id_after=(start - 1), id_before=(end + 1))
+        stmt = select(Task.id).where(
+            Task.id >= start,
+            Task.id <= end,
+            Task.status.notin_(PROTECTED_STATUSES),
+        )
+        ids = list(db.session.execute(stmt).scalars().all())
+    delete_bulk_tasks_n_folders(ids, delete_mongo=True, delete_db_tasks=True, force=True)
 
 
 def delete_unused_file_data_in_mongo():
@@ -1336,14 +1494,25 @@ def binaries_clean_before(timerange: str):
         log.error("Binaries folder doesn't exist")
         return
 
+    with db.transaction():
+        active_rows = db.session.execute(
+            select(Sample.sha256, Task.target)
+            .outerjoin(Task, Task.sample_id == Sample.id)
+            .where(Task.status.in_(PROTECTED_STATUSES))
+        ).all()
+    protected_sha256s = {row.sha256.lower() for row in active_rows if row.sha256}
+    protected_targets = {os.path.realpath(row.target) for row in active_rows if row.target}
+
+
     for _, _, filenames in os.walk(binaries_folder):
         for sha256 in filenames:
             bin_path = os.path.join(binaries_folder, sha256)
+            if sha256.lower() in protected_sha256s or os.path.realpath(bin_path) in protected_targets:
+                continue
             if not os.path.exists(bin_path):
                 continue
             st_ctime = path_get_date(bin_path)
             if datetime.fromtimestamp(st_ctime) < olden_than:
-                # ToDo check database here to ensure that file is not used
                 if not path_exists(bin_path):
                     continue
                 with db.transaction():
@@ -1485,6 +1654,9 @@ def execute_cleanup(args: dict, init_log=True, isolate_errors: bool = False):
 
     if args.get("clean"):
         _run_step("cuckoo_clean", cuckoo_clean)
+
+    if args.get("clean_safe"):
+        _run_step("cuckoo_clean_safe", cuckoo_clean_safe)
 
     if args.get("tlp"):
         _run_step("cape_clean_tlp", cape_clean_tlp)

@@ -22,11 +22,21 @@ if __name__ == "__main__":
     parser.add_argument(
         "-tr", "--time-range", help="Time range can be specified as: 1d, 22h, 55m, etc", action="store", required=False
     )
-    parser.add_argument(
+    clean_group = parser.add_mutually_exclusive_group()
+    clean_group.add_argument(
         "--clean",
         help=(
             "Remove all tasks, samples, logs, and storage, and recreate the empty database schema "
             "(stop CAPE services first, run as the cape user, then start services afterward)"
+        ),
+        action="store_true",
+        required=False,
+    )
+    clean_group.add_argument(
+        "--clean-safe",
+        help=(
+            "Safely remove all completed/inactive tasks, samples, binaries, and temp artifacts "
+            "without disrupting pending, running, or processing jobs"
         ),
         action="store_true",
         required=False,

@@ -22,7 +22,7 @@ from lib.cuckoo.common.config import Config, _BaseConfig
 from lib.cuckoo.common.constants import CUCKOO_ROOT
 from lib.cuckoo.common.dist_db import Task as DTask
 from lib.cuckoo.common.dist_db import create_session
-from lib.cuckoo.common.exceptions import CuckooOperationalError
+from lib.cuckoo.common.exceptions import CuckooDatabaseInitializationError, CuckooOperationalError
 from lib.cuckoo.common.path_utils import path_delete, path_exists, path_get_date, path_is_dir, path_mkdir
 from lib.cuckoo.core.database import Database, _Database
 from lib.cuckoo.core.data.samples import Sample
@@ -118,17 +118,15 @@ def _get_protected_tmp_paths(tmp_folder_path: str) -> set[str]:
     protected = set()
     tmp_real = os.path.realpath(tmp_folder_path)
 
-    if not hasattr(db, "session") or getattr(db, "engine", None) is None:
-        return protected
-
     try:
         with db.transaction():
             targets = db.session.execute(
                 select(Task.target).where(Task.status.in_(PROTECTED_STATUSES), Task.target.isnot(None))
             ).scalars().all()
+    except (CuckooDatabaseInitializationError, AttributeError):
+        # БД не инициализирована или подменена тестовым моком без session
+        return protected
     except Exception as e:
-        if "not been initialized" in str(e):
-            return protected
         log.warning("Unable to query active task targets to protect tmppath: %s", e)
         return {tmp_real}
 
@@ -1506,18 +1504,17 @@ def binaries_clean_before(timerange: str):
         ).all()
     protected_sha256s = set()
     protected_targets = set()
-    if hasattr(db, "session"):
-        try:
-            with db.transaction():
-                active_rows = db.session.execute(
-                    select(Sample.sha256, Task.target)
-                    .outerjoin(Task, Task.sample_id == Sample.id)
-                    .where(Task.status.in_(PROTECTED_STATUSES))
-                ).all()
-            protected_sha256s = {row.sha256.lower() for row in active_rows if row.sha256}
-            protected_targets = {os.path.realpath(row.target) for row in active_rows if row.target}
-        except Exception as e:
-            log.debug("Skipping active sample lookup in binaries_clean_before: %s", e)
+    try:
+        with db.transaction():
+            active_rows = db.session.execute(
+                select(Sample.sha256, Task.target)
+                .outerjoin(Task, Task.sample_id == Sample.id)
+                .where(Task.status.in_(PROTECTED_STATUSES))
+            ).all()
+        protected_sha256s = {row.sha256.lower() for row in active_rows if row.sha256}
+        protected_targets = {os.path.realpath(row.target) for row in active_rows if row.target}
+    except (CuckooDatabaseInitializationError, AttributeError):
+        pass
 
     for _, _, filenames in os.walk(binaries_folder):
         for sha256 in filenames:

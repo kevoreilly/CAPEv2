@@ -1496,12 +1496,6 @@ def binaries_clean_before(timerange: str):
         log.error("Binaries folder doesn't exist")
         return
 
-    with db.transaction():
-        active_rows = db.session.execute(
-            select(Sample.sha256, Task.target)
-            .outerjoin(Task, Task.sample_id == Sample.id)
-            .where(Task.status.in_(PROTECTED_STATUSES))
-        ).all()
     protected_sha256s = set()
     protected_targets = set()
     try:

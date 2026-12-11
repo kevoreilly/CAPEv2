@@ -118,12 +118,17 @@ def _get_protected_tmp_paths(tmp_folder_path: str) -> set[str]:
     protected = set()
     tmp_real = os.path.realpath(tmp_folder_path)
 
+    if not hasattr(db, "session") or getattr(db, "engine", None) is None:
+        return protected
+
     try:
         with db.transaction():
             targets = db.session.execute(
                 select(Task.target).where(Task.status.in_(PROTECTED_STATUSES), Task.target.isnot(None))
             ).scalars().all()
     except Exception as e:
+        if "not been initialized" in str(e):
+            return protected
         log.warning("Unable to query active task targets to protect tmppath: %s", e)
         return {tmp_real}
 
@@ -1499,9 +1504,20 @@ def binaries_clean_before(timerange: str):
             .outerjoin(Task, Task.sample_id == Sample.id)
             .where(Task.status.in_(PROTECTED_STATUSES))
         ).all()
-    protected_sha256s = {row.sha256.lower() for row in active_rows if row.sha256}
-    protected_targets = {os.path.realpath(row.target) for row in active_rows if row.target}
-
+    protected_sha256s = set()
+    protected_targets = set()
+    if hasattr(db, "session"):
+        try:
+            with db.transaction():
+                active_rows = db.session.execute(
+                    select(Sample.sha256, Task.target)
+                    .outerjoin(Task, Task.sample_id == Sample.id)
+                    .where(Task.status.in_(PROTECTED_STATUSES))
+                ).all()
+            protected_sha256s = {row.sha256.lower() for row in active_rows if row.sha256}
+            protected_targets = {os.path.realpath(row.target) for row in active_rows if row.target}
+        except Exception as e:
+            log.debug("Skipping active sample lookup in binaries_clean_before: %s", e)
 
     for _, _, filenames in os.walk(binaries_folder):
         for sha256 in filenames:

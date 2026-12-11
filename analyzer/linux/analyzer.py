@@ -183,10 +183,10 @@ class Analyzer:
         self.options = self.config.get_options()
 
         if self.config.get("clock"):
-            # Set virtual machine clock.
+            # Set virtual machine clock (UTC).
             clock = datetime.datetime.strptime(self.config.clock, "%Y%m%dT%H:%M:%S")
             # Setting date and time.
-            subprocess.run(["date", "-s", clock.strftime("%y-%m-%d %H:%M:%S")], check=True)
+            subprocess.run(["date", "-u", "-s", clock.strftime("%Y-%m-%d %H:%M:%S")], check=True)
 
         # We update the target according to its category. If it's a file, then
         # we store the path.

@@ -11,6 +11,7 @@ import ntpath
 import os
 import platform
 import random
+import struct
 import subprocess
 import sys
 import threading
@@ -112,6 +113,35 @@ CSIDL_SYSTEM = 0x0025
 CSIDL_SYSTEMX86 = 0x0029
 CSIDL_PROGRAM_FILES = 0x0026
 CSIDL_PROGRAM_FILESX86 = 0x002A
+
+# Service states in SERVICE_STATUS_PROCESS.dwCurrentState
+_SERVICE_STOPPED = 1
+_SERVICE_STOP_PENDING = 3
+
+
+def pid_from_service_name(servicename):
+    """Return the running PID for a Windows service, or 0 if unavailable."""
+    sc_handle = ADVAPI32.OpenSCManagerA(None, None, 0x0001)
+    if not sc_handle:
+        return 0
+    serv_handle = None
+    try:
+        serv_handle = ADVAPI32.OpenServiceW(sc_handle, servicename, 0x0005)
+        if not serv_handle:
+            return 0
+        buf = create_string_buffer(36)
+        needed = DWORD(0)
+        if not ADVAPI32.QueryServiceStatusEx(serv_handle, 0, buf, sizeof(buf), byref(needed)):
+            return 0
+        status = struct.unpack("IIIIIIIII", buf.raw)
+        if status[1] in (_SERVICE_STOPPED, _SERVICE_STOP_PENDING):
+            return 0
+        return status[7]
+    finally:
+        if serv_handle:
+            ADVAPI32.CloseServiceHandle(serv_handle)
+        ADVAPI32.CloseServiceHandle(sc_handle)
+
 
 IOCTL_PID = 0x222008
 IOCTL_CUCKOO_PATH = 0x22200C
@@ -1235,7 +1265,7 @@ class Process:
                     raise
                 time.sleep(0.02 * (attempt + 1))
 
-    def write_monitor_config(self, interest=None, nosleepskip=False):
+    def write_monitor_config(self, interest=None, nosleepskip=False, count_process=True):
         pid = int(self.pid)
         config_path = os.path.join(Path.cwd(), "dll", f"{pid}.ini")
         logserver_path = f"{LOGSERVER_PREFIX}{pid}"
@@ -1261,8 +1291,8 @@ class Process:
 
             log.info("Monitor config for process %s: %s", pid, config_path)
 
-            next_process_num = Process.process_num + (0 if "tlsdump" in self.options else 1)
-            firstproc = next_process_num == 1
+            next_process_num = Process.process_num + (0 if ("tlsdump" in self.options or not count_process) else 1)
+            firstproc = count_process and next_process_num == 1
 
             lines = [
                 f"host-ip={self.config.ip}\n",
@@ -1274,7 +1304,7 @@ class Process:
                 f"pythonpath={os.path.dirname(sys.executable)}\n",
                 f"first-process={1 if firstproc else 0}\n",
                 f"startup-time={Process.startup_time}\n",
-                f"file-of-interest={interest}\n",
+                f"file-of-interest={interest_str}\n",
                 f"shutdown-mutex={SHUTDOWN_MUTEX}\n",
                 f"terminate-event={TERMINATE_EVENT}{pid}\n",
             ]
@@ -1328,10 +1358,11 @@ class Process:
             self._configured_pids[pid] = creation_time
             return True
 
-    def inject(self, interest=None, nosleepskip=False):
+    def inject(self, interest=None, nosleepskip=False, count_process=True):
         """Cuckoo DLL injection.
         @param interest: path to file of interest, handed to cuckoomon config
         @param nosleepskip: skip sleep or not
+        @param count_process: increment Process.process_num and allow first-process=1
         """
         global LOGSERVER_POOL
 
@@ -1375,7 +1406,7 @@ class Process:
         if ttd:
             self.options["no-iat"] = 1
 
-        created_config = self.write_monitor_config(interest, nosleepskip)
+        created_config = self.write_monitor_config(interest, nosleepskip, count_process=count_process)
         inject_ok = False
         try:
             path = os.path.dirname(nt_path_to_dos_path_ansi(self.get_filepath()))
@@ -1408,6 +1439,9 @@ class Process:
                 if created_config or not actively_monitored:
                     with self._config_lock:
                         self._configured_pids.pop(pid, None)
+
+        if not inject_ok:
+            return False
 
         if not ttd:
             return True

@@ -19,7 +19,7 @@ import sys
 import timeit
 import traceback
 from contextlib import contextmanager, suppress
-from ctypes import byref, c_buffer, c_int, c_void_p, create_string_buffer, sizeof, wintypes
+from ctypes import byref, c_buffer, c_int, c_void_p, sizeof, wintypes
 from pathlib import Path
 from shutil import copy
 from threading import Lock, Thread
@@ -27,8 +27,8 @@ from typing import Union
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-from lib.api.process import Process
-from lib.common.abstracts import Auxiliary, Package
+from lib.api.process import Process, pid_from_service_name
+from lib.common.abstracts import Auxiliary, Package, is_option_enabled
 from lib.common.constants import (
     CAPEMON32_NAME,
     CAPEMON64_NAME,
@@ -37,13 +37,14 @@ from lib.common.constants import (
     LOGSERVER_PREFIX,
     OPT_CURDIR,
     OPT_EXECUTIONDIR,
+    OPT_FREE,
+    OPT_KERNEL_ANALYSIS,
     PATHS,
     PIPE,
     SHUTDOWN_MUTEX,
     TERMINATE_EVENT,
 )
 from lib.common.defines import (
-    ADVAPI32,
     EVENT_MODIFY_STATE,
     KERNEL32,
     MAX_PATH,
@@ -58,14 +59,6 @@ from lib.common.errors import format_ntstatus
 KERNEL32.OpenProcess.restype = c_void_p
 KERNEL32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 KERNEL32.CreateMutexW.restype = c_void_p
-ADVAPI32.OpenSCManagerA.restype = c_void_p
-ADVAPI32.OpenSCManagerA.argtypes = [wintypes.LPCSTR, wintypes.LPCSTR, wintypes.DWORD]
-ADVAPI32.OpenServiceW.restype = c_void_p
-ADVAPI32.OpenServiceW.argtypes = [c_void_p, wintypes.LPCWSTR, wintypes.DWORD]
-ADVAPI32.QueryServiceStatusEx.argtypes = [c_void_p, c_int, c_void_p, wintypes.DWORD, c_void_p]
-ADVAPI32.QueryServiceStatusEx.restype = wintypes.BOOL
-ADVAPI32.CloseServiceHandle.argtypes = [c_void_p]
-ADVAPI32.CloseServiceHandle.restype = wintypes.BOOL
 USER32.GetShellWindow.restype = c_void_p
 USER32.GetWindowThreadProcessId.argtypes = [c_void_p, c_void_p]
 USER32.GetWindowThreadProcessId.restype = wintypes.DWORD
@@ -174,18 +167,6 @@ def is_uia_surrogate_process(proc, filepath, analyzer=None):
     if not isinstance(dcom_pid, int) or dcom_pid <= 0:
         return False
     return proc.get_parent_pid() == dcom_pid
-
-
-def pid_from_service_name(servicename):
-    sc_handle = ADVAPI32.OpenSCManagerA(None, None, 0x0001)
-    serv_handle = ADVAPI32.OpenServiceW(sc_handle, servicename, 0x0005)
-    buf = create_string_buffer(36)
-    needed = c_int(0)
-    ADVAPI32.QueryServiceStatusEx(serv_handle, 0, buf, sizeof(buf), byref(needed))
-    thepid = struct.unpack("IIIIIIIII", buf.raw)[7]
-    ADVAPI32.CloseServiceHandle(serv_handle)
-    ADVAPI32.CloseServiceHandle(sc_handle)
-    return thepid
 
 
 def get_explorer_pid():
@@ -581,6 +562,20 @@ class Analyzer:
         package_class = pkg_classes[0](self.options, self.config)
         return package_name, package_class
 
+    def _register_package_critical_pids(self, critical_pids):
+        """Register long-lived critical service PIDs pre-injected by a package."""
+        if not critical_pids:
+            return
+        with self.process_lock:
+            for cpid in critical_pids:
+                cpid_int = int(cpid)
+                if cpid_int not in self.CRITICAL_PROCESS_LIST:
+                    self.CRITICAL_PROCESS_LIST.append(cpid_int)
+                self.process_list.demote_to_notrack(cpid_int)
+                # Ensure a monitor handle is held so Windows cannot recycle the PID
+                # if the service stops while it remains in pids_notrack / CRITICAL_PROCESS_LIST.
+                Process.retain_pid_monitor_handle(cpid_int)
+
     def run(self):
         """Run analysis.
         @return: operation status.
@@ -815,6 +810,10 @@ class Analyzer:
                     e,
                 )
 
+            # Register any long-lived critical service PIDs pre-injected by the package
+            # (e.g. msiserver) so they do not hold analysis_loop open or get terminated.
+            self._register_package_critical_pids(getattr(self.package, "critical_pids", None))
+
             # If the analysis package returned a list of process IDs, we add them
             # to the list of monitored processes and enable the process monitor.
             if pids:
@@ -844,7 +843,7 @@ class Analyzer:
     def analysis_loop(self, aux_modules):
         global ANALYSIS_TIMED_OUT
         time_start = timeit.default_timer()
-        kernel_analysis = self.options.get("kernel_analysis", False)
+        kernel_analysis = is_option_enabled(self.options, "kernel_analysis")
 
         emptytime = None
         complete_folder = hashlib.md5(f"cape-{self.config.id}".encode()).hexdigest()
@@ -967,7 +966,9 @@ class Analyzer:
 
         # Tell all processes to complete their monitoring
         if not kernel_analysis:
-            for pid in self.process_list.pids[:]:
+            with self.process_lock:
+                teardown_pids = list(self.process_list.pids) + list(self.process_list.pids_notrack)
+            for pid in teardown_pids:
                 proc = Process(options=self.options, config=self.config, pid=pid)
                 if proc.is_alive():
                     try:
@@ -1228,6 +1229,14 @@ class ProcessList:
 
         return False
 
+    def demote_to_notrack(self, pid):
+        """Move a PID to pids_notrack without releasing its retained monitor handle."""
+        pid = int(pid)
+        if pid in self.pids:
+            self.pids.remove(pid)
+        if pid not in self.pids_notrack:
+            self.pids_notrack.append(pid)
+
     def remove_pid(self, pid):
         """Remove a process identifier from being tracked."""
         if pid in self.pids:
@@ -1287,7 +1296,7 @@ class CommandPipeHandler:
 
         with self.analyzer.process_lock:
             pid = int(data)
-            if pid not in self.analyzer.process_list.pids:
+            if not self.analyzer.process_list.has_pid(pid):
                 self.analyzer.process_list.add_pid(pid)  # , track=int(track))
             if pid in INJECT_LIST:
                 INJECT_LIST.remove(pid)
@@ -1365,7 +1374,7 @@ class CommandPipeHandler:
             with self.analyzer.process_lock:
                 if pid_int not in self.analyzer.CRITICAL_PROCESS_LIST:
                     self.analyzer.CRITICAL_PROCESS_LIST.append(pid_int)
-                if pid_int in self.analyzer.process_list.pids:
+                if self.analyzer.process_list.has_pid(pid_int):
                     return False
             servproc = Process(options=self.analyzer.options, config=self.analyzer.config, pid=target_pid)
             try:
@@ -1389,6 +1398,86 @@ class CommandPipeHandler:
         if dcom_pid:
             self.analyzer.DCOMLAUNCH_PID = int(dcom_pid)
             self._inject_service_pid(dcom_pid)
+
+    def _ensure_msiserver_monitored(self, exclude_pid=None):
+        """Ensure Windows Installer (msiserver) is running and injected without tracking it.
+
+        Unlike one-shot service hooks, msiserver is demand-started and can idle-stop
+        and restart under a new PID, so this checks the live service PID each time.
+        """
+        if (
+            ANALYSIS_TIMED_OUT
+            or is_option_enabled(self.analyzer.options, OPT_FREE)
+            or is_option_enabled(self.analyzer.options, OPT_KERNEL_ANALYSIS)
+        ):
+            return False
+
+        with self.analyzer.service_lock:
+            try:
+                msiserver_pid = pid_from_service_name("msiserver")
+            except Exception as e:
+                log.warning("Failed to query PID for msiserver service: %s", e)
+                return False
+
+            if not msiserver_pid:
+                call_kwargs = {}
+                startupinfo_cls = getattr(subprocess, "STARTUPINFO", None)
+                if startupinfo_cls is not None:
+                    si = startupinfo_cls()
+                    # STARTF_USESHOWWINDOW / SW_HIDE
+                    si.dwFlags = 1
+                    si.wShowWindow = 0
+                    call_kwargs["startupinfo"] = si
+                try:
+                    subprocess.run(
+                        ["net", "start", "msiserver"],
+                        capture_output=True,
+                        text=True,
+                        errors="replace",
+                        timeout=30,
+                        **call_kwargs,
+                    )
+                except (OSError, subprocess.SubprocessError) as e:
+                    log.warning("Failed to start msiserver service: %s", e)
+                try:
+                    msiserver_pid = pid_from_service_name("msiserver")
+                except Exception as e:
+                    log.warning("Failed to query PID for msiserver service: %s", e)
+                    return False
+
+            if not msiserver_pid:
+                return False
+
+            pid_int = int(msiserver_pid)
+            if exclude_pid is not None and pid_int == int(exclude_pid):
+                return False
+            with self.analyzer.process_lock:
+                if self.analyzer.process_list.has_pid(pid_int):
+                    return False
+
+        injected = False
+        with self.analyzer.pid_inject_lock(pid_int):
+            with self.analyzer.process_lock:
+                if self.analyzer.process_list.has_pid(pid_int):
+                    return False
+            servproc = Process(options=self.analyzer.options, config=self.analyzer.config, pid=pid_int)
+            try:
+                filepath = servproc.get_filepath()
+                if servproc.inject(interest=filepath, nosleepskip=True, count_process=False):
+                    self.analyzer._register_package_critical_pids([pid_int])
+                    self.analyzer.LASTINJECT_TIME = timeit.default_timer()
+                    log.info("Injected into msiserver process with pid %d", pid_int)
+                    injected = True
+                else:
+                    log.warning("Failed to inject into msiserver process with pid %d", pid_int)
+            except Exception as e:
+                log.warning("Failed to monitor msiserver process with pid %d: %s", pid_int, e)
+            finally:
+                servproc.close()
+
+        if injected:
+            KERNEL32.Sleep(500)
+        return injected
 
     def _handle_shell(self, data):
         explorer_pid = get_explorer_pid()
@@ -1464,13 +1553,25 @@ class CommandPipeHandler:
         can monitor the service more easily with less noise.
         """
         if not ANALYSIS_TIMED_OUT:
-            si = subprocess.STARTUPINFO()
-            # STARTF_USESHOWWINDOW
-            si.dwFlags = 1
-            # SW_HIDE
-            si.wShowWindow = 0
-            subprocess.call(f"sc config {servname.decode()} type= own", startupinfo=si)
+            call_kwargs = {}
+            startupinfo_cls = getattr(subprocess, "STARTUPINFO", None)
+            if startupinfo_cls is not None:
+                si = startupinfo_cls()
+                # STARTF_USESHOWWINDOW / SW_HIDE
+                si.dwFlags = 1
+                si.wShowWindow = 0
+                call_kwargs["startupinfo"] = si
+            servname_str = servname.decode(errors="replace") if isinstance(servname, bytes) else str(servname)
+            if servname_str and servname_str.strip() and not re.search(r'[\x00-\x1f/\\"=]', servname_str):
+                try:
+                    subprocess.call(["sc", "config", servname_str, "type=", "own"], timeout=30, **call_kwargs)
+                except (OSError, subprocess.SubprocessError) as e:
+                    log.warning("Failed to configure service %r: %s", servname_str, e)
+            else:
+                log.warning("Skipping sc config for invalid service name: %r", servname)
             log.info('Announced starting service "%s"', servname)
+            if servname_str.strip().lower() == "msiserver":
+                self._ensure_msiserver_monitored()
             services_pid = None
             with self.analyzer.service_lock:
                 if not self.analyzer.MONITORED_SERVICES:
@@ -1501,7 +1602,7 @@ class CommandPipeHandler:
         """
         log.info("Received shutdown request")
         with self.analyzer.process_lock:
-            pids = list(self.analyzer.process_list.pids)
+            pids = list(self.analyzer.process_list.pids) + list(self.analyzer.process_list.pids_notrack)
         should_dump = False
         for process_id in pids:
             event_name = TERMINATE_EVENT + str(process_id)
@@ -1547,7 +1648,10 @@ class CommandPipeHandler:
                 if self.analyzer.process_list.has_pid(process_id):
                     # This pid is already on the notrack list, move it to the
                     # list of tracked pids.
-                    if not self.analyzer.process_list.has_pid(process_id, notrack=False):
+                    if (
+                        not self.analyzer.process_list.has_pid(process_id, notrack=False)
+                        and process_id not in self.analyzer.CRITICAL_PROCESS_LIST
+                    ):
                         log.debug(
                             "Received request to inject pid=%d. It was already on our notrack list, moving it to the track list",
                             process_id,
@@ -1583,6 +1687,8 @@ class CommandPipeHandler:
                         # Add the new process ID to the list of monitored processes.
                         self.analyzer.process_list.add_pid(process_id)
 
+                    if isinstance(filename, str) and filename.lower() == "msiexec.exe":
+                        self._ensure_msiserver_monitored(exclude_pid=process_id)
                     proc.inject(interest=filepath, nosleepskip=True)
                     self.analyzer.LASTINJECT_TIME = timeit.default_timer()
                     log.info("Injected into process with pid %s and name %s", proc.pid, filename)
@@ -1607,7 +1713,7 @@ class CommandPipeHandler:
                     # monitored already, otherwise we would generate
                     # polluted logs.
                     with self.analyzer.process_lock:
-                        if process_id in self.analyzer.process_list.pids:
+                        if self.analyzer.process_list.has_pid(process_id):
                             return
                         already_pending = process_id in INJECT_LIST
                         num_injected = self.analyzer.NUM_INJECTED
@@ -1645,10 +1751,12 @@ class CommandPipeHandler:
                             log.info("Skipping injection into UIA/MSAA cross-bitness surrogate process %s (pid: %d)", filename, process_id)
                         elif not in_protected_path(filepath) and not self.analyzer.files.is_protected_filename(filename):
                             with self.analyzer.process_lock:
-                                if process_id in self.analyzer.process_list.pids:
+                                if self.analyzer.process_list.has_pid(process_id):
                                     return
                                 if process_id not in INJECT_LIST:
                                     INJECT_LIST.append(process_id)
+                            if isinstance(filename, str) and filename.lower() == "msiexec.exe":
+                                self._ensure_msiserver_monitored(exclude_pid=process_id)
                             _ = proc.inject(interest)
                             self.analyzer.LASTINJECT_TIME = timeit.default_timer()
                             if not already_pending:

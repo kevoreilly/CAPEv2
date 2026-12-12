@@ -141,6 +141,10 @@ def _is_memory_mapped_pe(pe, data: bytes, headers_end: int) -> bool:
     """Heuristically distinguish memory-mapped PE dumps from file-aligned PEs."""
     if not pe.sections:
         return False
+    # If all sections already have PointerToRawData == VirtualAddress, no
+    # memory-to-file section realignment is needed.
+    if all(s.PointerToRawData == s.VirtualAddress for s in pe.sections if s.VirtualAddress > 0):
+        return False
     first_va = min(s.VirtualAddress for s in pe.sections)
     max_va = max(s.VirtualAddress for s in pe.sections)
     if first_va < headers_end or max_va >= len(data):
@@ -148,6 +152,20 @@ def _is_memory_mapped_pe(pe, data: bytes, headers_end: int) -> bool:
     # In a memory-mapped dump, the gap between PE headers and the first mapped section
     # is zero-padded; in a file-aligned PE, the first section's raw data begins there.
     if first_va > headers_end and any(data[headers_end:first_va]):
+        return False
+    # If the buffer ends at or before the file-aligned raw end while virtual layout
+    # extends past EOF, the PE is file-aligned (even if the first section starts with
+    # zero padding or first_va == headers_end).
+    raw_end = max((s.PointerToRawData + s.SizeOfRawData for s in pe.sections if s.SizeOfRawData), default=0)
+    virtual_end = max(
+        (s.VirtualAddress + max(s.Misc_VirtualSize, s.SizeOfRawData) for s in pe.sections),
+        default=0,
+    )
+    if raw_end and len(data) <= raw_end and virtual_end > len(data):
+        return False
+    # When first_va == headers_end there is no header-to-section zero gap to verify;
+    # require the buffer to cover the virtual extent of sections and exceed raw_end.
+    if first_va == headers_end and (not raw_end or len(data) <= raw_end):
         return False
     return True
 
@@ -192,6 +210,7 @@ def rebuild_dotnet_pe(data: bytes) -> bytes:
             # Match FileAlignment to SectionAlignment
             pe.OPTIONAL_HEADER.FileAlignment = sec_align
             alignment_mask = sec_align - 1
+            sorted_vas = sorted(s.VirtualAddress for s in pe.sections if s.VirtualAddress > 0)
 
             # Update Section Headers
             for section in pe.sections:
@@ -199,8 +218,19 @@ def rebuild_dotnet_pe(data: bytes) -> bytes:
                 if sec_off + 24 > len(modified):
                     continue
                 section.PointerToRawData = section.VirtualAddress
-                # SizeOfRawData should be VirtualSize aligned to FileAlignment
-                section.SizeOfRawData = (section.Misc_VirtualSize + alignment_mask) & ~alignment_mask
+                # SizeOfRawData should be VirtualSize aligned to FileAlignment;
+                # do not zero out SizeOfRawData when Misc_VirtualSize is 0.
+                if section.Misc_VirtualSize > 0:
+                    raw_size = (section.Misc_VirtualSize + alignment_mask) & ~alignment_mask
+                elif section.SizeOfRawData > 0:
+                    raw_size = (section.SizeOfRawData + alignment_mask) & ~alignment_mask
+                else:
+                    next_vas = [va for va in sorted_vas if va > section.VirtualAddress]
+                    span = (next_vas[0] if next_vas else len(modified)) - section.VirtualAddress
+                    raw_size = max(0, span)
+
+                max_avail = max(0, len(modified) - section.PointerToRawData)
+                section.SizeOfRawData = min(raw_size, max_avail)
 
                 # Overwrite physical bytes in header
                 struct.pack_into("<I", modified, sec_off + 16, section.SizeOfRawData)
@@ -211,12 +241,24 @@ def rebuild_dotnet_pe(data: bytes) -> bytes:
             if opt_off + 40 <= len(modified):
                 struct.pack_into("<I", modified, opt_off + 36, pe.OPTIONAL_HEADER.FileAlignment)
 
+        # Valid mapped section byte ranges in `modified` for COR20 lookup/synthesis
+        section_ranges = []
+        for section in pe.sections:
+            sec_start = section.VirtualAddress if memory_mapped else section.PointerToRawData
+            sec_size = section.SizeOfRawData
+            if sec_start >= headers_end and sec_size > 0:
+                sec_end = min(len(modified), sec_start + sec_size)
+                if sec_end > sec_start:
+                    section_ranges.append((sec_start, sec_end))
+        section_ranges.sort()
+        first_section_start = section_ranges[0][0] if section_ranges else headers_end
+
         # 2. Restore .NET Data Directory if missing
         dotnet_dir_index = 14  # IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR
         if dotnet_dir_index < len(pe.OPTIONAL_HEADER.DATA_DIRECTORY):
             dotnet_dir = pe.OPTIONAL_HEADER.DATA_DIRECTORY[dotnet_dir_index]
             if dotnet_dir.VirtualAddress == 0 or dotnet_dir.Size == 0:
-                bsjb_offset = modified.find(b"BSJB", headers_end)
+                bsjb_offset = modified.find(b"BSJB", first_section_start)
                 if bsjb_offset != -1:
                     if memory_mapped:
                         metadata_rva = bsjb_offset
@@ -232,20 +274,25 @@ def rebuild_dotnet_pe(data: bytes) -> bytes:
                     # Backwards scan for existing IMAGE_COR20_HEADER (cb=0x48, Major=2, Minor=5, MetaData=metadata_rva)
                     search_prefix = struct.pack("<IHHI", 0x48, 2, 5, metadata_rva)
                     cor20_offset = 0
+                    cor20_rva = 0
 
-                    search_start = max(headers_end, bsjb_offset - 4096)
+                    search_start = max(first_section_start, bsjb_offset - 4096)
                     for i in range(bsjb_offset - 12, search_start - 1, -1):
                         if modified[i : i + 12] == search_prefix:
-                            cor20_offset = i
-                            break
+                            cand_rva = i if memory_mapped else (pe.get_rva_from_offset(i) or 0)
+                            if cand_rva != 0:
+                                cor20_offset = i
+                                cor20_rva = cand_rva
+                                break
 
+                    dir_offset = dotnet_dir.get_file_offset()
                     if cor20_offset != 0:
                         # Update MetaData.Size if zero
                         if cor20_offset + 16 <= len(modified):
                             existing_meta_size = struct.unpack_from("<I", modified, cor20_offset + 12)[0]
                             if existing_meta_size == 0 and metadata_size > 0:
                                 struct.pack_into("<I", modified, cor20_offset + 12, metadata_size)
-                    else:
+                    elif dir_offset + 8 <= len(modified):
                         # Synthesize an IMAGE_COR20_HEADER (72 = 0x48 bytes)
                         # ECMA-335 II.25.3.3:
                         # cb (4), Major (2), Minor (2), MetaData.RVA (4), MetaData.Size (4),
@@ -261,22 +308,27 @@ def rebuild_dotnet_pe(data: bytes) -> bytes:
                             0,              # EntryPointToken
                         ) + (b"\x00" * 48)
 
-                        # Look for 72 bytes of zero padding after PE headers and before bsjb_offset
-                        if bsjb_offset - 72 >= headers_end and modified[bsjb_offset - 72 : bsjb_offset] == b"\x00" * 72:
-                            cor20_offset = bsjb_offset - 72
-                            modified[cor20_offset : cor20_offset + 72] = cor20_header
-                        else:
-                            zero_block = b"\x00" * 72
-                            pad_pos = modified.rfind(zero_block, headers_end, bsjb_offset)
+                        # Look for 72 bytes of zero padding inside valid section ranges before bsjb_offset
+                        zero_block = b"\x00" * 72
+                        cand_offset = -1
+                        for sec_start, sec_end in reversed(section_ranges):
+                            slice_end = min(sec_end, bsjb_offset)
+                            if slice_end - sec_start < 72:
+                                continue
+                            pad_pos = modified.rfind(zero_block, sec_start, slice_end)
                             if pad_pos != -1:
-                                cor20_offset = pad_pos
-                                modified[cor20_offset : cor20_offset + 72] = cor20_header
+                                cand_rva = pad_pos if memory_mapped else (pe.get_rva_from_offset(pad_pos) or 0)
+                                if cand_rva != 0:
+                                    cand_offset = pad_pos
+                                    cor20_rva = cand_rva
+                                    break
 
-                    if cor20_offset != 0:
-                        cor20_rva = cor20_offset if memory_mapped else (pe.get_rva_from_offset(cor20_offset) or 0)
-                        dir_offset = dotnet_dir.get_file_offset()
-                        if cor20_rva != 0 and dir_offset + 8 <= len(modified):
-                            struct.pack_into("<II", modified, dir_offset, cor20_rva, 0x48)
+                        if cand_offset != -1 and cor20_rva != 0:
+                            cor20_offset = cand_offset
+                            modified[cor20_offset : cor20_offset + 72] = cor20_header
+
+                    if cor20_offset != 0 and cor20_rva != 0 and dir_offset + 8 <= len(modified):
+                        struct.pack_into("<II", modified, dir_offset, cor20_rva, 0x48)
 
         return bytes(modified)
     finally:

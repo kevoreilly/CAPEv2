@@ -1,10 +1,14 @@
 """Tests for lib.cuckoo.common.dotnet_utils."""
 
+import os
 import struct
+from unittest.mock import MagicMock, patch
+
 import pefile
 
 from lib.cuckoo.common.dotnet_utils import (
     _get_bsjb_metadata_size,
+    _is_memory_mapped_pe,
     dotnet_user_strings,
     rebuild_dotnet_pe,
 )
@@ -215,3 +219,151 @@ def test_rebuild_dotnet_pe_invalid_section_alignment():
     # Set SectionAlignment (offset 32 in OptionalHeader) to 0
     struct.pack_into("<I", raw, opt_off + 32, 0)
     assert rebuild_dotnet_pe(bytes(raw)) == bytes(raw)
+
+
+def test_rebuild_dotnet_pe_does_not_synthesize_cor20_in_unmapped_gap():
+    """Synthesized COR20 must never be placed in the unmapped [headers_end:first_va] gap."""
+    raw = bytearray(_make_test_pe(include_bsjb=True, include_cor20=False))
+    bsjb_offset = raw.find(b"BSJB")
+    assert bsjb_offset == 0x1200
+    # Keep [0x200:0x1000] zero-padded (memory-mapped gap), but fill [0x1000:bsjb_offset]
+    # with non-zero bytes so no 72-byte zero block exists inside the mapped section before BSJB.
+    raw[0x1000:bsjb_offset] = b"\x90" * (bsjb_offset - 0x1000)
+
+    rebuilt = rebuild_dotnet_pe(bytes(raw))
+    # Unmapped gap must remain untouched (all zeros)
+    assert rebuilt[0x200:0x1000] == b"\x00" * 0xE00
+    pe = pefile.PE(data=rebuilt)
+    assert pe.OPTIONAL_HEADER.DATA_DIRECTORY[14].VirtualAddress == 0
+    assert pe.OPTIONAL_HEADER.DATA_DIRECTORY[14].Size == 0
+    pe.close()
+
+
+def test_is_memory_mapped_pe_false_for_file_aligned_zero_padded_first_section():
+    """File-aligned PE with zero-padded first section and no COM descriptor must not be treated as memory-mapped."""
+    dos_header = bytearray(128)
+    dos_header[0:2] = b"MZ"
+    struct.pack_into("<I", dos_header, 60, 0x80)
+    nt_sig = b"PE\x00\x00"
+    file_header = struct.pack("<HHIIIHH", 0x14C, 1, 0, 0, 0, 224, 0x102)
+    opt_fields = struct.pack(
+        "<HBBIIIIIIIIIHHHHHHIIIIHHIIIIII",
+        0x10B, 1, 0, 0x1000, 0, 0, 0x1000, 0x1000, 0x2000, 0x400000,
+        0x1000, 0x200, 4, 0, 0, 0, 4, 0, 0, 0x2000, 0x200, 0, 3, 0,
+        0x100000, 0x1000, 0x100000, 0x1000, 0, 16,
+    )
+    data_dirs = bytearray(16 * 8)  # Missing/zeroed COM descriptor
+    sec_header = struct.pack("<8sIIIIIIHHI", b".text\x00\x00\x00", 0x1000, 0x1000, 0x1000, 0x200, 0, 0, 0, 0, 0x60000020)
+    headers = (dos_header + nt_sig + file_header + opt_fields + data_dirs + sec_header).ljust(0x200, b"\x00")
+    # First 0xE00 bytes of section (file offsets 0x200..0x1000) are zeros; code starts at 0x1000
+    body = bytearray(0x1000)
+    body[0xE00:0xE10] = b"\x90" * 16
+    raw = bytes(headers + body)  # len == 0x1200 == raw_end < virtual_end (0x2000)
+
+    pe = pefile.PE(data=raw)
+    try:
+        assert _is_memory_mapped_pe(pe, raw, 0x200) is False
+    finally:
+        pe.close()
+
+    rebuilt = rebuild_dotnet_pe(raw)
+    assert rebuilt == raw
+
+
+def test_is_memory_mapped_pe_false_when_first_va_equals_headers_end():
+    """File-aligned PE where first_va == headers_end must not be falsely flagged as memory-mapped."""
+    dos_header = bytearray(128)
+    dos_header[0:2] = b"MZ"
+    struct.pack_into("<I", dos_header, 60, 0x80)
+    nt_sig = b"PE\x00\x00"
+    file_header = struct.pack("<HHIIIHH", 0x14C, 1, 0, 0, 0, 224, 0x102)
+    opt_fields = struct.pack(
+        "<HBBIIIIIIIIIHHHHHHIIIIHHIIIIII",
+        0x10B, 1, 0, 0x400, 0, 0, 0x1000, 0x1000, 0x2000, 0x400000,
+        0x1000, 0x1000, 4, 0, 0, 0, 4, 0, 0, 0x2000, 0x1000, 0, 3, 0,
+        0x100000, 0x1000, 0x100000, 0x1000, 0, 16,
+    )
+    data_dirs = bytearray(16 * 8)
+    sec_header = struct.pack("<8sIIIIIIHHI", b".text\x00\x00\x00", 0x400, 0x1000, 0x400, 0x1000, 0, 0, 0, 0, 0x60000020)
+    headers = (dos_header + nt_sig + file_header + opt_fields + data_dirs + sec_header).ljust(0x1000, b"\x00")
+    body = b"\x90" * 0x400
+    raw = bytes(headers + body)
+
+    pe = pefile.PE(data=raw)
+    try:
+        assert _is_memory_mapped_pe(pe, raw, 0x1000) is False
+    finally:
+        pe.close()
+    assert rebuild_dotnet_pe(raw) == raw
+
+
+def test_rebuild_dotnet_pe_zero_virtual_size_and_clamping():
+    """Misc_VirtualSize == 0 must not zero SizeOfRawData, and SizeOfRawData must be clamped to EOF."""
+    # Case 1: Misc_VirtualSize == 0 with non-zero SizeOfRawData (0x200)
+    raw_zero_vsize = bytearray(_make_test_pe(include_bsjb=True, include_cor20=True))
+    pe = pefile.PE(data=bytes(raw_zero_vsize))
+    sec_off = pe.sections[0].get_file_offset()
+    pe.close()
+    struct.pack_into("<I", raw_zero_vsize, sec_off + 8, 0)  # Misc_VirtualSize = 0
+    rebuilt = rebuild_dotnet_pe(bytes(raw_zero_vsize))
+    pe_rebuilt = pefile.PE(data=rebuilt)
+    assert pe_rebuilt.sections[0].SizeOfRawData == 0x1000
+    assert pe_rebuilt.sections[0].PointerToRawData + pe_rebuilt.sections[0].SizeOfRawData <= len(rebuilt)
+    pe_rebuilt.close()
+
+    # Case 2: Misc_VirtualSize == 0 and SizeOfRawData == 0 -> falls back to EOF span
+    raw_both_zero = bytearray(raw_zero_vsize)
+    struct.pack_into("<I", raw_both_zero, sec_off + 16, 0)  # SizeOfRawData = 0
+    rebuilt_both = rebuild_dotnet_pe(bytes(raw_both_zero))
+    pe_both = pefile.PE(data=rebuilt_both)
+    assert pe_both.sections[0].SizeOfRawData == 0x1000
+    pe_both.close()
+
+    # Case 3: Misc_VirtualSize exceeds buffer length -> clamped to len(modified) - PointerToRawData
+    raw_oversized = bytearray(_make_test_pe(include_bsjb=True, include_cor20=True))
+    struct.pack_into("<I", raw_oversized, sec_off + 8, 0x5000)  # Misc_VirtualSize = 0x5000
+    rebuilt_clamped = rebuild_dotnet_pe(bytes(raw_oversized))
+    pe_clamped = pefile.PE(data=rebuilt_clamped)
+    assert pe_clamped.sections[0].PointerToRawData == 0x1000
+    assert pe_clamped.sections[0].SizeOfRawData == len(rebuilt_clamped) - 0x1000
+    pe_clamped.close()
+
+
+def test_cape_process_file_rebuilds_to_temp_file_and_cleans_up(tmp_path):
+    """CAPE.process_file must not write *_rebuilt into the source directory and must handle None metadata."""
+    from modules.processing import CAPE as cape_module
+
+    src_dir = tmp_path / "procdump"
+    src_dir.mkdir()
+    dump_file = src_dir / "dump.bin"
+    dump_file.write_bytes(_make_test_pe(include_bsjb=True, include_cor20=True))
+
+    cape = cape_module.CAPE.__new__(cape_module.CAPE)
+    captured = {}
+
+    def fake_inner(file_path, append_file, metadata, *, category, duplicated, metadata_key):
+        captured["active_path"] = file_path
+        captured["metadata_key"] = metadata_key
+        captured["exists_during_call"] = os.path.exists(file_path)
+
+    cape._process_file_inner = fake_inner
+
+    fake_conf = MagicMock()
+    fake_conf.CAPE.get.side_effect = lambda key, default=None: True if key == "dotnet_rebuild" else default
+
+    with patch.object(cape_module, "processing_conf", fake_conf):
+        cape.process_file(
+            str(dump_file),
+            False,
+            {"metadata": None},
+            category="procdump",
+            duplicated={"sha256": set()},
+        )
+
+    assert captured["exists_during_call"] is True
+    assert captured["metadata_key"] == str(dump_file)
+    assert captured["active_path"] != str(dump_file)
+    # Temp file cleaned up in finally
+    assert not os.path.exists(captured["active_path"])
+    # Source directory contains only the original dump file (no *_rebuilt pollution)
+    assert [p.name for p in src_dir.iterdir()] == ["dump.bin"]

@@ -26,11 +26,17 @@
     }
 
     function load_chunk(pid, pagenum, callback) {
-        $("#process_" + pid + " div.calltable").load("/analysis/chunk/{{id}}/" + pid + "/" + pagenum + "/", function (data, status, xhr) {
-            if (status == "error") {
-                $("#process_" + pid + " div.calltable").html('<div class="alert alert-danger">Error loading data. Please reload the page.</div>');
-            }
-            else {
+        fetch("/analysis/chunk/{{id}}/" + pid + "/" + pagenum + "/", {
+            headers: { "X-Requested-With": "XMLHttpRequest" }
+        })
+            .then(function (response) {
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                return response.text();
+            })
+            .then(function (data) {
+                $("#process_" + pid + " div.calltable").html(data);
                 $("#process_" + pid + " ul.pagination").html(paginationbar(parseInt($("#process_" + pid).data("length")), pagenum));
                 $("#process_" + pid + " ul.pagination a").click(function (e) {
                     e.preventDefault();
@@ -39,8 +45,10 @@
                     load_chunk(pid, parseInt(t.text()));
                 });
                 typeof callback === 'function' && callback();
-            }
-        });
+            })
+            .catch(function () {
+                $("#process_" + pid + " div.calltable").html('<div class="alert alert-danger">Error loading data. Please reload the page.</div>');
+            });
 
         $("#top_pagination").removeClass("d-none");
         $("#bottom_pagination").removeClass("d-none");
@@ -78,18 +86,27 @@
         var apis = inputValue.split(',').map(api => api.trim()).join(',');
         var encodedlist = (apis === "") ? encodeURI("!null") : encodeURI(apis);
 
-        $("#process_" + pid + " div.calltable").load("/analysis/filtered/{{id}}/" + pid + "/" + category + "/" + encodedlist + "/" + caller + "/" + tid + "/", function (data, status, xhr) {
-            if (status == "error") {
-                $("#process_" + pid + " div.calltable").html('<div class="alert alert-danger">Error loading data.</div>');
-            }
-            else {
+        fetch("/analysis/filtered/{{id}}/" + pid + "/" + category + "/" + encodedlist + "/" + caller + "/" + tid + "/", {
+            headers: { "X-Requested-With": "XMLHttpRequest" }
+        })
+            .then(function (response) {
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                return response.text();
+            })
+            .then(function (data) {
+                $("#process_" + pid + " div.calltable").html(data);
                 $("#process_" + pid + " div.pagination ul").html(paginationbar(0, 0));
                 $("#process_" + pid + " div.pagination a").click(function (e) {
+                    e.preventDefault();
                     var t = $(e.target);
                     load_chunk(t.parents("#process_" + pid).data("pid"), parseInt(t.text()));
                 });
-            }
-        });
+            })
+            .catch(function () {
+                $("#process_" + pid + " div.calltable").html('<div class="alert alert-danger">Error loading data.</div>');
+            });
 
         $("#top_pagination").addClass("d-none");
         $("#bottom_pagination").addClass("d-none");

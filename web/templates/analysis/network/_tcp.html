@@ -59,18 +59,28 @@ $(function () {
 
         var choice = $(this).closest('tr').attr('data');
 
-        $.get("/analysis/{{id}}/pcapstream/"+choice+"/", function(data, status, xhr) {
-            if (status == "error") {
-                $section.find("div.stream").html("Error loading data. Please reload the page and if the error persists contact us.");
-            } else {
+        fetch("/analysis/{{id}}/pcapstream/" + choice + "/", {
+            headers: { "X-Requested-With": "XMLHttpRequest" }
+        })
+            .then(function(response) {
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                var contentType = response.headers.get("content-type") || "";
+                if (contentType.indexOf("application/json") === -1) {
+                    throw new Error("Unexpected response type");
+                }
+                return response.json();
+            })
+            .then(function(data) {
                 var out = $("<ul class=\"tcp-flow\">");
                 var first = undefined;
-                console.log("get result", data, status, xhr);
                 for (var i in data) {
                     var p = data[i];
                     var tuple = p.src + ":" + p.sport + " &rarr; " + p.dst + ":" + p.dport;
 
                     if (first == undefined) first = tuple;
+                    var tcpclass, icon;
                     if (first != tuple) {
                         tcpclass = "tcp-in";
                         icon = "<i class=\"fa fa-chevron-down\" title=\"Inbound\"></i>";
@@ -83,9 +93,10 @@ $(function () {
                     out.append(li);
                 }
                 $section.find("div.stream").html(out);
-                console.log(out);
-            }
-        });
+            })
+            .catch(function() {
+                $section.find("div.stream").html("Error loading data. Please reload the page and if the error persists contact us.");
+            });
     });
     // autoload first one
     var $row = $("section#tcp table tr.connrow").first().click();

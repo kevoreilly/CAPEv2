@@ -9,7 +9,7 @@
             </p>
             <p class="mb-0">
                 To improve analysis performance and avoid log truncation, consider resubmitting the file with the following exclusion options:<br>
-                <code class="d-inline-block p-2 mt-2 bg-dark text-white rounded user-select-all">exclude-apis={{ analysis.behavior.summary.apispam_exclude_apis }}</code>
+                <code class="d-inline-block p-2 mt-2 bg-dark text-white rounded user-select-all">exclude-apis={{ analysis.behavior.summary.apispam_exclude_apis|join:":" }}</code>
             </p>
         </div>
     {% endif %}

@@ -573,6 +573,7 @@ class Summary:
     """Generates summary information."""
 
     key = "summary"
+    DEFAULT_APISPAM_LIMIT = 2000
 
     def __init__(self, options, task=None):
         self.keys = _UniqueList()
@@ -588,7 +589,7 @@ class Summary:
         self.created_services = _UniqueList()
         self.executed_commands = _UniqueList()
         self.resolved_apis = _UniqueList()
-        self.api_counts = defaultdict(int)
+        self.api_counts = defaultdict(lambda: defaultdict(int))
         self.options = options
         self.task = task
 
@@ -605,14 +606,14 @@ class Summary:
             self.detect_apispam = bool(raw_detect)
 
         raw_limit = (
-            self.options.get("apispam_limit", 256)
+            self.options.get("apispam_limit", self.DEFAULT_APISPAM_LIMIT)
             if hasattr(self.options, "get")
-            else getattr(self.options, "apispam_limit", 256)
+            else getattr(self.options, "apispam_limit", self.DEFAULT_APISPAM_LIMIT)
         )
         try:
-            self.apispam_limit = int(raw_limit if raw_limit is not None else 256)
+            self.apispam_limit = int(raw_limit if raw_limit is not None else self.DEFAULT_APISPAM_LIMIT)
         except (ValueError, TypeError):
-            self.apispam_limit = 256
+            self.apispam_limit = self.DEFAULT_APISPAM_LIMIT
 
         self.dispatch = {
             "NtCreateKey": self._handle_NtCreateKey,
@@ -819,7 +820,8 @@ class Summary:
                 repeated = max(0, int(call.get("repeated", 0) or 0))
             except (ValueError, TypeError):
                 repeated = 0
-            self.api_counts[api] += 1 + repeated
+            pid = process.get("process_id") if isinstance(process, dict) else None
+            self.api_counts[pid][api] += 1 + repeated
         if not api:
             return
         handler = self.dispatch.get(api)
@@ -895,10 +897,17 @@ class Summary:
         @return: Summary of keys, read keys, written keys, mutexes and files.
         """
         apispam = []
-        apispam_exclude_apis = ""
+        apispam_exclude_apis = []
 
         if self.detect_apispam and self.apispam_limit > 0:
-            apispam = sorted(api for api, count in self.api_counts.items() if count >= self.apispam_limit)
+            apispam = sorted(
+                {
+                    api
+                    for counts in self.api_counts.values()
+                    for api, count in counts.items()
+                    if count >= self.apispam_limit
+                }
+            )
 
             if apispam:
                 existing = []
@@ -913,8 +922,7 @@ class Summary:
                     existing_exclude = parsed_options.get("exclude-apis", "")
                     if isinstance(existing_exclude, str) and existing_exclude:
                         existing = [item for item in existing_exclude.split(":") if item]
-                merged = sorted(set(existing + apispam))
-                apispam_exclude_apis = ":".join(merged)
+                apispam_exclude_apis = sorted(set(existing + apispam))
 
         # Unwrap to plain lists: everything downstream (json, orjson, bson, the web UI)
         # expects a list, and nothing after this point needs the membership index.

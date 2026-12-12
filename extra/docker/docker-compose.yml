@@ -4,14 +4,16 @@ networks:
     internal: true
 
 services:
-  # Optional central REST API Gateway (only started when '--profile api' is used)
+  # Optional/planned central REST API Gateway (only started when '--profile api' is used).
+  # No in-tree gateway image or Dockerfile is shipped yet; provide your own image implementing
+  # the /execute endpoint before enabling '--profile api'.
   api-gateway:
     image: capesandbox/cape-api-gateway:latest
     container_name: cape-api-gateway
     profiles: ["api"]
     restart: unless-stopped
     ports:
-      - "8000:8000"  # Exposed to allow CAPE worker connections
+      - "127.0.0.1:8000:8000"  # Bound to localhost; place behind an authenticated reverse proxy/VPN for remote workers
     networks:
       - default      # Connected to host bridge to listen to incoming CAPE requests
       - offline_net  # Connected to internal offline network to route to tool containers
@@ -82,6 +84,7 @@ services:
       - /tmp/cape-external:/tmp/cape-external
     entrypoint: ["sleep", "infinity"]
 
+  # Uses non-free RARLAB unrar (from Ubuntu multiverse) because unrar-free lacks RAR5 and -kb/-p support
   cape-unrar:
     image: capesandbox/cape-unrar:latest
     profiles: ["extra"]
@@ -89,7 +92,7 @@ services:
       context: .
       dockerfile_inline: |
         FROM ubuntu:24.04
-        RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends unrar-free procps && rm -rf /var/lib/apt/lists/*
+        RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends unrar procps && rm -rf /var/lib/apt/lists/*
     container_name: cape-unrar
     restart: unless-stopped
     network_mode: "none"

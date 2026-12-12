@@ -5,7 +5,11 @@ import subprocess
 import zipfile
 from unittest.mock import MagicMock, mock_open, patch
 
-from lib.cuckoo.common.integrations.file_extra_info import ToolDispatcher, _is_within_shared_volume
+from lib.cuckoo.common.integrations.file_extra_info import (
+    ToolDispatcher,
+    _is_within_shared_volume,
+    _resolve_tools_folder,
+)
 
 
 class TestDockerExtraInfo:
@@ -495,5 +499,25 @@ class TestDockerExtraInfo:
             assert dispatcher._get_docker_client() is client_child
             assert mock_docker_mod.from_env.call_count == 2
 
+    @patch("lib.cuckoo.common.integrations.file_extra_info.cfg")
+    @patch("lib.cuckoo.common.integrations.file_extra_info.processing_conf")
+    @patch("lib.cuckoo.common.integrations.file_extra_info.integration_conf")
+    def test_resolve_tools_folder_preserves_tmppath_when_docker_disabled(
+        self, mock_integration_conf, mock_processing_conf, mock_cfg
+    ):
+        """Host-only installs (docker_extra_info.enabled = no) must preserve custom cuckoo.conf:tmppath."""
+        mock_cfg.cuckoo = {"tmppath": "/var/tmp/custom-cape"}
+        mock_processing_conf.docker_extra_info = {}
+        mock_integration_conf.docker_extra_info = {
+            "enabled": False,
+            "shared_volume_path": "/tmp/cape-external",
+        }
+        assert _resolve_tools_folder() == "/var/tmp/custom-cape/cape-external"
 
+        # When docker_extra_info is enabled, shared_volume_path takes precedence
+        mock_integration_conf.docker_extra_info = {
+            "enabled": True,
+            "shared_volume_path": "/srv/cape-docker-shared",
+        }
+        assert _resolve_tools_folder() == "/srv/cape-docker-shared"
 

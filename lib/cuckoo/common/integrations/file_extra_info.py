@@ -163,10 +163,18 @@ def _get_docker_extra_info_conf():
     return int_docker or proc_docker or {}
 
 
+def _resolve_tools_folder() -> str:
+    """Return shared_volume_path when docker_extra_info is enabled, else <cuckoo.conf:tmppath>/cape-external."""
+    docker_conf = _get_docker_extra_info_conf()
+    if docker_conf.get("enabled", False) and docker_conf.get("shared_volume_path"):
+        return docker_conf.get("shared_volume_path")
+    return os.path.join(cfg.cuckoo.get("tmppath", "/tmp"), "cape-external")
+
+
 exclude_startswith = ("parti_",)
 excluded_extensions = (".parti",)
 _default_tools_folder = os.path.join(cfg.cuckoo.get("tmppath", "/tmp"), "cape-external")
-tools_folder = _get_docker_extra_info_conf().get("shared_volume_path") or _default_tools_folder
+tools_folder = _resolve_tools_folder()
 
 extra_info_modules = file_extra_info_load_modules(CUCKOO_ROOT)
 

@@ -37,7 +37,7 @@ Instead of running vulnerable file extraction utilities directly on the host or 
 The system operates in one of two modes:
 
 1. **Mounted Mode (Local Exec - Recommended):** CAPE writes files to a shared volume and invokes execution via the Docker socket (``docker-py`` SDK or ``sudo docker exec``).
-2. **API Mode (Centralized Extraction Server):** Useful for multi-node deployments. CAPE communicates over HTTP with a central FastAPI Gateway that mounts the volume and orchestrates the containers.
+2. **API Mode (Optional / Planned Centralized Extraction Server):** Intended for multi-node deployments where CAPE communicates over HTTP with a central FastAPI Gateway that mounts the volume and orchestrates the containers. Note that no in-tree API gateway service or image is bundled yet; use ``mounted`` mode unless you provide your own ``api-gateway`` image implementing ``POST /execute``.
 
 ---------------------------------------------------------
 Dynamic Custom Modules Support (file_extra_info_modules/)
@@ -45,7 +45,7 @@ Dynamic Custom Modules Support (file_extra_info_modules/)
 
 CAPEv2 supports loading custom extraction modules dynamically from the ``lib/cuckoo/common/integrations/file_extra_info_modules/`` directory (e.g., ``msi_extract.py``).
 
-To make this architecture fully extensible and seamless:
+To keep this architecture extensible:
 
 *   **Pure-Python logic** (such as seeking byte offsets in ``overlay.py`` or reading zip files in ``pyinstaller.py``) runs natively on the host because it is secure and does not execute compiled binaries.
 *   **Compiled binary invocations** are intercepted at the central ``run_tool`` function. Any custom module that calls ``run_tool`` (such as ``msi_extract.py`` calling ``msiextract`` or ``7z``) **automatically inherits full Docker containerization and network isolation with zero code changes**.
@@ -85,14 +85,15 @@ Save the following file to ``extra/docker/docker-compose.yml``. This configurati
 .. code-block:: yaml
 
     services:
-      # Optional central REST API Gateway (only started when '--profile api' is used)
+      # Optional/planned central REST API Gateway (only started when '--profile api' is used;
+      # requires a user-provided image implementing /execute)
       api-gateway:
         image: capesandbox/cape-api-gateway:latest
         container_name: cape-api-gateway
         profiles: ["api"]
         restart: unless-stopped
         ports:
-          - "8000:8000"
+          - "127.0.0.1:8000:8000"
         volumes:
           - /var/run/docker.sock:/var/run/docker.sock
           - /tmp/cape-external:/tmp/cape-external
@@ -155,13 +156,20 @@ To secure production environments, **do not** add the ``cape`` user to the ``doc
 =========================
 
 Add the following lines to ``/etc/sudoers`` (use ``sudo visudo`` to edit safely). The rule must match the
-command line CAPEv2 emits **exactly**, including the ``-u <uid>:<gid> -w <shared_volume_path>`` arguments that precede the
-container name, otherwise sudo falls through to a password prompt:
+command line CAPEv2 emits **exactly**, including the fixed ``-u <uid>:<gid> -w <shared_volume_path>`` arguments that precede the
+container name, otherwise sudo falls through to a password prompt. Replace ``1000\:1000`` below with the exact UID and GID
+of your ``cape`` service user (``id -u cape`` and ``id -g cape``; the colon must be escaped as ``\:`` in sudoers):
+
+.. warning::
+
+    Never use ``-u *`` in ``/etc/sudoers``. Sudoers ``*`` wildcards match spaces and additional flags, which would allow
+    injecting arguments such as ``-u 0:0 --privileged`` before ``-w``. Always pin an explicit ``<uid>\:<gid>`` (or invoke
+    a root-owned wrapper script that validates the container name and arguments before calling ``docker exec``).
 
 .. code-block:: sudoers
 
-    # Allow cape user to run exec on specific container tools without password prompts
-    cape ALL=(ALL) NOPASSWD: /usr/bin/docker exec -u * -w /tmp/cape-external cape-innoextract *, /usr/bin/docker exec -u * -w /tmp/cape-external cape-7z *, /usr/bin/docker exec -u * -w /tmp/cape-external cape-upx *
+    # Allow cape user to run exec on specific container tools with a pinned UID:GID
+    cape ALL=(ALL) NOPASSWD: /usr/bin/docker exec -u 1000\:1000 -w /tmp/cape-external cape-innoextract *, /usr/bin/docker exec -u 1000\:1000 -w /tmp/cape-external cape-7z *, /usr/bin/docker exec -u 1000\:1000 -w /tmp/cape-external cape-upx *
 
 2. Enable in CAPEv2 Configuration
 =================================
@@ -216,8 +224,8 @@ How to Build Custom Images Locally
 
 If you need to patch an extractor or customize a dependency (e.g., adding local scripts or updating a compiler inside a container):
 
-1. Edit the tool's local Dockerfile under ``extra/docker/<tool>/Dockerfile``.
-2. Recompile the image locally:
+1. Edit the tool's inline ``build.dockerfile_inline`` definition in ``extra/docker/docker-compose.yml``.
+2. Recompile the image locally (add ``--profile extra`` when building optional services such as ``cape-msiextract`` or ``cape-unrar``):
 
    .. code-block:: bash
 

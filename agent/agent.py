@@ -30,7 +30,7 @@ from email.policy import default as email_policy
 from io import BufferedIOBase, BytesIO, StringIO
 from threading import Lock, RLock, Thread, local as thread_local
 from typing import Any, Dict, IO, Iterable, Optional, Tuple, Union
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
 try:
@@ -48,7 +48,7 @@ if sys.version_info[:2] < (3, 6):
 #if sys.maxsize > 2**32 and sys.platform == "win32":
 #    sys.exit("You should install python3 x86! not x64")
 
-AGENT_VERSION = "0.27"
+AGENT_VERSION = "0.28"
 AGENT_FEATURES = [
     "execpy",
     "execute",
@@ -83,50 +83,90 @@ if sys.platform == "win32":
     WAIT_FAILED = 0xFFFFFFFF
 
 
+_LOG_SPOOL_MAX_BYTES = 256 * 1024
+_TIMEOUT_ERRORS = (socket.timeout, TimeoutError)
+_CONN_ERRORS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError)
+
+
+def _default_spool_dir() -> Optional[str]:
+    if sys.platform == "win32":
+        candidate = os.path.join(tempfile.gettempdir(), "agent_spool")
+    else:
+        uid = os.getuid() if hasattr(os, "getuid") else 0
+        candidate = f"/var/tmp/agent_spool_{uid}"
+    try:
+        os.makedirs(candidate, exist_ok=True)
+        if os.access(candidate, os.W_OK | os.X_OK):
+            return candidate
+    except OSError:
+        pass
+    return None
+
+
 class ThreadSafeStringIO(StringIO):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(self, initial_value: str = "", newline: str = "\n", max_mem_bytes: int = _LOG_SPOOL_MAX_BYTES, spool_dir: Optional[str] = None):
+        super().__init__(newline=newline)
         self._lock = RLock()
+        if spool_dir:
+            os.makedirs(spool_dir, exist_ok=True)
+        self._spool = tempfile.SpooledTemporaryFile(max_size=max_mem_bytes, mode="w+b", dir=spool_dir)
+        if initial_value:
+            self.write(initial_value)
 
     def write(self, s):
+        if not s:
+            return 0
         with self._lock:
-            return super().write(s)
+            self._spool.write(s.encode("utf-8", errors="replace"))
+            return len(s)
 
     def writelines(self, lines):
         with self._lock:
-            return super().writelines(lines)
+            for line in lines:
+                self.write(line)
 
     def getvalue(self):
         with self._lock:
-            return super().getvalue()
+            pos = self._spool.tell()
+            self._spool.seek(0)
+            raw = self._spool.read()
+            self._spool.seek(pos)
+            return raw.decode("utf-8", errors="replace")
 
     def flush(self):
         with self._lock:
-            return super().flush()
+            return self._spool.flush()
 
     def truncate(self, size=None):
         with self._lock:
-            return super().truncate(size)
+            return self._spool.truncate(size)
 
     def seek(self, pos, whence=0):
         with self._lock:
-            return super().seek(pos, whence)
+            return self._spool.seek(pos, whence)
+
+    def tell(self):
+        with self._lock:
+            return self._spool.tell()
 
     def read(self, size=-1):
         with self._lock:
-            return super().read(size)
+            return self._spool.read(size).decode("utf-8", errors="replace")
 
     def readline(self, size=-1):
         with self._lock:
-            return super().readline(size)
+            return self._spool.readline(size).decode("utf-8", errors="replace")
 
     def readlines(self, hint=-1):
         with self._lock:
-            return super().readlines(hint)
+            return [line.decode("utf-8", errors="replace") for line in self._spool.readlines(hint)]
 
     def close(self):
         with self._lock:
-            return super().close()
+            try:
+                self._spool.close()
+            finally:
+                super().close()
 
 
 class Status(enum.IntEnum):
@@ -160,6 +200,7 @@ _SHUTDOWN_LOCK = Lock()
 _STATE_LOCK = RLock()
 ANALYZER_FOLDER = ""
 agent_mutexes: dict = {}
+_ASYNC_EXEC_PROCS: list = []
 """Holds handles of mutexes held by the agent."""
 state: Dict[str, Any] = {
     "status": Status.INIT,
@@ -184,6 +225,8 @@ _MULTIPART_CHUNK_SIZE = 1024 * 1024
 _MULTIPART_MEMORY_LIMIT = 1024 * 1024
 _MAX_PART_HEADER_BYTES = 64 * 1024
 _MAX_BOUNDARY_LWSP = 4096
+# Must be divisible by 3 so chunked base64 encoding does not emit mid-stream '=' padding.
+_SEND_FILE_CHUNK_SIZE = 3 * 1024 * 1024
 
 
 class _FormParseError(ValueError):
@@ -536,6 +579,12 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     httpd: "MiniHTTPServer"
     multipart_chunk_size: int = _MULTIPART_CHUNK_SIZE
     multipart_memory_limit: int = _MULTIPART_MEMORY_LIMIT
+    socket_timeout: float = 300.0
+
+    def setup(self) -> None:
+        super().setup()
+        if self.request is not None:
+            self.request.settimeout(self.socket_timeout)
 
     def log_message(self, format: str, *args: Any) -> None:
         try:
@@ -554,7 +603,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     def handle(self) -> None:
         try:
             super().handle()
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except _CONN_ERRORS:
             self.close_connection = True
 
     def _send_json_response(self, ret: "jsonify") -> None:
@@ -564,7 +613,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             ret.headers(self)
             self.end_headers()
             self.wfile.write(ret.json().encode())
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except _CONN_ERRORS:
             pass
 
     def _parse_form_and_files(self) -> Tuple[Dict[str, str], Dict[str, IO[bytes]]]:
@@ -612,11 +661,17 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         request.client_ip, request.client_port = self.client_address
-        request.form = {}
+        parsed_url = urlsplit(self.path)
+        self.path = parsed_url.path
+        parsed_query = parse_qs(parsed_url.query, keep_blank_values=False)
+        request.form = {k: v[-1] if v else "" for k, v in parsed_query.items()}
         request.files = {}
         request.method = "GET"
 
-        self.httpd.handle(self)
+        try:
+            self.httpd.handle(self)
+        finally:
+            request.form = {}
 
     def do_POST(self):
         request.client_ip, request.client_port = self.client_address
@@ -627,7 +682,15 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
         try:
             request.form, request.files = self._parse_form_and_files()
+        except _TIMEOUT_ERRORS as exc:
+            request.form = {}
+            request.files = {}
+            self.close_connection = True
+            self._send_json_response(json_error(408, f"Request timed out: {exc}"))
+            return
         except _FormParseError as exc:
+            request.form = {}
+            request.files = {}
             self._send_json_response(json_error(400, f"Invalid form data: {exc}"))
             return
 
@@ -636,6 +699,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         finally:
             self._close_files(request.files)
             request.files = {}
+            request.form = {}
 
     def do_DELETE(self):
         request.client_ip, request.client_port = self.client_address
@@ -646,7 +710,15 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
         try:
             request.form, request.files = self._parse_form_and_files()
+        except _TIMEOUT_ERRORS as exc:
+            request.form = {}
+            request.files = {}
+            self.close_connection = True
+            self._send_json_response(json_error(408, f"Request timed out: {exc}"))
+            return
         except _FormParseError as exc:
+            request.form = {}
+            request.files = {}
             self._send_json_response(json_error(400, f"Invalid form data: {exc}"))
             return
 
@@ -655,6 +727,7 @@ class MiniHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         finally:
             self._close_files(request.files)
             request.files = {}
+            request.form = {}
 
 
 class _AgentTCPServer(socketserver.ThreadingTCPServer):
@@ -700,7 +773,7 @@ class MiniHTTPServer:
     def route(self, path: str, methods: Iterable[str] = ["GET"]):
         def register(fn):
             for method in methods:
-                self.routes[method].append((re.compile(f"{path}$"), fn))
+                self.routes[method].append((re.compile(f"^{path}$"), fn))
             return fn
 
         return register
@@ -726,7 +799,10 @@ class MiniHTTPServer:
         try:
             for route, fn in self.routes[obj.command]:
                 if route.match(obj.path):
-                    ret = fn()
+                    try:
+                        ret = fn()
+                    except Exception as ex:
+                        ret = json_exception(f"Unhandled route error: {ex}")
                     break
             else:
                 ret = json_error(404, message="Route not found")
@@ -742,11 +818,10 @@ class MiniHTTPServer:
                 elif isinstance(ret, send_file):
                     ret.write(obj, obj.wfile)
                 obj.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            except _CONN_ERRORS:
                 pass
 
             if request.shutdown_requested:
-                self.close_connection = True
                 obj.close_connection = True
                 if hasattr(self, "s"):
                     self._trigger_server_shutdown()
@@ -834,7 +909,8 @@ class send_file:
                     continue
                 try:
                     sock.write(line)
-                except (BrokenPipeError, ConnectionResetError):
+                    sock.flush()
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
                     httplog.log_message("Client disconnected while reading %s", self.path)
                     break
 
@@ -847,12 +923,12 @@ class send_file:
             return
         try:
             with open(self.path, "rb") as f:
-                buf = f.read(1024 * 1024)
+                buf = f.read(_SEND_FILE_CHUNK_SIZE)
                 while buf:
                     if self.encoding == BASE_64_ENCODING:
                         buf = base64.b64encode(buf)
                     sock.write(buf)
-                    buf = f.read(1024 * 1024)
+                    buf = f.read(_SEND_FILE_CHUNK_SIZE)
         except Exception as ex:
             httplog.log_error("Error reading file %s: %s", self.path, ex)
 
@@ -1047,9 +1123,16 @@ def release_mutex(hndl_mutex):
     return True, None
 
 
+def close_mutex(hndl_mutex):
+    assert sys.platform == "win32"
+    if hndl_mutex:
+        kernel32.CloseHandle(hndl_mutex)
+
+
 @app.route("/status")
 def get_status():
     with _STATE_LOCK:
+        _reap_async_exec_procs()
         if state["status"] not in TERMINAL_STATUSES and state.get("async_subprocess") is not None:
             return get_subprocess_status()
         return json_success("Analysis status", status=str(state.get("status")), description=state.get("description"))
@@ -1062,8 +1145,9 @@ def post_mutex():
     mutex_name = request.form.get("mutex", "")
     if not mutex_name:
         return json_error(400, "no mutex provided")
-    if mutex_name in agent_mutexes:
-        return json_success(f"have mutex: {mutex_name}")
+    with _STATE_LOCK:
+        if mutex_name in agent_mutexes:
+            return json_success(f"have mutex: {mutex_name}")
 
     # does the mutex exist?
     hndl_mutex, error = open_mutex(mutex_name)
@@ -1073,9 +1157,16 @@ def post_mutex():
     # try waiting on it
     ok, error = wait_mutex(hndl_mutex)
     if ok:
-        # save the mutex handle for future requests
-        agent_mutexes[mutex_name] = hndl_mutex
+        with _STATE_LOCK:
+            if mutex_name in agent_mutexes:
+                release_mutex(hndl_mutex)
+                close_mutex(hndl_mutex)
+                return json_success(f"have mutex: {mutex_name}")
+            # save the mutex handle for future requests
+            agent_mutexes[mutex_name] = hndl_mutex
         return json_success(f"got mutex: {mutex_name}", status_code=201)
+
+    close_mutex(hndl_mutex)
     return error
 
 
@@ -1086,10 +1177,12 @@ def delete_mutex():
     mutex_name = request.form.get("mutex", "")
     if not mutex_name:
         return json_error(400, "no mutex provided")
-    if mutex_name not in agent_mutexes:
-        return json_error(404, f"mutex does not exist: {mutex_name}")
-    hndl_mutex = agent_mutexes.pop(mutex_name)
+    with _STATE_LOCK:
+        if mutex_name not in agent_mutexes:
+            return json_error(404, f"mutex does not exist: {mutex_name}")
+        hndl_mutex = agent_mutexes.pop(mutex_name)
     ok, error = release_mutex(hndl_mutex)
+    close_mutex(hndl_mutex)
     if ok:
         return json_success(f"released mutex: {mutex_name}")
     return error
@@ -1244,18 +1337,32 @@ def do_remove():
     if "path" not in request.form:
         return json_error(400, "No path has been provided")
 
+    target_path = request.form["path"]
     try:
-        if os.path.isdir(request.form["path"]):
-            # Mark all files as readable so they can be deleted.
-            for dirpath, _, filenames in os.walk(request.form["path"]):
+        if os.path.islink(target_path):
+            os.unlink(target_path)
+            message = "Successfully deleted symlink"
+        elif os.path.isdir(target_path):
+            # Mark all directories and files as writable so they can be deleted.
+            with contextlib.suppress(FileNotFoundError):
+                os.chmod(target_path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+            for dirpath, dirnames, filenames in os.walk(target_path):
+                for dirname in dirnames:
+                    path = os.path.join(dirpath, dirname)
+                    if not os.path.islink(path):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
                 for filename in filenames:
-                    os.chmod(os.path.join(dirpath, filename), stat.S_IWRITE)
+                    path = os.path.join(dirpath, filename)
+                    if not os.path.islink(path):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
 
-            shutil.rmtree(request.form["path"])
+            shutil.rmtree(target_path)
             message = "Successfully deleted directory"
-        elif os.path.isfile(request.form["path"]):
-            os.chmod(request.form["path"], stat.S_IWRITE)
-            os.remove(request.form["path"])
+        elif os.path.isfile(target_path):
+            os.chmod(target_path, stat.S_IWRITE | stat.S_IREAD)
+            os.remove(target_path)
             message = "Successfully deleted file"
         else:
             return json_error(404, "Path provided does not exist")
@@ -1263,6 +1370,10 @@ def do_remove():
         return json_exception("Error removing file or directory")
 
     return json_success(message)
+
+
+def _reap_async_exec_procs() -> None:
+    _ASYNC_EXEC_PROCS[:] = [proc for proc in _ASYNC_EXEC_PROCS if proc.poll() is None]
 
 
 @app.route("/execute", methods=["POST"])
@@ -1274,24 +1385,36 @@ def do_execute():
 
     if "command" not in request.form:
         return json_error(400, "No command has been provided")
-    command_to_execute = shlex.split(request.form["command"])
+
+    raw_command = request.form["command"]
 
     # only allow date command from localhost. Even this is just to
     # let it be tested
     allowed_commands = ["date", "cmd /c date /t"]
-    if request.client_ip in ("127.0.0.1", local_ip) and request.form["command"] not in allowed_commands:
+    if request.client_ip in ("127.0.0.1", local_ip) and raw_command not in allowed_commands:
         return json_error(500, "Not allowed to execute commands")
 
     # Execute the command asynchronously? As a shell command?
     async_exec = "async" in request.form
     shell = "shell" in request.form
 
+    if shell or os.name == "nt":
+        command_to_execute: Union[str, list] = raw_command
+    else:
+        try:
+            command_to_execute = shlex.split(raw_command)
+        except ValueError as ex:
+            return json_error(400, f"Invalid command syntax: {ex}")
+
     cwd = request.form.get("cwd")
     stdout = stderr = None
 
     try:
         if async_exec:
-            subprocess.Popen(command_to_execute, shell=shell, cwd=cwd)
+            proc = subprocess.Popen(command_to_execute, shell=shell, cwd=cwd)
+            with _STATE_LOCK:
+                _reap_async_exec_procs()
+                _ASYNC_EXEC_PROCS.append(proc)
         else:
             p = subprocess.Popen(command_to_execute, shell=shell, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             stdout, stderr = p.communicate()
@@ -1395,14 +1518,19 @@ def write_file_atomic(path: str, data: str, attempts: int = 5):
     tmp_path = f"{path}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as tmp_fd:
         tmp_fd.write(data)
-    for attempt in range(attempts):
-        try:
-            os.replace(tmp_path, path)
-            return
-        except PermissionError:
-            if attempt == attempts - 1:
-                raise
-            time.sleep(0.05)
+    try:
+        for attempt in range(attempts):
+            try:
+                os.replace(tmp_path, path)
+                return
+            except PermissionError:
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(0.05)
+    finally:
+        if os.path.exists(tmp_path):
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
 
 
 @app.route("/browser_extension", methods=["POST"])
@@ -1453,7 +1581,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if not args.verbose:
-        sys.stdout = ThreadSafeStringIO()
-        sys.stderr = ThreadSafeStringIO()
+        spool_dir = _default_spool_dir()
+        sys.stdout = ThreadSafeStringIO(spool_dir=spool_dir)
+        sys.stderr = ThreadSafeStringIO(spool_dir=spool_dir)
 
     app.run(host=args.host, port=args.port)

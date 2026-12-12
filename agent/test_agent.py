@@ -10,6 +10,7 @@ import pathlib
 import random
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,12 @@ class TestMutexAPILinux(unittest.TestCase):
 
 @mock.patch("sys.platform", "win32")
 class TestMutexAPIWin32(unittest.TestCase):
+    def setUp(self):
+        agent.agent_mutexes.clear()
+
+    def tearDown(self):
+        agent.agent_mutexes.clear()
+
     def test_post_mutex_win32_201(self):
         """Mutex POSTs succeed with mocked mutex APIs"""
         mutex = self.id()
@@ -93,59 +100,48 @@ class TestMutexAPIWin32(unittest.TestCase):
         # fake handle mutex based on test id
         hndl_mutex = self.id()
 
-        # mock opening a mutex returning the fake handle
-        open_mutex_mock = mock.MagicMock()
-        open_mutex_mock.return_value = hndl_mutex, None
-        agent.open_mutex = open_mutex_mock
-
-        # mock mutex is acquired
-        wait_mutex_mock = mock.MagicMock()
-        wait_mutex_mock.return_value = True, None
-        agent.wait_mutex = wait_mutex_mock
-
-        response = agent.post_mutex()
-        wait_mutex_mock.assert_called_once_with(hndl_mutex)
-        assert isinstance(response, agent.jsonify)
-        assert response.status_code == 201
+        with mock.patch.object(agent, "open_mutex", return_value=(hndl_mutex, None)) as open_mutex_mock, \
+             mock.patch.object(agent, "wait_mutex", return_value=(True, None)) as wait_mutex_mock, \
+             mock.patch.object(agent, "close_mutex") as close_mutex_mock:
+            response = agent.post_mutex()
+            open_mutex_mock.assert_called_once_with(mutex)
+            wait_mutex_mock.assert_called_once_with(hndl_mutex)
+            close_mutex_mock.assert_not_called()
+            assert isinstance(response, agent.jsonify)
+            assert response.status_code == 201
+            assert agent.agent_mutexes.get(mutex) == hndl_mutex
 
     def test_post_mutex_win32_error_mutex_doesnt_exist(self):
         """Mutex POSTs fail gracefully when mutexes won't open"""
         mutex = self.id()
         agent.request.form["mutex"] = mutex
 
-        # mock opening a mutex returning an error
-        open_mutex_mock = mock.MagicMock()
         mock_error = mock.MagicMock()
-        open_mutex_mock.return_value = None, mock_error
-        agent.open_mutex = open_mutex_mock
-
-        response = agent.post_mutex()
-        assert response is mock_error
+        with mock.patch.object(agent, "open_mutex", return_value=(None, mock_error)) as open_mutex_mock, \
+             mock.patch.object(agent, "close_mutex") as close_mutex_mock:
+            response = agent.post_mutex()
+            open_mutex_mock.assert_called_once_with(mutex)
+            close_mutex_mock.assert_not_called()
+            assert response is mock_error
 
     def test_post_mutex_win32_error_mutex_wait_failed(self):
-        """Mutex POSTs fail gracefully when mutex waiting fails"""
+        """Mutex POSTs fail gracefully and close handle when mutex waiting fails"""
         mutex = self.id()
         agent.request.form["mutex"] = mutex
 
         # fake handle mutex based on test id
         hndl_mutex = self.id()
-
-        # mock opening a mutex returning the fake handle
-        open_mutex_mock = mock.MagicMock()
         mock_error = mock.MagicMock()
-        open_mutex_mock.return_value = hndl_mutex, None
-        agent.open_mutex = open_mutex_mock
 
-        # mock mutex fails to be acquired
-        wait_mutex_mock = mock.MagicMock()
-        mock_error = mock.MagicMock()
-        wait_mutex_mock.return_value = None, mock_error
-        agent.wait_mutex = wait_mutex_mock
-
-        response = agent.post_mutex()
-        open_mutex_mock.assert_called_once_with(mutex)
-        wait_mutex_mock.assert_called_once_with(hndl_mutex)
-        assert response is mock_error
+        with mock.patch.object(agent, "open_mutex", return_value=(hndl_mutex, None)) as open_mutex_mock, \
+             mock.patch.object(agent, "wait_mutex", return_value=(None, mock_error)) as wait_mutex_mock, \
+             mock.patch.object(agent, "close_mutex") as close_mutex_mock:
+            response = agent.post_mutex()
+            open_mutex_mock.assert_called_once_with(mutex)
+            wait_mutex_mock.assert_called_once_with(hndl_mutex)
+            close_mutex_mock.assert_called_once_with(hndl_mutex)
+            assert response is mock_error
+            assert mutex not in agent.agent_mutexes
 
     def test_delete_mutex_win32_404(self):
         """Mutex DELETEs 404 when not held"""
@@ -164,14 +160,13 @@ class TestMutexAPIWin32(unittest.TestCase):
         hndl_mutex_mock = mock.MagicMock()
         agent.agent_mutexes[mutex] = hndl_mutex_mock
 
-        # mock mutex fails to be released
-        release_mutex_mock = mock.MagicMock()
         mock_error = mock.MagicMock()
-        release_mutex_mock.return_value = None, mock_error
-        agent.release_mutex = release_mutex_mock
-
-        response = agent.delete_mutex()
-        assert response is mock_error
+        with mock.patch.object(agent, "release_mutex", return_value=(None, mock_error)) as release_mutex_mock, \
+             mock.patch.object(agent, "close_mutex") as close_mutex_mock:
+            response = agent.delete_mutex()
+            release_mutex_mock.assert_called_once_with(hndl_mutex_mock)
+            close_mutex_mock.assert_called_once_with(hndl_mutex_mock)
+            assert response is mock_error
 
     def test_delete_mutex_win32_200(self):
         mutex = self.id()
@@ -181,15 +176,13 @@ class TestMutexAPIWin32(unittest.TestCase):
         hndl_mutex_mock = mock.MagicMock()
         agent.agent_mutexes[mutex] = hndl_mutex_mock
 
-        # mock mutex is released
-        release_mutex_mock = mock.MagicMock()
-        release_mutex_mock.return_value = True, None
-        agent.release_mutex = release_mutex_mock
-
-        response = agent.delete_mutex()
-        release_mutex_mock.assert_called_once_with(hndl_mutex_mock)
-        assert isinstance(response, agent.jsonify)
-        assert response.status_code == 200
+        with mock.patch.object(agent, "release_mutex", return_value=(True, None)) as release_mutex_mock, \
+             mock.patch.object(agent, "close_mutex") as close_mutex_mock:
+            response = agent.delete_mutex()
+            release_mutex_mock.assert_called_once_with(hndl_mutex_mock)
+            close_mutex_mock.assert_called_once_with(hndl_mutex_mock)
+            assert isinstance(response, agent.jsonify)
+            assert response.status_code == 200
 
 
 class TestAgent:
@@ -307,6 +300,12 @@ class TestAgent:
         assert "execpy" in js["features"]
         assert "pinning" in js["features"]
 
+    def test_route_anchoring_rejects_prefixed_paths(self):
+        """Routes must match from start of path and return 404 for prefixed paths."""
+        r = requests.get(f"{BASE_URL}/prefix/status")
+        assert r.status_code == 404
+        assert r.json()["message"] == "Route not found"
+
     def test_status_write_valid_text(self):
         """Write a status of 'exception'."""
         # First, confirm the status is NOT 'exception'.
@@ -421,6 +420,16 @@ class TestAgent:
         assert os.path.exists(js["filepath"])
         assert os.path.isfile(js["filepath"])
 
+    def test_mktemp_get_query_params(self):
+        """GET /mktemp should honor query parameters."""
+        r = requests.get(f"{BASE_URL}/mktemp", params={"dirpath": DIRPATH, "prefix": "qpre_", "suffix": ".qsuf"})
+        assert r.status_code == 200
+        js = r.json()
+        assert js["message"] == "Successfully created temporary file"
+        assert js["filepath"].startswith(os.path.join(DIRPATH, "qpre_"))
+        assert js["filepath"].endswith(".qsuf")
+        assert os.path.isfile(js["filepath"])
+
     def test_mktemp_invalid(self):
         """Ensure we get an error returned when the mktemp request fails."""
         dirpath = self.non_existent_directory()
@@ -445,6 +454,16 @@ class TestAgent:
         # will be different
         assert "dirpath" in js and js["dirpath"].startswith(os.path.join(form["dirpath"], form["prefix"]))
         assert os.path.exists(js["dirpath"])
+        assert os.path.isdir(js["dirpath"])
+
+    def test_mkdtemp_get_query_params(self):
+        """GET /mkdtemp should honor query parameters."""
+        r = requests.get(f"{BASE_URL}/mkdtemp", params={"dirpath": DIRPATH, "prefix": "qdpre_", "suffix": "_qdsuf"})
+        assert r.status_code == 200
+        js = r.json()
+        assert js["message"] == "Successfully created temporary directory"
+        assert js["dirpath"].startswith(os.path.join(DIRPATH, "qdpre_"))
+        assert js["dirpath"].endswith("_qdsuf")
         assert os.path.isdir(js["dirpath"])
 
     def test_mkdtemp_invalid(self):
@@ -541,10 +560,21 @@ class TestAgent:
         form["encoding"] = "base64"
         r = requests.post(f"{BASE_URL}/retrieve", data=form)
         assert r.status_code == 200
-        decoded = base64.b64decode(r.text + "==").decode()
+        decoded = base64.b64decode(r.text).decode()
         assert "test data" in decoded
         assert first_line in decoded
         assert last_line in decoded
+
+    def test_retrieve_large_file_base64_integrity(self):
+        """Files larger than one chunk must decode cleanly without mid-stream base64 padding."""
+        payload = os.urandom(3 * 1024 * 1024 + 137)
+        file_path = os.path.join(DIRPATH, make_temp_name() + ".bin")
+        with open(file_path, "wb") as fp:
+            fp.write(payload)
+
+        r = requests.post(f"{BASE_URL}/retrieve", data={"filepath": file_path, "encoding": "base64"})
+        assert r.status_code == 200
+        assert base64.b64decode(r.content) == payload
 
     def test_retrieve_invalid(self):
         js = self.post_form("retrieve", {}, 400)
@@ -608,12 +638,12 @@ class TestAgent:
 
     def test_remove(self):
         tempdir = os.path.join(DIRPATH, make_temp_name())
-        tempfile = os.path.join(tempdir, make_temp_name())
+        tempfile_path = os.path.join(tempdir, make_temp_name())
         os.mkdir(tempdir, 0o777)
-        self.create_file(tempfile, "test data\ntest data\n")
+        self.create_file(tempfile_path, "test data\ntest data\n")
 
         # delete temp file
-        form = {"path": tempfile}
+        form = {"path": tempfile_path}
         js = self.post_form("remove", form)
         assert js["message"] == "Successfully deleted file"
 
@@ -621,6 +651,31 @@ class TestAgent:
         form = {"path": tempdir}
         js = self.post_form("remove", form)
         assert js["message"] == "Successfully deleted directory"
+
+    def test_remove_readonly_nested_dir_and_broken_symlink(self):
+        """Ensure read-only nested directories and broken symlinks can be removed."""
+        parent = os.path.join(DIRPATH, make_temp_name())
+        nested = os.path.join(parent, "readonly_sub")
+        nested_file = os.path.join(nested, "locked.txt")
+        os.makedirs(nested, exist_ok=True)
+        self.create_file(nested_file, "locked")
+        os.chmod(nested_file, stat.S_IREAD)
+        os.chmod(nested, stat.S_IREAD | stat.S_IEXEC)
+
+        js = self.post_form("remove", {"path": parent})
+        assert js["message"] == "Successfully deleted directory"
+        assert not os.path.exists(parent)
+
+        if hasattr(os, "symlink"):
+            broken_link = os.path.join(DIRPATH, make_temp_name() + "_link")
+            try:
+                os.symlink(os.path.join(DIRPATH, "does_not_exist"), broken_link)
+            except (OSError, NotImplementedError):
+                pass
+            else:
+                js = self.post_form("remove", {"path": broken_link})
+                assert js["message"] == "Successfully deleted symlink"
+                assert not os.path.lexists(broken_link)
 
     def test_remove_invalid(self):
         tempdir = os.path.join(DIRPATH, make_temp_name())
@@ -1114,7 +1169,6 @@ class TestServerResilienceAndConcurrency:
 
     def test_spilled_temp_file_move_to_overwrite_and_exdev(self, tmp_path, monkeypatch):
         import errno
-        import stat
 
         # 1. Overwrite existing file cleanly without nesting; match POSIX umask mode.
         dest = tmp_path / "target.bin"
@@ -1234,6 +1288,54 @@ class TestServerResilienceAndConcurrency:
         lines = buf.getvalue().splitlines()
         assert len(lines) == n_threads * (n_writes + n_writes // 25)
 
+    def test_thread_safe_stringio_spills_to_disk_without_losing_logs(self):
+        buf = agent.ThreadSafeStringIO(max_mem_bytes=64)
+        try:
+            with mock.patch.object(buf._spool, "rollover", wraps=buf._spool.rollover) as rollover_spy:
+                expected_lines = [f"log-entry-{i}-{'x' * 32}\n" for i in range(100)]
+                for line in expected_lines:
+                    buf.write(line)
+
+                rollover_spy.assert_called_once()
+                assert buf.getvalue() == "".join(expected_lines)
+        finally:
+            buf.close()
+
+    def test_handler_sets_socket_timeout_on_setup(self):
+        handler = agent.MiniHTTPRequestHandler.__new__(agent.MiniHTTPRequestHandler)
+        fake_sock = mock.MagicMock()
+        fake_sock.makefile.return_value = io.BytesIO()
+        handler.request = fake_sock
+        handler.client_address = ("127.0.0.1", 54321)
+        handler.server = mock.MagicMock()
+
+        handler.setup()
+        fake_sock.settimeout.assert_called_once_with(agent.MiniHTTPRequestHandler.socket_timeout)
+
+    def test_async_execute_reaps_finished_processes(self, monkeypatch):
+        finished_proc = mock.MagicMock()
+        finished_proc.poll.return_value = 0
+
+        running_proc = mock.MagicMock()
+        running_proc.poll.return_value = None
+
+        new_proc = mock.MagicMock()
+        new_proc.poll.return_value = None
+
+        agent._ASYNC_EXEC_PROCS[:] = [finished_proc, running_proc]
+        monkeypatch.setattr(agent.subprocess, "Popen", mock.Mock(return_value=new_proc))
+        monkeypatch.setattr(agent.request, "client_ip", "192.168.122.1")
+        monkeypatch.setattr(agent.request, "form", {"command": "echo hi", "async": "1"})
+
+        try:
+            resp = agent.do_execute()
+            assert resp.status_code == 200
+            assert finished_proc not in agent._ASYNC_EXEC_PROCS
+            assert running_proc in agent._ASYNC_EXEC_PROCS
+            assert new_proc in agent._ASYNC_EXEC_PROCS
+        finally:
+            agent._ASYNC_EXEC_PROCS.clear()
+
     def test_log_message_swallows_stderr_and_format_errors(self, monkeypatch):
         handler = agent.MiniHTTPRequestHandler.__new__(agent.MiniHTTPRequestHandler)
         handler.client_address = ("127.0.0.1", 12345)
@@ -1256,4 +1358,106 @@ class TestServerResilienceAndConcurrency:
         handler.log_message("Client disconnected while reading %s", "/tmp/100%20file")
         assert "/tmp/100%20file" in capture.getvalue()
 
+    def test_thread_safe_stringio_passes_spool_dir(self, tmp_path):
+        target_dir = tmp_path / "custom_agent_spool"
+        with mock.patch("tempfile.SpooledTemporaryFile", wraps=tempfile.SpooledTemporaryFile) as mock_spool:
+            buf = agent.ThreadSafeStringIO(max_mem_bytes=32, spool_dir=str(target_dir))
+            try:
+                assert target_dir.is_dir()
+                mock_spool.assert_called_once_with(
+                    max_size=32,
+                    mode="w+b",
+                    dir=str(target_dir),
+                )
+                buf.write("x" * 128)
+                assert getattr(buf._spool, "_rolled", False) is True
+                assert buf.getvalue() == "x" * 128
+            finally:
+                buf.close()
 
+    def test_do_execute_windows_passes_raw_command_string(self, monkeypatch):
+        raw_cmd = r'"C:\Program Files\Python312\python.exe" "C:\Temp\my script.py"'
+        fake_proc = mock.MagicMock()
+        fake_proc.communicate.return_value = (b"ok", b"")
+        popen_mock = mock.Mock(return_value=fake_proc)
+
+        monkeypatch.setattr(agent.os, "name", "nt")
+        monkeypatch.setattr(agent.subprocess, "Popen", popen_mock)
+        monkeypatch.setattr(agent.request, "client_ip", "192.168.122.1")
+        monkeypatch.setattr(agent.request, "form", {"command": raw_cmd})
+
+        resp = agent.do_execute()
+        assert resp.status_code == 200
+        popen_mock.assert_called_once_with(raw_cmd, shell=False, cwd=None, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def test_do_post_timeout_closes_connection_and_returns_408(self, monkeypatch):
+        handler = agent.MiniHTTPRequestHandler.__new__(agent.MiniHTTPRequestHandler)
+        handler.client_address = ("192.168.122.1", 54321)
+        handler.path = "/store"
+        handler.close_connection = False
+        handler.httpd = mock.MagicMock()
+        handler.httpd.is_client_allowed.return_value = True
+        monkeypatch.setattr(handler, "_parse_form_and_files", mock.Mock(side_effect=socket.timeout("timed out")))
+        sent = []
+        monkeypatch.setattr(handler, "_send_json_response", sent.append)
+
+        handler.do_POST()
+        assert handler.close_connection is True
+        assert len(sent) == 1
+        assert sent[0].status_code == 408
+        assert agent.request.form == {}
+        assert agent.request.files == {}
+
+    def test_remove_readonly_root_dir_and_preserves_symlink_target_mode(self, tmp_path, monkeypatch):
+        external = tmp_path / "external_ro.txt"
+        external.write_text("keep")
+        os.chmod(external, stat.S_IREAD)
+
+        ro_root = tmp_path / "ro_root"
+        ro_root.mkdir()
+        (ro_root / "inner.txt").write_text("inner")
+        link_created = False
+        if hasattr(os, "symlink"):
+            try:
+                os.symlink(external, ro_root / "ext_link.txt")
+                link_created = True
+            except (OSError, NotImplementedError):
+                pass
+        os.chmod(ro_root, stat.S_IREAD | stat.S_IEXEC)
+
+        monkeypatch.setattr(agent.request, "form", {"path": str(ro_root)})
+        try:
+            resp = agent.do_remove()
+            assert resp.status_code == 200
+            assert not ro_root.exists()
+            assert external.exists()
+            if link_created and sys.platform != "win32":
+                assert not (os.stat(external).st_mode & stat.S_IWUSR)
+        finally:
+            if ro_root.exists():
+                os.chmod(ro_root, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+            if external.exists():
+                os.chmod(external, stat.S_IWRITE | stat.S_IREAD)
+
+    def test_default_spool_dir_falls_back_when_unwritable(self, monkeypatch):
+        monkeypatch.setattr(agent.os, "makedirs", mock.Mock(side_effect=PermissionError("denied")))
+        assert agent._default_spool_dir() is None
+
+        monkeypatch.setattr(agent.os, "makedirs", mock.Mock())
+        monkeypatch.setattr(agent.os, "access", mock.Mock(return_value=False))
+        assert agent._default_spool_dir() is None
+
+    def test_get_status_reaps_finished_async_exec_procs(self):
+        finished_proc = mock.MagicMock()
+        finished_proc.poll.return_value = 0
+        running_proc = mock.MagicMock()
+        running_proc.poll.return_value = None
+
+        agent._ASYNC_EXEC_PROCS[:] = [finished_proc, running_proc]
+        try:
+            resp = agent.get_status()
+            assert resp.status_code == 200
+            assert finished_proc not in agent._ASYNC_EXEC_PROCS
+            assert running_proc in agent._ASYNC_EXEC_PROCS
+        finally:
+            agent._ASYNC_EXEC_PROCS.clear()

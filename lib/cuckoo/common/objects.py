@@ -64,7 +64,7 @@ try:
 
     HAVE_TLSH = True
 except ImportError:
-    print("Missed dependency: uv pip install -r extra/optional_dependencies.txt")
+    print("Missed dependency python-tlsh: uv sync --locked --no-install-project --inexact")
     HAVE_TLSH = False
 
 try:

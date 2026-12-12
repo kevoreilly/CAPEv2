@@ -1864,7 +1864,6 @@ function migrate_to_uv() {
     local extra_args=""
     local had_volatility3=0
     local had_libvirt=0
-    local had_batch_deobfuscator=0
     local poetry_bin=""
     if [ -x /etc/poetry/bin/poetry ]; then
         poetry_bin="/etc/poetry/bin/poetry"
@@ -1882,10 +1881,17 @@ function migrate_to_uv() {
         grep -qi '^azure-storage-blob==' "$freeze_file" && extra_args="$extra_args --extra azure" || true
         grep -qi '^plyara==' "$freeze_file" && extra_args="$extra_args --extra yara" || true
         grep -qi '^fastmcp==' "$freeze_file" && extra_args="$extra_args --extra mcp" || true
+        grep -qi '^ImageHash==' "$freeze_file" && extra_args="$extra_args --extra dedup" || true
+        grep -qi '^pyclamd==' "$freeze_file" && extra_args="$extra_args --extra clamav" || true
+        grep -qi '^graphviz==' "$freeze_file" && extra_args="$extra_args --extra vba2graph" || true
+        grep -qiE '^(deepdiff|scp)==' "$freeze_file" && extra_args="$extra_args --extra admin" || true
+        grep -qiE '^pyattck([= @]|$)' "$freeze_file" && extra_args="$extra_args --extra mitre" || true
+        grep -qiE '^socks5man([= @]|$)' "$freeze_file" && extra_args="$extra_args --extra socks5" || true
+        grep -qiE '^(XLMMacroDeobfuscator|batch[-_]deobfuscator)([= @]|$)' "$freeze_file" && extra_args="$extra_args --extra deobf" || true
+        grep -qiE '^pdfminer([._]six)?==' "$freeze_file" && extra_args="$extra_args --extra pdf" || true
         grep -qi '^fastapi==' "$freeze_file" && extra_args="$extra_args --group dist" || true
         grep -qiE '^volatility3([= @]|$)' "$freeze_file" && had_volatility3=1 || true
         grep -qi '^libvirt-python==' "$freeze_file" && had_libvirt=1 || true
-        grep -qiE '^batch[-_]deobfuscator([= @]|$)' "$freeze_file" && had_batch_deobfuscator=1 || true
     fi
 
     install_uv_and_python || {
@@ -1914,13 +1920,6 @@ function migrate_to_uv() {
             echo "[!] Failed to install libvirt-python into ${CAPE_ROOT}/.venv."
             echo "    Ensure libvirt-dev and pkg-config are installed, then re-run: sudo bash ${CAPE_ROOT}/installer/cape2.sh libvirt"
         fi
-    fi
-
-    if [ "$had_batch_deobfuscator" -eq 1 ]; then
-        echo "[+] Reinstalling batch_deobfuscator into ${CAPE_ROOT}/.venv"
-        sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-            "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" -U git+https://github.com/DissectMalware/batch_deobfuscator \
-            || echo "[!] Failed to reinstall batch_deobfuscator"
     fi
 
     if [ "$had_volatility3" -eq 1 ]; then

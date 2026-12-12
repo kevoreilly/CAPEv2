@@ -549,7 +549,7 @@ def test_migrate_to_uv_reinstalls_batch_deobfuscator_from_poetry_freeze(tmp_path
 
     uv_calls = uv_log.read_text(encoding="utf-8")
     assert (
-        f"pip install --python {cape_root}/.venv/bin/python -U git+https://github.com/DissectMalware/batch_deobfuscator"
+        "sync --locked --no-install-project --inexact --python 3.14 --extra deobf"
         in uv_calls
     )
 

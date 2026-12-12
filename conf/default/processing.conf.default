@@ -311,7 +311,7 @@ hashmethod = ahash
 # Mac - brew install graphviz
 # Ubuntu - sudo apt-get install graphviz
 # Arch - sudo pacman -S graphviz+
-# sudo -u cape uv pip install networkx>=2.1 graphviz>=0.8.4 pydot>=1.2.4
+# sudo -u cape uv sync --locked --no-install-project --inexact --extra vba2graph
 enabled = yes
 on_demand = yes
 
@@ -340,7 +340,7 @@ model_path = /opt/cuckoo/data/mmbot/model
 
 # Community
 [xlsdeobf]
-# uv pip install git+https://github.com/DissectMalware/XLMMacroDeobfuscator.git
+# sudo -u cape uv sync --locked --no-install-project --inexact --extra deobf
 enabled = no
 on_demand = no
 

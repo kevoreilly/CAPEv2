@@ -71,12 +71,18 @@ NON_RECURSIVE_CONTAINER_EXTENSIONS = (
     ".xltx",
     ".xltm",
     ".xlsb",
+    ".xlam",
     ".pptx",
     ".pptm",
     ".potx",
     ".potm",
     ".ppsx",
     ".ppsm",
+    ".ppam",
+    ".sldx",
+    ".vsdx",
+    ".xps",
+    ".docb",
     ".jar",
     ".apk",
     ".xpi",
@@ -98,10 +104,25 @@ _COMPRESSED_STREAM_MAGICS = (
     (b"\xfd7zXZ\x00", lzma.open, ".xz"),
 )
 
-_ARCHIVE_MAGICS = (
+_ZIP_MAGICS = (
     b"PK\x03\x04",
     b"PK\x05\x06",
     b"PK\x07\x08",
+)
+
+_NON_RECURSIVE_ZIP_MARKERS = frozenset(
+    (
+        "[content_types].xml",
+        "mimetype",
+        "meta-inf/manifest.mf",
+        "androidmanifest.xml",
+    )
+)
+
+_MAX_ZIP_INSPECT_MEMBERS = 2048
+
+_ARCHIVE_MAGICS = (
+    *_ZIP_MAGICS,
     b"7z\xbc\xaf\x27\x1c",
     b"Rar!\x1a\x07\x00",
     b"Rar!\x1a\x07\x01\x00",
@@ -140,11 +161,33 @@ def _read_magic_prefix(file_path, length=64):
         return b""
 
 
+def has_zip_magic(file_path) -> bool:
+    """Return True when file_path starts with a ZIP local/EOCD/spanning signature."""
+    return _read_magic_prefix(file_path, 4).startswith(_ZIP_MAGICS)
+
+
 def is_zip_file(file_path) -> bool:
     try:
         return bool(is_zipfile(file_path))
     except OSError:
         return False
+
+
+def is_non_recursive_zip_container(file_path) -> bool:
+    """Return True when a ZIP file is a ZIP-backed document/package (OOXML, ODF/EPUB, JAR, APK)."""
+    if not has_zip_magic(file_path):
+        return False
+    try:
+        with ZipFile(file_path, "r") as archive:
+            for idx, name in enumerate(archive.namelist()):
+                if idx >= _MAX_ZIP_INSPECT_MEMBERS:
+                    break
+                normalized = name.replace("\\", "/").lstrip("./").lower()
+                if normalized in _NON_RECURSIVE_ZIP_MARKERS:
+                    return True
+    except (BadZipfile, OSError, ValueError, RuntimeError):
+        return False
+    return False
 
 
 def is_rar_file(file_path) -> bool:
@@ -169,6 +212,8 @@ def is_probable_archive(file_path) -> bool:
         return False
 
     prefix = _read_magic_prefix(file_path, 64)
+    if prefix.startswith(_ZIP_MAGICS):
+        return not is_non_recursive_zip_container(file_path)
     if any(prefix.startswith(magic) for magic in _ARCHIVE_MAGICS):
         return True
 

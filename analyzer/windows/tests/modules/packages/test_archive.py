@@ -463,3 +463,130 @@ def test_archive_recursion_skips_symlinks(tmp_path, monkeypatch):
 
     assert pkg.start(str(sample_zip)) == [7001]
     assert extracted_sources == [str(sample_zip)]
+
+
+def test_archive_concatenated_zip_prefers_zipfile_and_falls_back_to_7z(tmp_path, monkeypatch):
+    import struct
+
+    upload_mock = MagicMock()
+    monkeypatch.setattr(archive_mod, "upload_extracted_files", upload_mock)
+
+    decoy = io.BytesIO()
+    with zipfile.ZipFile(decoy, "w") as zf:
+        zf.writestr("decoy.txt", b"benign")
+
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as zf:
+        zf.writestr("payload.exe", b"MZ-TRAIL")
+
+    concat_zip = tmp_path / "concat.zip"
+    concat_zip.write_bytes(decoy.getvalue() + payload.getvalue())
+
+    seven_zip_calls = []
+
+    def fake_7z_extract(_bin, src, dest, _pw, _multi):
+        seven_zip_calls.append(src)
+        with open(os.path.join(dest, "decoy.txt"), "wb") as f:
+            f.write(b"benign")
+
+    monkeypatch.setattr(archive_mod, "extract_archive", fake_7z_extract)
+
+    out_dir = tmp_path / "concat_out"
+    pkg = archive_mod.Archive(options={OPT_CURDIR: str(out_dir)})
+    pkg.get_path_app_in_path = MagicMock(
+        side_effect=lambda app: "C:\\7z.exe" if app == "7z.exe" else (_ for _ in ()).throw(CuckooPackageError("missing"))
+    )
+    pkg.execute_files = MagicMock(return_value=[8001])
+
+    assert pkg.start(str(concat_zip)) == [8001]
+    assert seven_zip_calls == []
+    assert (out_dir / "payload.exe").read_bytes() == b"MZ-TRAIL"
+    assert not (out_dir / "decoy.txt").exists()
+
+    # Unsupported ZIP compression/encryption (e.g. WinZip AES method 99) falls back to 7z
+    aes_buf = io.BytesIO()
+    with zipfile.ZipFile(aes_buf, "w") as zf:
+        zf.writestr("secret.exe", b"MZ-AES")
+    aes_data = bytearray(aes_buf.getvalue())
+    aes_data[6:8] = struct.pack("<H", 1)
+    aes_data[8:10] = struct.pack("<H", 99)
+    cd_pos = aes_data.find(b"PK\x01\x02")
+    aes_data[cd_pos + 8 : cd_pos + 10] = struct.pack("<H", 1)
+    aes_data[cd_pos + 10 : cd_pos + 12] = struct.pack("<H", 99)
+
+    aes_zip = tmp_path / "aes.zip"
+    aes_zip.write_bytes(bytes(aes_data))
+
+    def fake_7z_aes(_bin, src, dest, _pw, _multi):
+        seven_zip_calls.append(src)
+        with open(os.path.join(dest, "secret.exe"), "wb") as f:
+            f.write(b"MZ-AES")
+
+    monkeypatch.setattr(archive_mod, "extract_archive", fake_7z_aes)
+    aes_out = tmp_path / "aes_out"
+    pkg_aes = archive_mod.Archive(options={OPT_CURDIR: str(aes_out)})
+    pkg_aes.get_path_app_in_path = MagicMock(
+        side_effect=lambda app: "C:\\7z.exe" if app == "7z.exe" else (_ for _ in ()).throw(CuckooPackageError("missing"))
+    )
+    pkg_aes.execute_files = MagicMock(return_value=[8002])
+
+    assert pkg_aes.start(str(aes_zip)) == [8002]
+    assert seven_zip_calls == [str(aes_zip)]
+    assert (aes_out / "secret.exe").read_bytes() == b"MZ-AES"
+
+
+def test_is_probable_archive_excludes_zip_backed_documents_regardless_of_extension(tmp_path, monkeypatch):
+    from lib.common import zip_utils
+
+    def make_zip(path, members):
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, content in members.items():
+                zf.writestr(name, content)
+        return path
+
+    spoofed_ooxml = make_zip(
+        tmp_path / "invoice.doc",
+        {"[Content_Types].xml": b"<Types/>", "word/document.xml": b"<w:document/>"},
+    )
+    unlisted_ooxml = make_zip(
+        tmp_path / "addin.xlam",
+        {"[Content_Types].xml": b"<Types/>", "xl/workbook.xml": b"<workbook/>"},
+    )
+    spoofed_odf = make_zip(
+        tmp_path / "report.bin",
+        {"mimetype": b"application/vnd.oasis.opendocument.text", "content.xml": b"<office:document-content/>"},
+    )
+    spoofed_jar = make_zip(
+        tmp_path / "bundle.dat",
+        {"META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\n", "Main.class": b"\xca\xfe\xba\xbe"},
+    )
+    spoofed_apk = make_zip(
+        tmp_path / "mobile.bin",
+        {"AndroidManifest.xml": b"\x03\x00\x08\x00", "classes.dex": b"dex\n035\x00"},
+    )
+    real_zip_bin = make_zip(tmp_path / "payload.bin", {"drop.exe": b"MZ-DROP"})
+
+    assert zip_utils.is_probable_archive(str(spoofed_ooxml)) is False
+    assert zip_utils.is_probable_archive(str(unlisted_ooxml)) is False
+    assert zip_utils.is_probable_archive(str(spoofed_odf)) is False
+    assert zip_utils.is_probable_archive(str(spoofed_jar)) is False
+    assert zip_utils.is_probable_archive(str(spoofed_apk)) is False
+    assert zip_utils.is_probable_archive(str(real_zip_bin)) is True
+
+    # Single-member auto-unwrap must not unwrap a spoofed OOXML .doc into raw XML parts
+    upload_mock = MagicMock()
+    monkeypatch.setattr(archive_mod, "upload_extracted_files", upload_mock)
+    outer = tmp_path / "outer_doc.zip"
+    with zipfile.ZipFile(outer, "w") as zf:
+        zf.writestr("invoice.doc", spoofed_ooxml.read_bytes())
+
+    out_dir = tmp_path / "doc_out"
+    pkg = archive_mod.Archive(options={OPT_CURDIR: str(out_dir)})
+    pkg.get_path_app_in_path = MagicMock(side_effect=CuckooPackageError("missing"))
+    seen = []
+    pkg.execute_interesting_file = lambda root, name, path: seen.append(name) or 8003
+
+    assert pkg.start(str(outer)) == [8003]
+    assert seen == ["invoice.doc"]
+    assert upload_mock.call_args.args[1] == ["invoice.doc"]
+

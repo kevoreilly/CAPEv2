@@ -23,6 +23,8 @@ from lib.common.zip_utils import (
     extract_compressed_stream,
     extract_tar,
     extract_zip,
+    has_zip_magic,
+    is_non_recursive_zip_container,
     is_probable_archive,
     is_rar_file,
     is_tar_or_compressed,
@@ -57,7 +59,7 @@ class Archive(Package):
     ]
     summary = "Unpacks an archive (ZIP, TAR, GZ, BZ2, XZ, 7z, RAR, ISO) and executes its contents."
     description = f"""Extracts archive contents using the selected '{OPT_EXTRACTOR}' backend
-    (default 'auto': 7z/7zz -> unrar -> Python zipfile/tarfile) with the supplied
+    (default 'auto': Python zipfile for ZIPs -> 7z/7zz -> unrar -> Python zipfile/tarfile) with the supplied
     '{OPT_PASSWORD}' option (default 'infected').
     Setting '{OPT_EXTRACTOR}' to a specific backend ('7z', 'unrar', 'zipfile', or 'tarfile')
     disables automatic fallback.
@@ -135,8 +137,30 @@ class Archive(Package):
 
         primary_error = None
         attempted = False
+        zip_attempted = False
 
-        # 1. 7z / 7zz (broadest archive/image support)
+        # 1. Python stdlib zipfile first for ZIP-magic archives (handles concatenated ZIPs
+        #    where 7z extracts only the decoy prefix and exits 0; falls back to 7z for AES/unsupported ZIPs)
+        if has_zip_magic(archive_path) and is_zip_file(archive_path):
+            attempted = True
+            zip_attempted = True
+            try:
+                extract_zip(
+                    archive_path,
+                    dest_dir,
+                    password,
+                    recursion_depth=0,
+                    try_multiple_passwords=try_multiple,
+                    recursive=False,
+                )
+                if os.listdir(dest_dir):
+                    return
+            except CuckooPackageError as err:
+                if is_wrong_password_error(err):
+                    raise
+                primary_error = err
+
+        # 2. 7z / 7zz (broadest archive/image support)
         seven_zip_path = self._find_seven_zip()
         if seven_zip_path:
             attempted = True
@@ -147,9 +171,10 @@ class Archive(Package):
             except CuckooPackageError as err:
                 if is_wrong_password_error(err):
                     raise
-                primary_error = err
+                if primary_error is None:
+                    primary_error = err
 
-        # 2. unrar fallback for RAR archives
+        # 3. unrar fallback for RAR archives
         if is_rar_file(archive_path):
             unrar_path = self._try_get_app("unrar")
             if unrar_path:
@@ -164,8 +189,8 @@ class Archive(Package):
                     if primary_error is None:
                         primary_error = err
 
-        # 3. Python stdlib zipfile fallback
-        if is_zip_file(archive_path):
+        # 4. Python stdlib zipfile fallback (e.g., prepended/SFX ZIPs)
+        if not zip_attempted and is_zip_file(archive_path):
             attempted = True
             try:
                 extract_zip(
@@ -184,7 +209,7 @@ class Archive(Package):
                 if primary_error is None:
                     primary_error = err
 
-        # 4. Python stdlib tarfile / single-file gzip/bz2/xz fallback
+        # 5. Python stdlib tarfile / single-file gzip/bz2/xz fallback
         if is_tar_or_compressed(archive_path):
             attempted = True
             try:
@@ -207,6 +232,8 @@ class Archive(Package):
         if os.path.islink(file_path):
             return False
         if os.path.basename(file_path).lower().endswith(NON_RECURSIVE_CONTAINER_EXTENSIONS):
+            return False
+        if is_non_recursive_zip_container(file_path):
             return False
 
         if file_util_path:

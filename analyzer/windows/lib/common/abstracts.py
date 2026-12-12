@@ -9,10 +9,12 @@ import logging
 import os
 import shutil
 import stat
+import subprocess
 
-from lib.api.process import Process
+from lib.api.process import Process, pid_from_service_name
 from lib.common.common import check_file_extension, disable_wow64_redirection
 from lib.common.constants import OPT_ARGUMENTS, OPT_CURDIR, OPT_DLLLOADER, OPT_FREE, OPT_FUNCTION, OPT_KERNEL_ANALYSIS
+from lib.common.defines import KERNEL32
 from lib.common.exceptions import CuckooPackageError
 from lib.common.parse_pe import choose_dll_export, is_pe_image
 from lib.core.compound import create_custom_folders
@@ -23,6 +25,16 @@ from lib.core.compound import create_custom_folders
 log = logging.getLogger(__name__)
 
 PE_INDICATORS = [b"MZ", b"This program cannot be run in DOS mode"]
+
+
+def is_option_enabled(options, name: str) -> bool:
+    """Parse a package option that may be a bool, int, or config string."""
+    val = (options or {}).get(name, False)
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return bool(val)
+    return str(val).strip().lower() in ("1", "true", "yes", "on")
 
 
 class Package:
@@ -41,6 +53,7 @@ class Package:
         self.config = config
         self.options = options
         self.pids = []
+        self.critical_pids = []
         # Fetch the current working directory, defaults to $TEMP.
 
     def set_pids(self, pids):
@@ -170,6 +183,82 @@ class Package:
 
         raise CuckooPackageError(f"Unable to find any {application} executable")
 
+    def prepare_msiserver(self):
+        """Pre-start and inject the Windows Installer service (msiserver).
+
+        MSI installations delegate file extraction and custom actions to the
+        SYSTEM ``msiexec.exe /V`` service spawned by ``services.exe``
+        (PPL-protected on Windows 8.1+). Starting and injecting ``msiserver``
+        directly avoids relying on asynchronous PPL injection into
+        ``services.exe``. Fails open so MSI analysis proceeds even if service
+        preparation fails.
+        """
+        if is_option_enabled(self.options, OPT_FREE) or is_option_enabled(self.options, OPT_KERNEL_ANALYSIS):
+            return None
+
+        call_kwargs = {}
+        startupinfo_cls = getattr(subprocess, "STARTUPINFO", None)
+        if startupinfo_cls is not None:
+            si = startupinfo_cls()
+            # STARTF_USESHOWWINDOW / SW_HIDE
+            si.dwFlags = 1
+            si.wShowWindow = 0
+            call_kwargs["startupinfo"] = si
+
+        start_res = None
+        try:
+            start_res = subprocess.run(
+                ["net", "start", "msiserver"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=30,
+                **call_kwargs,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("Failed to pre-start msiserver service: %s", e)
+
+        try:
+            msiserver_pid = pid_from_service_name("msiserver")
+        except Exception as e:
+            log.warning("Failed to query PID for msiserver service: %s", e)
+            return None
+
+        if not msiserver_pid:
+            if start_res is not None and start_res.returncode:
+                stderr = (start_res.stderr or "").strip()
+                log.warning(
+                    "Unable to resolve PID for msiserver service (net start rc=%d%s); continuing without pre-injection",
+                    start_res.returncode,
+                    f", stderr={stderr!r}" if stderr else "",
+                )
+            else:
+                log.warning("Unable to resolve PID for msiserver service; continuing without pre-injection")
+            return None
+
+        msiserver_pid = int(msiserver_pid)
+        if msiserver_pid in self.critical_pids:
+            return msiserver_pid
+
+        servproc = Process(options=self.options, config=self.config, pid=msiserver_pid)
+        try:
+            filepath = servproc.get_filepath()
+            if servproc.inject(interest=filepath, nosleepskip=True, count_process=False):
+                # Record the PID immediately so Analyzer still demotes and protects it
+                # even if a post-injection step raises.
+                self.critical_pids.append(msiserver_pid)
+                servproc.retain_monitor_handle()
+                log.info("Injected into msiserver process with pid %d", msiserver_pid)
+                KERNEL32.Sleep(500)
+                return msiserver_pid
+            log.warning("Failed to inject into msiserver process with pid %d", msiserver_pid)
+            return None
+        except Exception as e:
+            log.warning("Failed to prepare msiserver process with pid %d: %s", msiserver_pid, e)
+            return None
+        finally:
+            servproc.close()
+
     def execute(self, path, args, interest):
         """Starts an executable for analysis.
         @param path: executable path
@@ -177,9 +266,9 @@ class Package:
         @param interest: file of interest, passed to the cuckoomon config
         @return: process pid
         """
-        free = self.options.get(OPT_FREE, False)
+        free = is_option_enabled(self.options, OPT_FREE)
 
-        kernel_analysis = bool(self.options.get(OPT_KERNEL_ANALYSIS, False))
+        kernel_analysis = is_option_enabled(self.options, OPT_KERNEL_ANALYSIS)
 
         p = Process(options=self.options, config=self.config)
         if not p.execute(path=path, args=args, kernel_analysis=kernel_analysis):
@@ -280,6 +369,7 @@ class Package:
             # File extensions that require msiexec.exe to run
             elif file_name.lower().endswith(".msi"):
                 msi_path = self.get_path("msiexec.exe")
+                self.prepare_msiserver()
                 msi_args = f'/I "{file_path}"'
                 return self.execute(msi_path, msi_args, file_path)
             # File extensions that require wscript.exe to run

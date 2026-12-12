@@ -271,3 +271,31 @@ def cert_chain_signers(signers):
 @register.filter
 def ts_chain_signers(signers):
     return [s for s in (signers or []) if "Timestamp Chain" in s.get("name", "")]
+
+
+@register.filter
+def format_js_event(event):
+    """Render one js_log event as plain text; the template autoescapes it."""
+    if not isinstance(event, dict):
+        return str(event)
+    head = f"[{event.get('ts', '')}] pid {event.get('pid', '?')} {event.get('event', 'unknown')}"
+    if event.get("request_id") is not None:
+        head += f" #{event['request_id']}"
+    lines = [head]
+    for key, value in event.items():
+        if key in ("ts", "source", "event", "pid", "request_id") or value in (None, "", [], {}):
+            continue
+        if isinstance(value, dict) and ("text" in value or "stream" in value or "dropped" in value):
+            # A body: its text, plus where the rest went (stream file, cut short, not saved).
+            notes = ", ".join(f"{k}={v}" for k, v in value.items() if k != "text" and v is not None and v is not False and v != "")
+            lines.append(f"{key}:{f' [{notes}]' if notes else ''}")
+            if value.get("text"):
+                lines.append(str(value["text"]))
+        elif isinstance(value, dict):
+            lines.append(f"{key}:")
+            lines.extend(f"  {k}: {v}" for k, v in value.items())
+        elif isinstance(value, list):
+            lines.append(f"{key}: {' '.join(str(v) for v in value)}")
+        else:
+            lines.append(f"{key}: {value}")
+    return "\n".join(lines)

@@ -191,9 +191,15 @@ function _cleanup_build_dir() {
     fi
 }
 
-function _bootstrap_host() {
-    _load_kvm_config
+function _init_build_dir() {
+    if [ -z "${BUILD_DIR:-}" ]; then
+        BUILD_DIR=$(mktemp -d /var/tmp/cape-kvm-build.XXXXXX)
+        chmod 0700 "$BUILD_DIR"
+        trap _cleanup_build_dir EXIT
+    fi
+}
 
+function _bootstrap_host() {
     if [ "$OS" = "Linux" ]; then
         systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 
@@ -217,9 +223,7 @@ function _bootstrap_host() {
         fi
     fi
 
-    BUILD_DIR=$(mktemp -d /var/tmp/cape-kvm-build.XXXXXX)
-    chmod 0700 "$BUILD_DIR"
-    trap _cleanup_build_dir EXIT
+    _init_build_dir
 }
 
 function _verify_sha256() {
@@ -556,7 +560,8 @@ EOF
     done
 
     # Install fine-grained Polkit rules: restrict CAPE service user to runtime VM lifecycle,
-    # snapshot, screenshot, VNC graphics, and memory-dump APIs (blocking domain.write / host disk attach).
+    # snapshot, screenshot, live VNC password updates (read-secure/write), VNC graphics, and
+    # memory-dump APIs (blocking domain define/delete and host storage/network administration).
     install -d -m 0755 /etc/polkit-1/rules.d
     cat > /etc/polkit-1/rules.d/50-cape-libvirt.rules << EOF
 polkit.addRule(function(action, subject) {
@@ -577,6 +582,8 @@ polkit.addRule(function(action, subject) {
                 "org.libvirt.api.connect.search-domains",
                 "org.libvirt.api.domain.getattr",
                 "org.libvirt.api.domain.read",
+                "org.libvirt.api.domain.read-secure",
+                "org.libvirt.api.domain.write",
                 "org.libvirt.api.domain.start",
                 "org.libvirt.api.domain.stop",
                 "org.libvirt.api.domain.reset",
@@ -1606,7 +1613,16 @@ OS="$(uname -s)"
 MAINTAINER="$(whoami)"_"$(hostname)"
 ARCH="$(dpkg --print-architecture)"
 _print_banner
-_bootstrap_host
+_load_kvm_config
+
+case "$COMMAND" in
+'all'|'qemu'|'seabios'|'libvirt'|'virtmanager'|'kvm'|'libvmi')
+    _bootstrap_host
+    ;;
+'clone')
+    _init_build_dir
+    ;;
+esac
 # add-apt-repository universe
 # apt-get update && apt-get upgrade
 #make

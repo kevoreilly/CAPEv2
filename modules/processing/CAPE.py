@@ -33,6 +33,7 @@ from lib.cuckoo.common.cape_utils import (
 )
 from lib.cuckoo.common.config import Config
 from lib.cuckoo.common.integrations.file_extra_info import DuplicatesType, static_file_info
+from lib.cuckoo.common.integrations.script_analysis import SCRIPTS_CODE_MAPPING
 from lib.cuckoo.common.integrations.shellcode_utils import (
     SHELLCODE_CODE_MAPPING,
     extract_shellcode_payloads,
@@ -88,6 +89,8 @@ code_mapping = {
     0x6B: "AMSI Stream",
     # recovered statically by static_shellcode_check from a shellcode payload
     **SHELLCODE_CODE_MAPPING,
+    # recovered from executed script content by the scripts processing module
+    **SCRIPTS_CODE_MAPPING,
 }
 
 inject_map = {
@@ -505,6 +508,11 @@ class CAPE(Processing):
             file_info["extracted_from"] = metadata["extracted_from"]
         else:
             file_info.pop("extracted_from", None)
+        # payloads decoded from executed script content (scripts processing module)
+        if metadata.get("extracted_from_script"):
+            file_info["extracted_from_script"] = metadata["extracted_from_script"]
+        else:
+            file_info.pop("extracted_from_script", None)
 
         if category in ("static", "file"):
             if MISP_HASH_LOOKUP:

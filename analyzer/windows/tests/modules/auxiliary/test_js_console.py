@@ -18,6 +18,17 @@ os.environ.setdefault("TMP", "/tmp")
 from modules.auxiliary import js_console as jc
 
 ANALYZER_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+# Keep below the 60s timer in test_interceptor_runs_under_node so an unclamped timer still times out.
+NODE_TIMEOUT = 45
+
+
+@pytest.fixture(scope="module")
+def warm_node():
+    # Pre-warm node.exe outside the per-test timeout to absorb Windows Defender/page-cache cold-start stalls.
+    if not shutil.which("node"):
+        return
+    env = {k: v for k, v in os.environ.items() if k.upper() != "NODE_OPTIONS"}
+    subprocess.run(["node", "-e", ""], env=env, capture_output=True, timeout=60, check=False)
 
 
 @pytest.fixture
@@ -132,7 +143,7 @@ def test_logs_upload_only_when_changed_and_buffers_go_up_as_files(aux):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
-def test_interceptor_runs_under_node(aux, tmp_path):
+def test_interceptor_runs_under_node(aux, tmp_path, warm_node):
     JsConsole, _, _ = aux
     module = JsConsole(options={"js_timer_max_ms": "50"})
     module.start()
@@ -143,7 +154,7 @@ def test_interceptor_runs_under_node(aux, tmp_path):
     )
     env = dict(os.environ, NODE_OPTIONS=os.environ["NODE_OPTIONS"])
 
-    result = subprocess.run(["node", str(script)], env=env, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(["node", str(script)], env=env, capture_output=True, text=True, timeout=NODE_TIMEOUT)
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "waited true true"
@@ -155,7 +166,7 @@ def test_interceptor_runs_under_node(aux, tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
-def test_eval_hook_saves_dynamic_source_once(aux, tmp_path):
+def test_eval_hook_saves_dynamic_source_once(aux, tmp_path, warm_node):
     JsConsole, _, _ = aux
     module = JsConsole(options={"js_timer_max_ms": "0", "js_eval_hook": "yes"})
     module.start()
@@ -164,7 +175,7 @@ def test_eval_hook_saves_dynamic_source_once(aux, tmp_path):
     script.write_text('new Function("return 41 + 1")(); new Function("return 41 + 1")(); eval("1 + 1");')
 
     # start() put the loader variables in os.environ, which the child inherits.
-    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=NODE_TIMEOUT)
 
     assert result.returncode == 0, result.stderr
     (log_name,) = [n for n in os.listdir(module.log_dir) if n.startswith("js_console_")]
@@ -179,7 +190,7 @@ def test_eval_hook_saves_dynamic_source_once(aux, tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
-def test_worker_with_null_worker_data_is_logged(aux, tmp_path):
+def test_worker_with_null_worker_data_is_logged(aux, tmp_path, warm_node):
     # Node's module loader thread is skipped; a sample's worker must not be, whatever its workerData.
     JsConsole, _, _ = aux
     module = JsConsole(options={"js_timer_max_ms": "0"})
@@ -190,7 +201,7 @@ def test_worker_with_null_worker_data_is_logged(aux, tmp_path):
         'const { Worker } = require("worker_threads");new Worker("console.log(\\"in worker\\")", { eval: true, workerData: null });'
     )
 
-    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=NODE_TIMEOUT)
 
     assert result.returncode == 0, result.stderr
     messages = []
@@ -202,7 +213,7 @@ def test_worker_with_null_worker_data_is_logged(aux, tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
-def test_exec_is_logged_once_and_errors_keep_their_message(aux, tmp_path):
+def test_exec_is_logged_once_and_errors_keep_their_message(aux, tmp_path, warm_node):
     # exec runs the exported execFile, which must not log the same process again.
     JsConsole, _, _ = aux
     module = JsConsole(options={"js_timer_max_ms": "0"})
@@ -213,7 +224,7 @@ def test_exec_is_logged_once_and_errors_keep_their_message(aux, tmp_path):
         'require("child_process").exec("echo hi", () => require("net").connect(1, "127.0.0.1").on("error", () => {}));'
     )
 
-    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=NODE_TIMEOUT)
 
     assert result.returncode == 0, result.stderr
     (log_name,) = [n for n in os.listdir(module.log_dir) if n.startswith("js_console_")]

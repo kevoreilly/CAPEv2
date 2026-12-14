@@ -636,6 +636,7 @@ class Analyzer:
                 source_path = os.path.join(source_dir, source_name)
             else:
                 source_path = os.path.join(source_dir, default_name)
+            log.info("Analyzer: %s sha256 %s (staged as %s)", os.path.basename(source_path), hash_file(hashlib.sha256, source_path), dest_name)
             copy(source_path, dest_name)
 
         si = subprocess.STARTUPINFO()

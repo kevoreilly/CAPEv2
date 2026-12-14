@@ -1,0 +1,35 @@
+{% comment %} "Yara" (binaries + scripts) and "CAPE Yara" rows, laid out as on payload cards. Rule name, then a
+   one-line description (full text in its tooltip); the name's tooltip says which category matched.
+   Past four rules the rest sit in a collapsed list. {% endcomment %}
+{% if file.yara %}
+<tr>
+    <th class="text-end text-info" style="width: 15%;">Yara</th>
+    <td>
+        <ul class="list-unstyled mb-0">
+        {% for sign in file.yara|slice:":4" %}{% include "analysis/scripts/_yara_item.html" with cape=False %}{% endfor %}
+        </ul>
+        {% if file.yara|length > 4 %}
+        <div class="collapse script-more-list"><ul class="list-unstyled mb-0">
+        {% for sign in file.yara|slice:"4:" %}{% include "analysis/scripts/_yara_item.html" with cape=False %}{% endfor %}
+        </ul></div>
+        {% include "analysis/scripts/_more_toggle.html" with count=file.yara|length|add:"-4" %}
+        {% endif %}
+    </td>
+</tr>
+{% endif %}
+{% if file.cape_yara %}
+<tr>
+    <th class="text-end text-info" style="width: 15%;">CAPE Yara</th>
+    <td>
+        <ul class="list-unstyled mb-0">
+        {% for sign in file.cape_yara|slice:":4" %}{% include "analysis/scripts/_yara_item.html" with cape=True %}{% endfor %}
+        </ul>
+        {% if file.cape_yara|length > 4 %}
+        <div class="collapse script-more-list"><ul class="list-unstyled mb-0">
+        {% for sign in file.cape_yara|slice:"4:" %}{% include "analysis/scripts/_yara_item.html" with cape=True %}{% endfor %}
+        </ul></div>
+        {% include "analysis/scripts/_more_toggle.html" with count=file.cape_yara|length|add:"-4" %}
+        {% endif %}
+    </td>
+</tr>
+{% endif %}

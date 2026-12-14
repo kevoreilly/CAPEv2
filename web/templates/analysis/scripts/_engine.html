@@ -1,0 +1,240 @@
+{# One script engine pane (PowerShell, JScript, VBScript): e = engine key, sec = results["scripts"][e] #}
+<div class="tab-pane fade{% if active %} show active{% endif %}" id="scripts-{{ e }}" role="tabpanel">
+
+    <ul class="nav nav-pills mb-3" id="{{ e }}-views" role="tablist">
+        <li class="nav-item"><a class="nav-link active" id="{{ e }}-chain-tab" href="#{{ e }}-chain" data-bs-toggle="pill" role="tab">Execution Chain</a></li>
+        <li class="nav-item"><a class="nav-link" id="{{ e }}-blocks-tab" href="#{{ e }}-blocks" data-bs-toggle="pill" role="tab">{% if e == "powershell" %}Script Blocks{% else %}Scripts{% endif %} ({{ sec.layers|length }})</a></li>
+        <li class="nav-item"><a class="nav-link" id="{{ e }}-extracted-tab" href="#{{ e }}-extracted" data-bs-toggle="pill" role="tab">Extracted ({{ sec.payloads|length }})</a></li>
+        {% if e == "powershell" %}<li class="nav-item"><a class="nav-link" id="{{ e }}-raw-tab" href="#{{ e }}-raw" data-bs-toggle="pill" role="tab">Raw Events ({{ sec.events|length }})</a></li>{% endif %}
+    </ul>
+
+    <div class="tab-content" style="margin-top: 0;">
+
+    {# ------------------------------------------------------------ Execution Chain #}
+    {# View opens the layer's detail inside its card (data-where="chain") #}
+    <div class="tab-pane fade show active" id="{{ e }}-chain" role="tabpanel" data-where="chain">
+        {% for layer in sec.visible_layers %}
+        <div class="card bg-dark mb-3 {% if layer.missing_4104 %}border-danger{% else %}border-secondary{% endif %}">
+            <div class="card-header border-secondary d-flex flex-wrap align-items-center gap-2">
+                <span class="badge bg-primary">Layer {{ layer.depth }}</span>
+                <strong class="text-break">#{{ layer.id }} Buffer {{ layer.sha256 }}</strong>
+                <span class="text-white-50 small">
+                    {% if layer.process %}{{ layer.process }} {% endif %}{% if layer.pids %}({{ layer.pids|join:", " }}){% endif %}
+                    {% if layer.first_seen %}&middot; {{ layer.first_seen }}{% endif %}
+                    {% if layer.parts %}&middot; parts {{ layer.parts }}{% endif %}
+                </span>
+                <span class="ms-auto d-flex flex-wrap align-items-center gap-1">
+                    {% for badge in layer.source_badges %}<span class="badge {{ badge.css }}">{{ badge.label }}</span>{% endfor %}
+                    {% if layer.missing_4104 %}<span class="badge bg-danger">No 4104</span>{% endif %}
+                    <button type="button" class="btn btn-sm btn-outline-light script-view ms-1" data-engine="{{ e }}" data-layer="{{ layer.id }}">View</button>
+                    <a href="{% url 'file' 'scriptszip' id layer.sha256 %}" class="btn btn-sm btn-outline-light" data-bs-toggle="tooltip" title="Download password-protected archive"><i class="fas fa-file-archive"></i></a>
+                </span>
+            </div>
+            {% if layer.decoded_from or layer.parent_layer or layer.yara or layer.cape_yara or layer.indicators %}
+            <div class="table-responsive">
+                <table class="table table-dark table-striped mb-0" style="table-layout: fixed;">
+                    {% if layer.decoded_from or layer.parent_layer %}
+                    <tr>
+                        <th class="text-end text-info" style="width: 15%;">Decoded From</th>
+                        <td>
+                            {% if layer.parent_layer %}<a href="#" class="script-view text-decoration-underline" data-engine="{{ e }}" data-layer="{{ layer.parent_layer.id }}">Layer #{{ layer.parent_layer.id }}</a>{% if layer.decoded_from %}: {% endif %}{% endif %}
+                            {{ layer.decoded_from|join:" → " }}
+                            {% if layer.relation == "literal" %}(string literal){% elif layer.relation == "nested" %}(nested script block){% endif %}
+                        </td>
+                    </tr>
+                    {% endif %}
+                    {% include "analysis/scripts/_yara_rows.html" with file=layer %}
+                    {% include "analysis/scripts/_indicators_row.html" with file=layer %}
+                </table>
+            </div>
+            {% endif %}
+            <div class="card-body">
+                <pre class="bg-black border border-secondary rounded p-2 mb-2 small text-light" style="max-height: 14em; overflow: auto;">{{ layer.text|truncatechars:1500 }}</pre>
+                <div class="small text-white-50 text-end">
+                    {{ layer.size|filesizeformat }}
+                    {% if layer.children %}&middot; {{ layer.children|length }} child layer{{ layer.children|length|pluralize }}{% endif %}
+                    {% if layer.strings %}&middot; {{ layer.strings|length }} decoded string{{ layer.strings|length|pluralize }}{% endif %}
+                    {% if layer.payloads %}&middot; {{ layer.payloads|length }} blob{{ layer.payloads|length|pluralize }} extracted{% endif %}
+                    {% if layer.amsi_truncated %}&middot; <span class="text-warning">AMSI ETW content truncated</span>{% endif %}
+                </div>
+            </div>
+            <div class="script-detail-slot px-3" id="{{ e }}-slot-{{ layer.id }}"></div>
+        </div>
+        {% empty %}
+            <div class="alert alert-info text-center">No {{ sec.label }} script content.</div>
+        {% endfor %}
+    </div>
+
+    {# ------------------------------------------------------------ Script Blocks #}
+    {# View opens the layer's detail in a row directly under its entry; one open at a time #}
+    <div class="tab-pane fade" id="{{ e }}-blocks" role="tabpanel">
+        {% if sec.summary.benign_hidden %}
+        <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="{{ e }}-show-benign">
+            <label class="form-check-label" for="{{ e }}-show-benign">Show PowerShell housekeeping blocks ({{ sec.summary.benign_hidden }})</label>
+        </div>
+        {% endif %}
+        <div class="table-responsive mb-3">
+            <table class="table table-dark table-striped table-sm mb-0">
+                <thead>
+                    <tr class="text-info">
+                        <th>#</th>{% if e == "powershell" %}<th>ScriptBlockId</th>{% endif %}<th>Process</th><th>First seen</th>{% if e == "powershell" %}<th>Parts</th>{% endif %}<th>Size</th><th>Layer</th><th>Sources</th><th><span class="visually-hidden">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for layer in sec.layers %}
+                    <tr class="{% if layer.benign %}script-benign d-none{% endif %}">
+                        <td>{{ layer.id }}</td>
+                        {% if e == "powershell" %}<td class="text-break">{% for sbid in layer.script_block_ids %}{{ sbid }}{% if not forloop.last %}<br>{% endif %}{% empty %}<span class="text-white-50">-</span>{% endfor %}</td>{% endif %}
+                        <td>{{ layer.process|default:"" }} {% if layer.pids %}({{ layer.pids|join:", " }}){% endif %}</td>
+                        <td>{{ layer.first_seen }}</td>
+                        {% if e == "powershell" %}<td>{{ layer.parts|default:"-" }}</td>{% endif %}
+                        <td>{{ layer.size|filesizeformat }}</td>
+                        <td>{{ layer.depth }}</td>
+                        <td>{% for badge in layer.source_badges %}<span class="badge {{ badge.css }} me-1">{{ badge.label }}</span>{% endfor %}{% if layer.missing_4104 %}<span class="badge bg-danger">No 4104</span>{% endif %}</td>
+                        <td class="text-nowrap text-end"><button type="button" class="btn btn-sm btn-outline-light script-view" data-engine="{{ e }}" data-layer="{{ layer.id }}">View</button></td>
+                    </tr>
+                    <tr class="script-detail-row d-none" id="{{ e }}-row-{{ layer.id }}"><td colspan="{% if e == 'powershell' %}9{% else %}7{% endif %}" class="p-2"></td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {# layer details live here until opened (moved into a row or a chain card, and back on close) #}
+        <div class="d-none" id="{{ e }}-details">
+        {% for layer in sec.layers %}
+        <div class="collapse script-detail" id="{{ e }}-layer-{{ layer.id }}" data-engine="{{ e }}" data-layer="{{ layer.id }}">
+        <div class="card bg-dark border-secondary mb-2">
+            <div class="card-header border-secondary d-flex flex-wrap align-items-center gap-2">
+                <h5 class="mb-0 text-white text-break">Layer #{{ layer.id }}: Buffer {{ layer.sha256 }}</h5>
+                <div class="btn-group btn-group-sm ms-auto">
+                    <a href="{% url 'file' 'scriptszip' id layer.sha256 %}" class="btn btn-outline-light" data-bs-toggle="tooltip" title="Download password-protected archive"><i class="fas fa-file-archive"></i></a>
+                    <button type="button" class="btn btn-outline-light script-close" aria-label="Close"><i class="fas fa-times"></i></button>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-dark table-striped mb-0" style="table-layout: fixed;">
+                    <tr><th class="text-end text-info" style="width: 15%;">Process</th><td>{{ layer.process|default:"" }} {% if layer.pids %}({{ layer.pids|join:", " }}){% endif %}</td></tr>
+                    <tr><th class="text-end text-info">SHA256</th><td class="text-break">{{ layer.sha256 }}</td></tr>
+                    {% if layer.script_block_ids %}
+                    <tr><th class="text-end text-info">Script Block</th><td class="text-break">
+                        {% for sbid in layer.script_block_ids %}{{ sbid }}{% if not forloop.last %}, {% endif %}{% endfor %}
+                        &middot; parts {{ layer.parts }}{% if not layer.complete %} <span class="badge bg-warning text-dark">Incomplete</span>{% endif %}
+                        {% if layer.record_ids %}&middot; EventRecordID {{ layer.record_ids|join:", " }}{% endif %}
+                    </td></tr>
+                    {% endif %}
+                    {% if layer.path %}<tr><th class="text-end text-info">Path</th><td class="text-break">{{ layer.path }}</td></tr>{% endif %}
+                    <tr><th class="text-end text-info">Sources</th><td>{% for badge in layer.source_badges %}<span class="badge {{ badge.css }} me-1">{{ badge.label }}</span>{% endfor %}{% if layer.missing_4104 %} <span class="badge bg-danger">No 4104</span> <span class="text-white-50 small">seen by AMSI, but no script block event in a process that logged others</span>{% endif %}</td></tr>
+                    <tr><th class="text-end text-info">Chain</th><td>
+                        Parent: {% if layer.parent_layer %}<a href="#" class="script-view text-decoration-underline" data-engine="{{ e }}" data-layer="{{ layer.parent_layer.id }}">Layer #{{ layer.parent_layer.id }}</a> ({{ layer.relation }}{% if layer.decoded_from %}: {{ layer.decoded_from|join:" → " }}{% endif %}){% elif layer.decoded_from %}{{ layer.decoded_from|join:" → " }}{% else %}none{% endif %}
+                        &middot; Children: {% for child in layer.children %}<a href="#" class="script-view text-decoration-underline" data-engine="{{ e }}" data-layer="{{ child.id }}">Layer #{{ child.id }}</a>{% if not forloop.last %}, {% endif %}{% empty %}none{% endfor %}
+                    </td></tr>
+                    {% if layer.payloads %}
+                    <tr><th class="text-end text-info">Extracted</th><td class="text-break">{% for sha in layer.payloads %}{{ sha }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td></tr>
+                    {% endif %}
+                    {% include "analysis/scripts/_yara_rows.html" with file=layer %}
+                    {% include "analysis/scripts/_indicators_row.html" with file=layer %}
+                </table>
+            </div>
+            {% if layer.strings %}
+            <div class="px-3 pt-3">
+                <h6 class="text-info mb-2">Decoded Strings ({{ layer.strings|length }})</h6>
+                <div class="table-responsive">
+                    <table class="table table-dark table-striped table-sm mb-0" style="table-layout: fixed;">
+                        <thead><tr class="text-info"><th style="width: 22%;">Decoded with</th><th>Value</th></tr></thead>
+                        <tbody>
+                        {% for s in layer.strings %}
+                            <tr>
+                                <td class="small">{{ s.chain|join:" → " }}</td>
+                                <td class="text-break">
+                                    {% if s.layer_id %}<a href="#" class="script-view text-decoration-underline" data-engine="{{ e }}" data-layer="{{ s.layer_id }}">Layer #{{ s.layer_id }}</a>{% else %}
+                                    <pre class="mb-0 small text-light" style="white-space: pre-wrap;">{{ s.value }}</pre>
+                                    {% if s.binary %}<span class="text-white-50 small">{{ s.length }} bytes (hex){% if s.truncated %}, first 64 shown{% endif %}</span>{% elif s.truncated %}<span class="text-white-50 small">{{ s.length }} characters, truncated</span>{% endif %}
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            {% endif %}
+            <div class="p-3">
+                <div class="bg-black border border-secondary rounded py-1" style="overflow-x: auto; font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6;">
+                    {% for line in layer.lines %}<div class="d-flex"><span class="text-white-50 text-end pe-3 flex-shrink-0" style="width: 4em; user-select: none;">{{ forloop.counter }}</span><span class="text-light" style="white-space: pre-wrap; word-break: break-all;">{{ line }}</span></div>{% endfor %}
+                </div>
+                {% if layer.lines_truncated %}<div class="small text-warning mt-1">Display truncated: download the archive for the full script.</div>{% endif %}
+            </div>
+        </div>
+        </div>
+        {% endfor %}
+        </div>
+    </div>
+
+    {# ------------------------------------------------------------ Extracted #}
+    <div class="tab-pane fade" id="{{ e }}-extracted" role="tabpanel">
+        {% for p in sec.payloads %}
+        <div class="card bg-dark border-secondary mb-3">
+            <div class="card-header border-secondary d-flex flex-wrap align-items-center gap-2">
+                <h5 class="mb-0 text-white">File Information</h5>
+                {% if p.status == "added" %}<span class="badge bg-success text-dark">Added to Payloads</span>
+                {% elif p.status == "already_captured" %}<span class="badge bg-secondary">Already captured</span>
+                {% elif p.status == "rejected" %}<span class="badge bg-warning text-dark">Rejected</span>
+                {% else %}<span class="badge bg-secondary">Not added</span>{% endif %}
+                <span class="ms-auto small text-white-50">
+                    {% if p.status == "added" %}Download and resubmit from the Payloads tab
+                    {% elif p.status == "already_captured" %}Same SHA256 as {{ p.captured.category }} ({{ p.captured.path }})
+                    {% elif p.status == "rejected" %}Not sent to Payloads
+                    {% else %}{{ p.reason|default:"add_payloads is disabled" }}{% endif %}
+                </span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-dark table-striped mb-0" style="table-layout: fixed;">
+                    <tr><th class="text-end text-info" style="width: 15%;">Type</th><td>{% if p.cape_type %}{{ p.cape_type }}: {% endif %}{{ p.type }}</td></tr>
+                    {% if p.file_type %}<tr><th class="text-end text-info">File Type</th><td class="text-break">{{ p.file_type }}</td></tr>{% endif %}
+                    {% if p.magika %}
+                    <tr>
+                        <th class="text-end text-info">Magika File Type</th>
+                        <td class="text-break">
+                            {{ p.magika.description|default:p.magika.label }}
+                            <a href="/analysis/search/magika:{{ p.magika.label }}" class="badge bg-secondary ms-1 text-decoration-none">{{ p.magika.label }}</a>
+                            {% if p.magika.mime_type %}<span class="badge bg-secondary ms-1">{{ p.magika.mime_type }}</span>{% endif %}
+                            {% if p.magika.score %}<span class="badge {% if p.magika.low_confidence %}bg-warning text-dark{% else %}bg-success{% endif %} ms-1" data-bs-toggle="tooltip" title="Model confidence">{{ p.magika.score }}</span>{% endif %}
+                            {% if p.magika.dl_label %}<span class="badge bg-dark border border-secondary ms-1" data-bs-toggle="tooltip" title="Raw model guess before {{ p.magika.overwrite_reason }} override">raw: {{ p.magika.dl_label }}</span>{% endif %}
+                        </td>
+                    </tr>
+                    {% endif %}
+                    <tr><th class="text-end text-info">Size</th><td>{{ p.size }} bytes</td></tr>
+                    <tr><th class="text-end text-info">SHA256</th><td class="text-break">{{ p.sha256 }}</td></tr>
+                    <tr><th class="text-end text-info">Decode Chain</th><td>{{ p.chain|join:" → " }}</td></tr>
+                    <tr><th class="text-end text-info">Extracted From</th><td class="text-break">{% if p.layer %}<a href="#" class="script-view text-decoration-underline" data-engine="{{ e }}" data-layer="{{ p.layer.id }}">Layer #{{ p.layer.id }}</a> Buffer {{ p.layer.sha256 }}{% if p.pid %} &middot; PID {{ p.pid }}{% endif %}{% endif %}</td></tr>
+                    <tr><th class="text-end text-info">Validation</th><td>{{ p.validation }}</td></tr>
+                </table>
+            </div>
+        </div>
+        {% empty %}
+            <div class="alert alert-info text-center">Nothing was extracted from the scripts.</div>
+        {% endfor %}
+    </div>
+
+    {% if e == "powershell" %}
+    {# ------------------------------------------------------------ Raw Events #}
+    <div class="tab-pane fade" id="{{ e }}-raw" role="tabpanel">
+        <div class="table-responsive">
+            <table class="table table-dark table-striped table-sm mb-0">
+                <thead><tr class="text-info"><th>EventRecordID</th><th>Channel</th><th>Event</th><th>PID</th><th>ScriptBlockId</th><th>Part</th><th>Time</th></tr></thead>
+                <tbody>
+                {% for ev in sec.events %}
+                    <tr><td>{{ ev.record_id }}</td><td>{{ ev.channel }}</td><td>{{ ev.eid }}</td><td>{{ ev.pid }}</td><td>{{ ev.script_block_id }}</td><td>{{ ev.part }}</td><td>{{ ev.time }}</td></tr>
+                {% empty %}
+                    <tr><td colspan="7" class="text-center text-white-50">No script block logging events.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if scripts.has_evtx %}<div class="small text-white-50 mt-2">Full channels are in the Event Logs tab.</div>{% endif %}
+    </div>
+    {% endif %}
+
+    </div>
+</div>

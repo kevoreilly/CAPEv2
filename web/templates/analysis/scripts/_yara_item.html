@@ -1,0 +1,7 @@
+{# one YARA hit: name, compact description, author (cape=True: CAPE Yara link and cape_type badge) #}
+<li class="text-truncate" style="max-width: 100%;">
+    <a href="/analysis/search/{% if cape %}capeyara{% else %}yaraname{% endif %}:{{ sign.name }}" class="{% if cape %}text-info{% else %}text-warning{% endif %} fw-bold"{% if sign.categories %} data-bs-toggle="tooltip" title="{{ sign.categories|join:', ' }} rules"{% endif %}>{{ sign.name }}</a>
+    {% if cape and sign.meta.cape_type %}<span class="badge bg-dark">{{ sign.meta.cape_type }}</span>{% endif %}
+    {% if sign.meta.description %}<span class="text-white-50" title="{{ sign.meta.description }}">- {{ sign.meta.description }}</span>{% endif %}
+    {% if sign.meta.author %}<small class="text-white-50">({{ sign.meta.author }})</small>{% endif %}
+</li>

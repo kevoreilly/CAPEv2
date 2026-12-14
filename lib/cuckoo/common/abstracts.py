@@ -1261,6 +1261,20 @@ class Signature:
 
                 yield from _process_selfextract(block)
 
+        # script layers (scripts processing module)
+        scripts_info = results.get("scripts") or {}
+        if isinstance(scripts_info, dict):
+            scripts_base_path = os.path.join(
+                CUCKOO_ROOT, "storage", "analyses", str(results.get("info", {}).get("id", "unknown")), "scripts"
+            )
+            for engine in scripts_info.get("engines") or []:
+                for layer in (scripts_info.get(engine) or {}).get("layers") or []:
+                    yield from _check_matches(
+                        layer,
+                        os.path.join(scripts_base_path, f"{layer.get('sha256', '')}{layer.get('ext') or '.ps1'}"),
+                        label_override="script",
+                    )
+
         # ToDo not sure if static still exist
         office_info = results.get("static", {}).get("office", {})
         macro_info = office_info.get("Macro", {}).get("info", [])

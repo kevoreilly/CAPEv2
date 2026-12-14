@@ -112,6 +112,10 @@ def magic_from_file(filepath, mime: bool = False, magic_module=None):
     mod = magic if magic_module is None else magic_module
     if mod is None or not filepath:
         return None
+    # describe the content, not the link: files deduplicated to storage are symlinks
+    with contextlib.suppress(OSError, ValueError, TypeError):
+        if os.path.islink(filepath):
+            filepath = os.path.realpath(filepath)
 
     if hasattr(mod, "from_file"):
         try:

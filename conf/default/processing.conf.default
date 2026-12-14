@@ -15,9 +15,9 @@ skip_number = 30
 [curtain]
 enabled = no
 
-# Script analysis supporting multiple script types such as PowerShell, VBScript, JScript with more to be added. Eventually will replace Curtain.
-# Ensure you have script block logging setup and AMSI ETW enabled in auxilary.conf
-# Capable of capturing scripts, yara scanning of extracted scripts, decording strings and payloads where paylaods are verified as a file or shellcode and added to payloads tab. Supports simple indicator extraction too.
+# Script analysis supporting multiple script types such as PowerShell, VBScript, JScript, Dotnet with more to be added. Eventually will replace Curtain.
+# Ensure you have script block logging setup and AMSI ETW enabled in auxiliary.conf
+# Capable of capturing scripts, yara scanning of extracted scripts, decoding strings and payloads where payloads are verified as a file or shellcode and added to payloads tab. Supports simple indicator extraction too.
 [scripts]
 enabled = no
 min_payload_size = 512

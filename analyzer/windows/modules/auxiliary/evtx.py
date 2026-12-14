@@ -128,12 +128,14 @@ class Evtx(Thread, Auxiliary):
         Policy keys are read when PowerShell starts, so this runs before the sample.
         Used by the scripts processing module on the host.
         """
+        is_64bit = bool(os.environ.get("PROCESSOR_ARCHITEW6432")) or os.environ.get("PROCESSOR_ARCHITECTURE", "").endswith("64")
+        reg_view = " /reg:64" if is_64bit else ""
         for key in (
             r"HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging",
             r"HKLM\SOFTWARE\Policies\Microsoft\PowerShellCore\ScriptBlockLogging",
         ):
             try:
-                cmd = f'reg add "{key}" /v EnableScriptBlockLogging /f /t REG_DWORD /d 1'
+                cmd = f'reg add "{key}" /v EnableScriptBlockLogging /f /t REG_DWORD /d 1{reg_view}'
                 subprocess.call(cmd, startupinfo=self.startupinfo)
             except Exception as err:
                 log.error("Cannot enable script block logging (%s) - %s", key, err)

@@ -959,3 +959,67 @@ class TestIndicators:
         layer = next(layer for layer in report["layers"] if layer["text"] == outer)
         assert {"type": "url", "value": "http://inner.invalid/payload", "decoded": True} in layer["indicators"]
         assert layer["urls"] == ["http://inner.invalid/payload"]
+
+    def test_raw_paths_do_not_starve_decoded_urls(self):
+        paths = "\n".join(f"C:\\Temp\\file_{i}.txt" for i in range(120))
+        found = sa.extract_indicators(paths, ["http://decoded.invalid/c2"], limit=100)
+        assert {"type": "url", "value": "http://decoded.invalid/c2", "decoded": True} in found
+
+
+class TestHardeningAndEdgeCases:
+    def test_decompress_bounded_rejects_oversized_gzip(self, monkeypatch):
+        monkeypatch.setattr(sa, "MAX_DECOMPRESSED_SIZE", 1024)
+        bomb = gzip.compress(b"A" * 4096)
+        chain = ["base64"]
+        out = sa.unwrap_bytes(bomb, {"gzip"}, [], chain)
+        assert out == bomb
+        assert chain == ["base64"]
+
+    def test_replace_redos_guard_and_creplace_case(self):
+        env, _ = sa.resolve_variables("$a = 'a' * 10; $b = 'aaaaaaaaaaaaaaaaaaaaaaaa!' -replace '(a+)+$', 'x'")
+        assert "b" not in env
+        env2, _ = sa.resolve_variables("$c = 'AbAb' -creplace 'a', 'X'\n$d = 'AbAb' -replace 'a', 'X'")
+        assert env2["c"] == "AbAb" and env2["d"] == "XbXb"
+
+    def test_vbs_split_colons_outside_quotes(self):
+        stmts = sa._lang_statements('a = "http://x:80" : b = "ok"', "vbscript")
+        assert [s.strip() for s in stmts] == ['a = "http://x:80"', 'b = "ok"']
+
+    def test_byte_array_preserves_unwrap_chain(self):
+        xored_pe = bytes(b ^ 0x5A for b in tiny_pe(size=1200))
+        script = "[Byte[]] $p = " + ",".join(f"0x{b:02x}" for b in xored_pe) + "\nfor($i=0;$i -lt $p.Length;$i++){$p[$i]=$p[$i] -bxor 0x5A}"
+        report = sa.ScriptAnalysis().run(ps_events([script])).report()
+        assert len(report["payloads"]) == 1
+        assert report["payloads"][0]["chain"] == ["byte array", "xor 0x5a"]
+
+    def test_dotnet_complete_replaces_truncated_both_orders(self):
+        full = tiny_pe(dll=True, clr=True, size=8192)
+        trunc = full[:4096]
+        etw_item = {
+            "engine": "dotnet",
+            "data": trunc,
+            "pid": 100,
+            "time": "2026-12-01 00:00:01.000000",
+            "app": "DotNet",
+            "content_size": len(full),
+            "truncated": True,
+            "source": "AMSI ETW",
+        }
+        dump_item = {
+            "engine": "dotnet",
+            "data": full,
+            "pid": 100,
+            "time": "2026-12-01 00:00:02.000000",
+            "app": "powershell.exe",
+            "content_size": len(full),
+            "truncated": False,
+            "source": "amsidump",
+        }
+        for items in ([etw_item, dump_item], [dump_item, etw_item]):
+            report = sa.DotNetAnalysis().run(items).report()
+            assert len(report["assemblies"]) == 1
+            a = report["assemblies"][0]
+            assert not a["truncated"]
+            assert a["sha256"] == hashlib.sha256(full).hexdigest()
+            assert sorted(a["sources"]) == ["AMSI ETW", "amsidump"]
+

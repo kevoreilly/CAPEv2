@@ -1,9 +1,9 @@
 # Script rules
 
-YARA rules for executed script content: the PowerShell layers the `scripts`
-processing module recovers (4104 script blocks, AMSI buffers, decoded
-`-EncodedCommand` command lines and the submitted script). Other script types
-will follow.
+YARA rules for executed script content: the PowerShell, JScript and VBScript
+layers the `scripts` processing module recovers (4104 script blocks, AMSI
+buffers, decoded `-EncodedCommand` / `mshta` command lines and submitted
+scripts). Other script types will follow.
 
 CAPE ships no rules here. Add your own in `custom/yara/scripts/` (or here).
 
@@ -20,4 +20,4 @@ What a rule sees:
   both are merged by rule name.
 - Nothing else is changed: case, backticks, carets and other escapes are kept.
   Use `nocase` when you want case-insensitive matching.
-- The `filename` external is `<layer sha256>.ps1`.
+- The `filename` external is `<layer sha256>.<ps1|js|vbs>`.

@@ -735,6 +735,8 @@ class CAPE(Processing):
                     for p in entry.get("ppids") or []:
                         if p not in meta[filepath]["ppids"]:
                             meta[filepath]["ppids"].append(p)
+                    if entry.get("extracted_from_script") and "extracted_from_script" not in meta[filepath]:
+                        meta[filepath]["extracted_from_script"] = entry["extracted_from_script"]
                     meta[filepath][filepath].append(entry)
                 else:
                     meta[filepath] = {
@@ -744,6 +746,8 @@ class CAPE(Processing):
                         "metadata": entry.get("metadata", {}),
                         filepath: [entry],
                     }
+                    if entry.get("extracted_from_script"):
+                        meta[filepath]["extracted_from_script"] = entry["extracted_from_script"]
 
         # Pre-scan ClamAV in parallel for every file we're about to process.
         # The sequential single-thread `allmatchscan` over 10-20 dropped /

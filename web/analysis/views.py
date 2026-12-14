@@ -3726,7 +3726,7 @@ def file(request, category, task_id, dlfile):
         # one stored script by sha256 (zipped only)
         if not _SHA256_HEX_RE.match(file_name):
             return render(request, "error.html", {"error": "Invalid script hash"})
-        buf = os.path.join(CUCKOO_ROOT, "storage", "analyses", task_id, "scripts")
+        buf = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "scripts")
         path = next(
             (os.path.join(buf, file_name + ext) for ext in SCRIPTS_EXTENSIONS if os.path.exists(os.path.join(buf, file_name + ext))),
             os.path.join(buf, file_name + ".ps1"),  # not found: reported as missing below
@@ -3734,7 +3734,7 @@ def file(request, category, task_id, dlfile):
     elif category == "scriptszipall":
         if not web_cfg.zipped_download.download_all:
             return render(request, "error.html", {"error": "Option is not enabled in conf/web.conf -> [zipped_download] -> download_all"})
-        buf = os.path.join(CUCKOO_ROOT, "storage", "analyses", task_id, "scripts")
+        buf = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "scripts")
         path = sorted(os.path.join(buf, name) for name in os.listdir(buf) if name.endswith(SCRIPTS_EXTENSIONS)) if os.path.isdir(buf) else []
         file_name = f"{task_id}_scripts"
     elif category == "logszipall":

@@ -45,7 +45,6 @@ The module records facts only. Detection belongs in signatures.
 
 import base64
 import binascii
-import gzip
 import hashlib
 import json
 import logging
@@ -166,6 +165,11 @@ DEFAULTS = {
     # decode recursion depth (decoded text is searched for further encoded content)
     "max_depth": 4,
 }
+# cap gzip/zlib/deflate expansion to prevent decompression bombs OOMing processing
+MAX_DECOMPRESSED_SIZE = 32 * 1024 * 1024
+# reject attacker-controlled -replace patterns with nested quantifiers (ReDoS)
+_UNSAFE_REGEX_RE = re.compile(r"\([^)]*[+*][^)]*\)[+*?{]")
+_CS_DISASSEMBLERS = {}
 
 # Script blocks PowerShell logs for its own housekeeping
 BENIGN_BLOCKS = frozenset(
@@ -799,8 +803,9 @@ def extract_indicators(text, decoded=(), limit=100):
     decoded is True when the indicator only appears in decoded content (deobfuscated).
     """
     found = {}
-    for source_decoded, chunk in [(False, text)] + [(True, d) for d in decoded if d]:
-        for kind, rx in INDICATOR_PATTERNS:
+    chunks = [(False, text)] + [(True, d) for d in decoded if d]
+    for kind, rx in INDICATOR_PATTERNS:
+        for source_decoded, chunk in chunks:
             for m in rx.finditer(chunk):
                 value = m.group(0).rstrip(_INDICATOR_TRAIL)
                 if kind == "ip":
@@ -899,13 +904,16 @@ def _eval_simple(expr, env):
     if m:
         base, old, new = _eval_simple(m.group(1), env), _eval_simple(m.group(2), env), _eval_simple(m.group(3), env)
         return base.replace(old, new) if None not in (base, old, new) else None
-    m = re.match(r"^(.+?)\s+-c?replace\s+('(?:[^']|'')*'|\"[^\"]*\")\s*,\s*('(?:[^']|'')*'|\"[^\"]*\")$", expr, re.S | re.I)
+    m = re.match(r"^(.+?)\s+-(c?)replace\s+('(?:[^']|'')*'|\"[^\"]*\")\s*,\s*('(?:[^']|'')*'|\"[^\"]*\")$", expr, re.S | re.I)
     if m:
-        base, old, new = _eval_simple(m.group(1), env), _eval_simple(m.group(2), env), _eval_simple(m.group(3), env)
+        base, old, new = _eval_simple(m.group(1), env), _eval_simple(m.group(3), env), _eval_simple(m.group(4), env)
         if None in (base, old, new):
             return None
+        if len(old) > 256 or len(base) > 1_048_576 or _UNSAFE_REGEX_RE.search(old):
+            return None
+        flags = 0 if m.group(2) else re.I
         with suppress(re.error):
-            return re.sub(old, new.replace("$", "\\"), base, flags=re.I)
+            return re.sub(old, new.replace("$", "\\"), base, flags=flags)
         return None
     # [char] concatenation
     if CHAR_CONCAT_RE.fullmatch(expr):
@@ -1084,11 +1092,27 @@ def _vbs_strip_comments(text):
     return "\n".join(out)
 
 
+def _split_vbs_line(line):
+    """Split a VBScript line on ':' outside double-quoted strings in O(N)."""
+    parts, buf, in_str = [], [], False
+    for ch in line:
+        if ch == '"':
+            in_str = not in_str
+            buf.append(ch)
+        elif ch == ":" and not in_str:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    parts.append("".join(buf))
+    return parts
+
+
 def _lang_statements(text, lang):
     if lang == "vbscript":
         statements = []
         for line in _vbs_strip_comments(text).replace("_\r\n", " ").replace("_\n", " ").splitlines():
-            statements.extend(part for part in re.split(r":(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", line))
+            statements.extend(_split_vbs_line(line))
         return statements
     return _split_statements(text)
 
@@ -1288,22 +1312,40 @@ def _blind_xor_pe(data):
     return None
 
 
+def _decompress_bounded(data, wbits, max_size=None):
+    """Decompress with a strict output cap to prevent decompression bombs."""
+    if max_size is None:
+        max_size = MAX_DECOMPRESSED_SIZE
+    dobj = zlib.decompressobj(wbits)
+    out = dobj.decompress(data, max_size + 1)
+    if len(out) > max_size:
+        return None
+    tail = dobj.flush(max_size + 1 - len(out))
+    if len(out) + len(tail) > max_size or dobj.unconsumed_tail:
+        return None
+    return out + tail
+
+
 def unwrap_bytes(data, hints, xor_keys, chain):
     """Peel gzip / deflate / reversal / XOR layers off decoded bytes."""
     for _ in range(6):
         if data[:2] == b"\x1f\x8b":
-            with suppress(Exception):
-                data = gzip.decompress(data)
-                chain.append("gzip")
-                continue
+            with suppress(zlib.error, OSError, EOFError):
+                out = _decompress_bounded(data, 16 + zlib.MAX_WBITS)
+                if out is not None:
+                    data = out
+                    chain.append("gzip")
+                    continue
         if data[:1] == b"\x78" and data[1:2] in (b"\x01", b"\x5e", b"\x9c", b"\xda"):
             with suppress(zlib.error):
-                data = zlib.decompress(data)
-                chain.append("zlib")
-                continue
+                out = _decompress_bounded(data, zlib.MAX_WBITS)
+                if out is not None:
+                    data = out
+                    chain.append("zlib")
+                    continue
         if "deflate" in hints and not _known_magic(data):
             with suppress(zlib.error):
-                out = zlib.decompress(data, -15)
+                out = _decompress_bounded(data, -zlib.MAX_WBITS)
                 if out:
                     data = out
                     chain.append("deflate")
@@ -1424,7 +1466,10 @@ def _branch_target(op_str):
 
 
 def _descend(data, mode, entry, max_insns=4000):
-    md = Cs(CS_ARCH_X86, CS_MODE_64 if mode == 64 else CS_MODE_32)
+    md = _CS_DISASSEMBLERS.get(mode)
+    if md is None:
+        md = Cs(CS_ARCH_X86, CS_MODE_64 if mode == 64 else CS_MODE_32)
+        _CS_DISASSEMBLERS[mode] = md
     stats = {"insns": 0, "rare": 0, "far": 0, "bad": 0, "core": 0, "memalu": 0, "flow": 0, "oob": 0}
     seen = set()
     queue = [entry]
@@ -1543,6 +1588,8 @@ class ScriptAnalysis:
         self.events = []
         self.pid_names = {}
         self._layer_hashes = set()
+        self._by_hash = {}
+        self._by_sha256 = {}
 
     # ---- layers
 
@@ -1578,6 +1625,8 @@ class ScriptAnalysis:
         }
         layer.update(extra)
         self.layers.append(layer)
+        self._by_hash.setdefault(layer["hash"], layer)
+        self._by_sha256.setdefault(layer["sha256"], layer)
         return layer
 
     def _merge(self, layer, source, pid, time, raw=None):
@@ -1612,9 +1661,9 @@ class ScriptAnalysis:
 
     def _find_layer(self, text, pid):
         h = text_hash(text)
-        for layer in self.layers:
-            if layer["hash"] == h:
-                return layer
+        found = self._by_hash.get(h)
+        if found is not None:
+            return found
         norm = normalise(text)
         # PowerShell matches captures against the logged script block; the other engines
         # have no script block log, so against the submitted file or another AMSI capture
@@ -1772,7 +1821,11 @@ class ScriptAnalysis:
         values = list(dict.fromkeys(literals + list(env.values()) + assembled))
         long_assembled = [v for v in assembled if len(v) >= 32]
         for value in values:
-            if value not in assembled_set and len(value) >= 16 and any(value in v and value != v for v in long_assembled):
+            if (
+                value not in assembled_set
+                and len(value) >= 16
+                and any(len(v) > len(value) and value in v for v in long_assembled)
+            ):
                 continue  # a piece of a string built later: decode the whole, not the pieces
             pre = ["string building"] if value in assembled_set else []
             data, steps = (None, None) if len(value) < 16 else decode_string(value, hints, keys)
@@ -1787,8 +1840,9 @@ class ScriptAnalysis:
                 results.append(("text", value, chain + steps))
                 self._decode_text(value, chain + steps, depth + 1, results, visited)
             else:
-                data = unwrap_bytes(value, hints, keys, list(steps))
-                self._emit(data, chain + steps, depth, results, visited)
+                arr_steps = list(steps)
+                data = unwrap_bytes(value, hints, keys, arr_steps)
+                self._emit(data, chain + arr_steps, depth, results, visited)
 
     def _emit(self, data, chain, depth, results, visited):
         decoded_text = None if _known_magic(data) else bytes_to_text(data)
@@ -1918,7 +1972,7 @@ class ScriptAnalysis:
         while cursor is not None and guard < 64:
             if cursor is child:
                 return
-            cursor = next((x for x in self.layers if x["sha256"] == cursor["parent"]), None)
+            cursor = self._by_sha256.get(cursor["parent"])
             guard += 1
         child["parent"] = parent["sha256"]
         child["relation"] = relation
@@ -1973,6 +2027,7 @@ class ScriptAnalysis:
         """The results['scripts'][<engine>] section (JSON safe, without file content)."""
         layers = []
         ids = {layer["sha256"]: layer["id"] for layer in self.layers}
+        by_hash = {x["hash"]: x["id"] for x in self.layers}
         for layer in self.layers:
             out = {k: v for k, v in layer.items() if k != "hash" and not k.startswith("_")}
             out["parent_id"] = ids.get(layer["parent"]) if layer["parent"] else None
@@ -1980,7 +2035,6 @@ class ScriptAnalysis:
             text = layer["text"]
             out["text_truncated"] = len(text) > self.opts["max_report_text"]
             out["text"] = text[: self.opts["max_report_text"]]
-            by_hash = {x["hash"]: x["id"] for x in self.layers}
             out["strings"] = []
             for s in layer["strings"]:
                 item = {k: v for k, v in s.items() if not k.startswith("_")}
@@ -2081,6 +2135,55 @@ class DotNetAnalysis:
             if not data:
                 continue
             sha256 = hashlib.sha256(data).hexdigest()
+            is_truncated = bool(item.get("truncated"))
+            content_size = item.get("content_size") or len(data)
+            # a truncated ETW capture and a complete amsidump capture have different SHA256s;
+            # match them by prefix so the complete capture supersedes the truncated one
+            if is_truncated:
+                complete = next(
+                    (
+                        a
+                        for a in self.assemblies.values()
+                        if not a["truncated"]
+                        and a["size"] >= len(data)
+                        and (not content_size or a["size"] == content_size)
+                        and a["_data"].startswith(data)
+                    ),
+                    None,
+                )
+                if complete is not None:
+                    if item["source"] not in complete["sources"]:
+                        complete["sources"].append(item["source"])
+                    continue
+            else:
+                for trunc_sha, trunc_entry in list(self.assemblies.items()):
+                    if (
+                        trunc_entry["truncated"]
+                        and len(data) >= trunc_entry["size"]
+                        and (not trunc_entry["content_size"] or trunc_entry["content_size"] == len(data))
+                        and data.startswith(trunc_entry["_data"])
+                    ):
+                        existing = self.assemblies.pop(trunc_sha)
+                        entry = self.assemblies.get(sha256)
+                        if entry is None:
+                            existing.update(
+                                {
+                                    "sha256": sha256,
+                                    "size": len(data),
+                                    "content_size": content_size,
+                                    "truncated": False,
+                                    "type": file_type(data) or "Data",
+                                    "loaded_by": existing["loaded_by"] or extracted.get(sha256),
+                                    "_data": data,
+                                }
+                            )
+                            existing.update(assembly_info(data))
+                            self.assemblies[sha256] = existing
+                        else:
+                            for src in existing["sources"]:
+                                if src not in entry["sources"]:
+                                    entry["sources"].append(src)
+                        break
             entry = self.assemblies.get(sha256)
             if entry is None:
                 proc = processes.get(item["pid"]) or {}
@@ -2092,8 +2195,8 @@ class DotNetAnalysis:
                     "id": len(self.assemblies) + 1,
                     "sha256": sha256,
                     "size": len(data),
-                    "content_size": item.get("content_size") or len(data),
-                    "truncated": bool(item.get("truncated")),
+                    "content_size": content_size,
+                    "truncated": is_truncated,
                     "pid": item["pid"],
                     "process": image,
                     "time": item["time"],
@@ -2106,9 +2209,10 @@ class DotNetAnalysis:
                 self.assemblies[sha256] = entry
             if item["source"] not in entry["sources"]:
                 entry["sources"].append(item["source"])
-            # a complete capture from another source replaces a truncated one
-            if entry["truncated"] and not item.get("truncated"):
+            if entry["truncated"] and not is_truncated:
                 entry.update({"truncated": False, "size": len(data), "_data": data})
+        for n, entry in enumerate(self.assemblies.values(), 1):
+            entry["id"] = n
         for entry in self.assemblies.values():
             record = {
                 "sha256": entry["sha256"],

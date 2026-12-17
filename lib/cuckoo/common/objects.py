@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict
 
+from lib.cuckoo.common.config import Config
 from lib.cuckoo.common.constants import CUCKOO_ROOT
 from lib.cuckoo.common.defines import (
     PAGE_EXECUTE,
@@ -667,8 +668,20 @@ class File:
         for compiled_category in tuple(cls.yara_rules):
             cls.yara_uncompilable.pop(compiled_category, None)
 
-    MAX_YARA_STRINGS_PER_RULE = 100
-    MAX_YARA_STRING_BYTES = 512
+    @staticmethod
+    def _load_yara_limits(processing_cfg=None):
+        """Read YARA match-string caps from cuckoo.conf [processing] (0 = unlimited)."""
+        default_strings = 100
+        default_bytes = 512
+        try:
+            cfg = processing_cfg if processing_cfg is not None else Config().processing
+            max_strings = int(cfg.get("yara_max_strings_per_rule", default_strings))
+            max_bytes = int(cfg.get("yara_max_string_bytes", default_bytes))
+            return max(0, max_strings), max(0, max_bytes)
+        except Exception:
+            return default_strings, default_bytes
+
+    MAX_YARA_STRINGS_PER_RULE, MAX_YARA_STRING_BYTES = _load_yara_limits.__func__()
 
     def get_yara(self, category="binaries", externals=None):
         """Get Yara signatures matches.
@@ -749,17 +762,17 @@ class File:
                             if not pattern_matches:
                                 continue
                             ident = yara_string.identifier.strip("$")
-                            if len(strings) >= max_strings:
+                            if max_strings > 0 and len(strings) >= max_strings:
                                 addresses[ident] = pattern_matches[-1].offset
                                 continue
                             for x in pattern_matches:
                                 addresses[ident] = x.offset
-                                if len(strings) >= max_strings:
+                                if max_strings > 0 and len(strings) >= max_strings:
                                     addresses[ident] = pattern_matches[-1].offset
                                     break
                                 matched_bytes = b""
                                 if x.offset >= 0 and x.length > 0 and file_size >= x.offset + x.length:
-                                    read_len = min(x.length, max_bytes)
+                                    read_len = min(x.length, max_bytes) if max_bytes > 0 else x.length
                                     if self._file_data:
                                         matched_bytes = self._file_data[x.offset : x.offset + read_len]
                                     elif fd is not None:
@@ -791,16 +804,17 @@ class File:
                         if not instances:
                             continue
                         ident = yara_string.identifier.strip("$")
-                        if len(strings) >= max_strings:
+                        if max_strings > 0 and len(strings) >= max_strings:
                             addresses[ident] = instances[-1].offset
                             continue
                         for x in instances:
                             # ToDo Review of optimized
                             addresses[ident] = x.offset
-                            if len(strings) >= max_strings:
+                            if max_strings > 0 and len(strings) >= max_strings:
                                 addresses[ident] = instances[-1].offset
                                 break
-                            y_string = self._yara_encode_string(x.matched_data[:max_bytes])
+                            matched_data = x.matched_data[:max_bytes] if max_bytes > 0 else x.matched_data
+                            y_string = self._yara_encode_string(matched_data)
                             if y_string not in seen_strings:
                                 seen_strings.add(y_string)
                                 strings.append(y_string)

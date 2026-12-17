@@ -146,6 +146,21 @@ def test_get_yara_caps_matched_strings_and_bytes(tmp_path, monkeypatch):
     assert "a" in hit["addresses"]
     assert hit["addresses"]["b"] == payload.index(b"TAIL_MARKER")
 
+    # 0 disables both caps
+    monkeypatch.setattr(File, "MAX_YARA_STRINGS_PER_RULE", 0)
+    monkeypatch.setattr(File, "MAX_YARA_STRING_BYTES", 0)
+    unbounded = File(str(sample)).get_yara(category="test_cat")[0]
+    assert len(unbounded["strings"]) == 251
+    assert any(len(s) == 29 for s in unbounded["strings"])
+
+
+def test_load_yara_limits_reads_config_and_falls_back():
+    assert File._load_yara_limits({"yara_max_strings_per_rule": "25", "yara_max_string_bytes": "128"}) == (25, 128)
+    assert File._load_yara_limits({"yara_max_strings_per_rule": 0, "yara_max_string_bytes": 0}) == (0, 0)
+    assert File._load_yara_limits({"yara_max_strings_per_rule": "bad"}) == (100, 512)
+    # Default config in conf/default/cuckoo.conf.default resolves cleanly
+    assert File._load_yara_limits() == (100, 512)
+
 
 """
 def test_yara_moduels():

@@ -441,22 +441,48 @@ class MongoDB(Report):
                 if isinstance(report, list):
                     report = report[0]
                 try:
+                    deleted_any = False
                     if isinstance(report[parent_key], list):
                         if parent_key == "strings":
                             del report["strings"]
-                            parent_key, psize = self.debug_dict_size(report)[0]
-                            continue
+                            deleted_any = True
                         else:
+                            max_child_size = 0
                             for j, parent_dict in enumerate(report[parent_key]):
+                                if not isinstance(parent_dict, dict) or not parent_dict:
+                                    continue
                                 child_key, csize = self.debug_dict_size(parent_dict)[0]
+                                if csize > max_child_size:
+                                    max_child_size = csize
                                 if csize > size_filter:
                                     log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
                                     del report[parent_key][j][child_key]
+                                    deleted_any = True
+                            if not deleted_any:
+                                if max_child_size > 0 and max_child_size <= size_filter:
+                                    size_filter = max_child_size - 1
+                                    continue
+                                if parent_key == "info":
+                                    break
+                                log.warning("results['%s'] deleted due to size", parent_key)
+                                del report[parent_key]
+                                deleted_any = True
                     else:
-                        child_key, csize = self.debug_dict_size(report[parent_key])[0]
-                        if csize > size_filter:
-                            log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
-                            del report[parent_key][child_key]
+                        if isinstance(report[parent_key], dict) and report[parent_key]:
+                            child_key, csize = self.debug_dict_size(report[parent_key])[0]
+                            if csize > size_filter:
+                                log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
+                                del report[parent_key][child_key]
+                                deleted_any = True
+                            elif csize > 0:
+                                size_filter = csize - 1
+                                continue
+                        if not deleted_any:
+                            if parent_key == "info":
+                                break
+                            log.warning("results['%s'] deleted due to size", parent_key)
+                            del report[parent_key]
+                            deleted_any = True
                     try:
                         mongo_insert_one("analysis", report)
                         error_saved = False
@@ -471,7 +497,7 @@ class MongoDB(Report):
                         parent_key, psize = self.debug_dict_size(report)[0]
                         log.error(str(retry_err))
                         log.warning("Largest parent key: %s (%d MB)", parent_key, int(psize) // MEGABYTE)
-                        size_filter -= MEGABYTE
+                        size_filter = max(0, size_filter - MEGABYTE)
                 except Exception as trim_err:
                     log.error("Failed to delete child key: %s", trim_err)
                     break

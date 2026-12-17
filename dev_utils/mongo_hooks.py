@@ -82,6 +82,55 @@ def normalize_file(file_dict, task_id):
     return UpdateOne({"_id": key}, {"$set": new_dict, "$addToSet": {TASK_IDS_KEY: task_id}}, upsert=True, hint=[("_id", 1)])
 
 
+_TRIMMABLE_STATIC_FIELDS = ("data", "strings", "pe", "yara", "cape_yara", "clamav")
+_MAX_FILE_REQUEST_BYTES = 15 * 1024 * 1024
+
+
+def _request_bson_size(req):
+    return len(bson.encode({"q": getattr(req, "_filter", {}), "u": getattr(req, "_doc", {})}))
+
+
+def _sanitize_oversized_file_request(req, max_bytes=None):
+    """Trim bulky static fields on an oversized UpdateOne so it fits under MongoDB's 16MB BSON cap."""
+    if max_bytes is None:
+        max_bytes = _MAX_FILE_REQUEST_BYTES
+    doc = getattr(req, "_doc", None)
+    if not isinstance(doc, dict) or "$set" not in doc or not isinstance(doc["$set"], dict):
+        return False
+
+    if _request_bson_size(req) <= max_bytes:
+        return False
+
+    set_doc = doc["$set"]
+    modified = False
+
+    if "strings" in set_doc:
+        strings_val = set_doc["strings"]
+        if isinstance(strings_val, list) and len(strings_val) > 1000:
+            log.warning("Truncating oversized strings field for retry.")
+            set_doc["strings"] = strings_val[:1000]
+            modified = True
+        if _request_bson_size(req) > max_bytes and set_doc.get("strings"):
+            log.warning("Clearing strings field for retry.")
+            set_doc["strings"] = []
+            modified = True
+
+    while _request_bson_size(req) > max_bytes:
+        candidates = []
+        for fld in _TRIMMABLE_STATIC_FIELDS:
+            val = set_doc.get(fld)
+            if val is not None and val != [] and val != {} and val != "":
+                candidates.append((len(bson.encode({fld: val})), fld))
+        if not candidates:
+            break
+        size, largest_fld = max(candidates)
+        log.warning("Dropping oversized field '%s' (%d bytes) from files upsert for retry.", largest_fld, size)
+        set_doc.pop(largest_fld, None)
+        modified = True
+
+    return modified
+
+
 @mongo_hook((mongo_insert_one, mongo_update_one), "analysis")
 def normalize_files(report):
     """Take the detonation-independent file data from various parts of
@@ -105,23 +154,10 @@ def normalize_files(report):
         if requests:
             mongo_bulk_write(FILES_COLL, requests, ordered=False)
     except (errors.OperationFailure, InvalidDocument, BulkWriteError) as exc:
-        log.warning("Mongo hook 'normalize_files' failed: %s. Attempting to sanitize strings and retry.", exc)
+        log.warning("Mongo hook 'normalize_files' failed: %s. Attempting to sanitize oversized requests and retry.", exc)
         for req in requests:
-            # req._doc is the update document: {"$set": new_dict, ...}
-            # Accessing private attribute _doc to modify in place for retry
             try:
-                if hasattr(req, "_doc") and "$set" in req._doc and "strings" in req._doc["$set"]:
-                    strings_val = req._doc["$set"]["strings"]
-                    # Check if strings field alone is too large (buffer safe 15MB)
-                    if strings_val and len(bson.encode({"strings": strings_val})) > 15 * 1024 * 1024:
-                        log.warning("Truncating oversized strings field for retry.")
-                        if isinstance(strings_val, list):
-                            req._doc["$set"]["strings"] = strings_val[:1000]
-                        else:
-                            req._doc["$set"]["strings"] = []
-                        # If still too large, clear it
-                        if len(bson.encode({"strings": req._doc["$set"]["strings"]})) > 15 * 1024 * 1024:
-                            req._doc["$set"]["strings"] = []
+                _sanitize_oversized_file_request(req)
             except Exception as e:
                 log.error("Failed to sanitize request during retry: %s", e)
 

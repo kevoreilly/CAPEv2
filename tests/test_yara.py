@@ -112,6 +112,41 @@ def test_bumblebee_yara_str_proximity():
         assert [m.rule for m in rules.match(data=payload_pe)] == ["BumbleBee"]
 
 
+def test_get_yara_caps_matched_strings_and_bytes(tmp_path, monkeypatch):
+    if not HAVE_YARA_X:
+        pytest.skip("yara_x not installed")
+
+    rule_src = r"""
+    rule ManyMatches {
+        meta:
+            description = "Rule matching many distinct spans"
+        strings:
+            $a = /HIT_[0-9]{4}_[A-Z]{20}/
+            $b = "TAIL_MARKER"
+        condition:
+            $a and $b
+    }
+    """
+    compiled = yara_x.compile(rule_src)
+    payload = b"".join(f"HIT_{i:04d}_{'A' * 20} ".encode() for i in range(250)) + b"TAIL_MARKER"
+    sample = tmp_path / "sample.bin"
+    sample.write_bytes(payload)
+
+    monkeypatch.setattr(File, "yara_initialized", True)
+    monkeypatch.setattr(File, "yara_rules", {"test_cat": compiled})
+    monkeypatch.setattr(File, "MAX_YARA_STRINGS_PER_RULE", 10)
+    monkeypatch.setattr(File, "MAX_YARA_STRING_BYTES", 12)
+
+    hits = File(str(sample)).get_yara(category="test_cat")
+    assert len(hits) == 1
+    hit = hits[0]
+    assert hit["name"] == "ManyMatches"
+    assert len(hit["strings"]) == 10
+    assert all(len(s) <= 12 for s in hit["strings"])
+    assert "a" in hit["addresses"]
+    assert hit["addresses"]["b"] == payload.index(b"TAIL_MARKER")
+
+
 """
 def test_yara_moduels():
     if not HAVE_YARA:

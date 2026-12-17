@@ -667,6 +667,9 @@ class File:
         for compiled_category in tuple(cls.yara_rules):
             cls.yara_uncompilable.pop(compiled_category, None)
 
+    MAX_YARA_STRINGS_PER_RULE = 100
+    MAX_YARA_STRING_BYTES = 512
+
     def get_yara(self, category="binaries", externals=None):
         """Get Yara signatures matches.
         @return: matched Yara signatures.
@@ -737,22 +740,37 @@ class File:
                         fd = stack.enter_context(open(self.file_path, "rb"))
                     for match in yara_results.matching_rules:
                         strings = []
+                        seen_strings = set()
                         addresses = {}
+                        max_strings = self.MAX_YARA_STRINGS_PER_RULE
+                        max_bytes = self.MAX_YARA_STRING_BYTES
                         for yara_string in match.patterns:
-                            for x in yara_string.matches:
+                            pattern_matches = yara_string.matches
+                            if not pattern_matches:
+                                continue
+                            ident = yara_string.identifier.strip("$")
+                            if len(strings) >= max_strings:
+                                addresses[ident] = pattern_matches[-1].offset
+                                continue
+                            for x in pattern_matches:
+                                addresses[ident] = x.offset
+                                if len(strings) >= max_strings:
+                                    addresses[ident] = pattern_matches[-1].offset
+                                    break
                                 matched_bytes = b""
                                 if x.offset >= 0 and x.length > 0 and file_size >= x.offset + x.length:
+                                    read_len = min(x.length, max_bytes)
                                     if self._file_data:
-                                        matched_bytes = self._file_data[x.offset : x.offset + x.length]
+                                        matched_bytes = self._file_data[x.offset : x.offset + read_len]
                                     elif fd is not None:
                                         fd.seek(x.offset)
-                                        matched_bytes = fd.read(x.length)
+                                        matched_bytes = fd.read(read_len)
                                     if getattr(x, "xor_key", None) is not None:
                                         matched_bytes = bytes(b ^ x.xor_key for b in matched_bytes)
                                 y_string = self._yara_encode_string(matched_bytes)
-                                if y_string not in strings:
+                                if y_string not in seen_strings:
+                                    seen_strings.add(y_string)
                                     strings.append(y_string)
-                                addresses.update({yara_string.identifier.strip("$"): x.offset})
                         results.append(
                             {
                                 "name": match.identifier,
@@ -764,14 +782,28 @@ class File:
             elif HAVE_YARA:
                 for match in rules.match(self.file_path_ansii, externals=externals):
                     strings = []
+                    seen_strings = set()
                     addresses = {}
+                    max_strings = self.MAX_YARA_STRINGS_PER_RULE
+                    max_bytes = self.MAX_YARA_STRING_BYTES
                     for yara_string in match.strings:
-                        for x in yara_string.instances:
-                            y_string = self._yara_encode_string(x.matched_data)
-                            if y_string not in strings:
-                                strings.append(y_string)
+                        instances = yara_string.instances
+                        if not instances:
+                            continue
+                        ident = yara_string.identifier.strip("$")
+                        if len(strings) >= max_strings:
+                            addresses[ident] = instances[-1].offset
+                            continue
+                        for x in instances:
                             # ToDo Review of optimized
-                            addresses.update({yara_string.identifier.strip("$"): x.offset})
+                            addresses[ident] = x.offset
+                            if len(strings) >= max_strings:
+                                addresses[ident] = instances[-1].offset
+                                break
+                            y_string = self._yara_encode_string(x.matched_data[:max_bytes])
+                            if y_string not in seen_strings:
+                                seen_strings.add(y_string)
+                                strings.append(y_string)
                     results.append(
                         {
                             "name": match.rule,

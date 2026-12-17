@@ -30,7 +30,7 @@ dependencies = [
     "orjson>=3.9.15",
     # "maec==4.1.0.17",
     # "regex==2021.7.6",
-    "SFlock2[linux,shellcode]>=0.3.84",
+    "SFlock2[linux,shellcode]>=0.3.91",
     # "volatility3==2.11.0",
     # "XLMMacroDeobfuscator==0.2.7",
     "pyzipper>=0.4.0",
@@ -87,7 +87,7 @@ dependencies = [
     "granian[pname]>=2.8.0",
     "channels>=4.0.0",
     "setproctitle>=1.3.2",
-    "CAPE-parsers>=0.1.36",
+    "CAPE-parsers>=0.1.76",
     "maco==1.1.8",
 ]
 

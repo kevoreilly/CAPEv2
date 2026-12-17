@@ -242,8 +242,12 @@ class MongoDB(Report):
 
     def _store_chunked_section(self, report, task_id, dotted_path, value):
         pointer = self._build_chunk_pointer(task_id=task_id, dotted_path=dotted_path, value=value)
-        self._set_path(report, dotted_path, with_search_copy(dotted_path, value, pointer))
-        self._cleanup_chunk_orphans(task_id=task_id, dotted_path=dotted_path, keep_part_ids=pointer["parts"])
+        try:
+            self._set_path(report, dotted_path, with_search_copy(dotted_path, value, pointer))
+            self._cleanup_chunk_orphans(task_id=task_id, dotted_path=dotted_path, keep_part_ids=pointer["parts"])
+        except Exception:
+            self._delete_chunk_part_ids(pointer["parts"])
+            raise
         return pointer
 
     def _set_analysis_field_with_chunk_fallback(self, obj_id, task_id, field_path, value, info=None):
@@ -282,6 +286,7 @@ class MongoDB(Report):
         candidates = list(CHUNKABLE_NON_QUERY_FIELDS)
 
         created = []
+        replaced = []
         try:
             current_size = self._bson_size(report)
             while current_size > target_size:
@@ -312,6 +317,7 @@ class MongoDB(Report):
 
                 before_ids = set(created)
                 pointer = self._store_chunked_section(report, task_id, path, value)
+                replaced.append((path, value))
                 created.extend(pointer.get("parts", []))
                 if set(created) == before_ids:
                     log.error("Failed to chunk section '%s' for task %s, it seems to have produced no parts.", path, task_id)
@@ -321,6 +327,8 @@ class MongoDB(Report):
             mongo_insert_one("analysis", report)
             return True
         except Exception:
+            for orig_path, orig_value in reversed(replaced):
+                self._set_path(report, orig_path, orig_value)
             if created:
                 mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": created}})
             raise

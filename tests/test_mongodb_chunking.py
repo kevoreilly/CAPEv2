@@ -512,3 +512,33 @@ def test_fix_large_docs_skips_noop_retries_when_child_under_size_filter(db, monk
     assert "summary" not in db["analysis"][0]["behavior"]
     # Initial oversized insert + 1 successful insert after deleting behavior.summary (not 16 retries).
     assert len(calls) == 2
+
+
+def test_chunking_error_restores_report_fields_before_fix_large_docs_fallback(db, monkeypatch):
+    # After chunking 'strings' succeeds (mutating report['strings'] into a pointer), a failure
+    # during the next section's chunk write must restore report['strings'] before fix_large_docs runs.
+    real_insert = mongodb_mod.mongo_insert_one
+    seen_paths = set()
+
+    def flaky_insert(coll, doc):
+        if coll == "analysis_chunks":
+            if doc["path"] != "strings" and "strings" in seen_paths:
+                raise RuntimeError("transient chunk write error on second section")
+            seen_paths.add(doc["path"])
+        return real_insert(coll, doc)
+
+    monkeypatch.setattr(mongodb_mod, "mongo_insert_one", flaky_insert)
+
+    report = {
+        "info": {"id": 4242},
+        "strings": ["A" * 10000] * 3,
+        "network": {"hosts": ["1.2.3.4"], "blob": "N" * 12000},
+    }
+    run({"chunk_large_docs": True, "fix_large_docs": True, **CHUNK_OPTS}, report)
+
+    assert len(db["analysis"]) == 1
+    stored = db["analysis"][0]
+    # strings was restored (not left as a dangling __chunked__ pointer) and then dropped by fix_large_docs
+    assert "strings" not in stored
+    assert stored["network"]["hosts"] == ["1.2.3.4"]
+    assert "__chunked__" not in stored["network"]

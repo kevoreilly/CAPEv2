@@ -760,16 +760,15 @@ EOL
 
 function install_suricata() {
     echo '[+] Installing Suricata'
-    # Suricata 8 has many breaking changes. We don't have time to make it compatible
-    # sudo add-apt-repository -y ppa:oisf/suricata-stable
-    sudo add-apt-repository -y ppa:oisf/suricata-7.0
+    # Suricata 8 supports --unix-socket pcap-file mode via CAPE's systemd drop-in
+    sudo add-apt-repository -y ppa:oisf/suricata-stable
     sudo apt-get -o Dpkg::Options::="--force-confold" -o Dpkg::Options::="--force-overwrite" install -y suricata
     touch /etc/suricata/threshold.config
 
     # Download etupdate to update Emerging Threats Open IDS rules:
     mkdir -p "/etc/suricata/rules"
-    if ! crontab -l | grep -q -F '15 * * * * /usr/bin/suricata-update'; then
-        crontab -l | { cat; echo "15 * * * * /usr/bin/suricata-update --suricata /usr/bin/suricata --suricata-conf /etc/suricata/suricata.yaml -o /etc/suricata/rules/ &>/dev/null"; } | crontab -
+    if ! crontab -l 2>/dev/null | grep -q -F '15 * * * * /usr/bin/suricata-update'; then
+        (crontab -l 2>/dev/null || true; echo "15 * * * * /usr/bin/suricata-update --suricata /usr/bin/suricata --suricata-conf /etc/suricata/suricata.yaml -o /etc/suricata/rules/ && /usr/bin/suricatasc -c reload-rules /run/suricata/suricata-command.socket &>/dev/null") | crontab -
     fi
     if [ -d /usr/share/suricata/rules/ ]; then
         # copy files if rules folder contains files
@@ -808,14 +807,39 @@ outputs.1.eve-log.enabled: yes
 file-store.enabled: yes
 EOF
 
-    sed -i '$a include:\n  - cape.yaml\n' /etc/suricata/suricata.yaml
+    chown root:suricata /etc/suricata/cape.yaml
+    chmod 0640 /etc/suricata/cape.yaml
+    if ! grep -q "cape.yaml" /etc/suricata/suricata.yaml; then
+        printf "\ninclude:\n  - cape.yaml\n" >> /etc/suricata/suricata.yaml
+    fi
     getent group pcap || groupadd --system pcap
     getent group suricata || groupadd --system suricata
     usermod -aG pcap suricata
     usermod -aG suricata "${USER}"
+    # Install a systemd drop-in so apt upgrades to /lib/systemd/system/suricata.service
+    # do not revert Suricata back to --af-packet mode.
+    mkdir -p /etc/systemd/system/suricata.service.d
+    cat > /etc/systemd/system/suricata.service.d/override.conf <<EOF
+[Service]
+Type=simple
+User=${USER}
+Group=suricata
+RuntimeDirectory=suricata
+RuntimeDirectoryMode=0750
+PIDFile=/run/suricata/suricata.pid
+ExecStartPre=
+ExecStart=
+ExecStart=/usr/bin/suricata --unix-socket=/run/suricata/suricata-command.socket -c /etc/suricata/suricata.yaml --pidfile /run/suricata/suricata.pid
+ExecReload=
+ExecReload=/usr/bin/suricatasc -c reload-rules /run/suricata/suricata-command.socket
+ExecStop=
+ExecStop=/usr/bin/suricatasc -c shutdown /run/suricata/suricata-command.socket
+EOF
     # sudo chmod -R g+w /var/log/suricata/
     # sudo chmod -R g+w /var/run/suricata/
     # sudo chmod -R g+w /etc/suricata
+    systemctl daemon-reload
+    systemctl enable --now suricata
     systemctl restart suricata
 
     # How to verify config options
@@ -1448,7 +1472,24 @@ function install_systemd() {
     cp $CAPE_ROOT/systemd/cape-processor.service /lib/systemd/system/cape-processor.service
     cp $CAPE_ROOT/systemd/cape-web.service /lib/systemd/system/cape-web.service
     cp $CAPE_ROOT/systemd/cape-rooter.service /lib/systemd/system/cape-rooter.service
-    cp $CAPE_ROOT/systemd/suricata.service /lib/systemd/system/suricata.service
+    # Use a drop-in override so apt upgrades to suricata do not clobber --unix-socket mode
+    mkdir -p /etc/systemd/system/suricata.service.d
+    cat > /etc/systemd/system/suricata.service.d/override.conf <<EOF
+[Service]
+Type=simple
+User=${USER}
+Group=suricata
+RuntimeDirectory=suricata
+RuntimeDirectoryMode=0750
+PIDFile=/run/suricata/suricata.pid
+ExecStartPre=
+ExecStart=
+ExecStart=/usr/bin/suricata --unix-socket=/run/suricata/suricata-command.socket -c /etc/suricata/suricata.yaml --pidfile /run/suricata/suricata.pid
+ExecReload=
+ExecReload=/usr/bin/suricatasc -c reload-rules /run/suricata/suricata-command.socket
+ExecStop=
+ExecStop=/usr/bin/suricatasc -c shutdown /run/suricata/suricata-command.socket
+EOF
 
     mkdir -p /etc/systemd/network
     cp $CAPE_ROOT/systemd/00-ignore-vnet.network /etc/systemd/network/00-ignore-vnet.network

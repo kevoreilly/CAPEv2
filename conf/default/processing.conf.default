@@ -217,10 +217,11 @@ cache_cape = no
 cache_procdump = no
 urlscrub = (^http:\/\/serw\.clicksor\.com\/redir\.php\?url=|&InjectedParam=.+$)
 
-# Since Suricata 8, socket mode is deprecated.
+# Runmode "socket" uses a persistent Suricata --unix-socket daemon (Suricata 7/8)
+# so rules are loaded once instead of spawning Suricata per PCAP; "cli" runs per task.
 [suricata]
 enabled = no
-runmode = cli
+runmode = socket
 # Which capture to analyze when decryptpcap produced additional outputs:
 # auto | original | mixed | decrypted
 pcapsrc = auto
@@ -247,8 +248,10 @@ zippass = infected
 bin = /usr/bin/suricata
 conf = /etc/suricata/suricata.yaml
 
-# Runmode "socket" Options. Deprecated since Suricata 8.
-socket_file = /tmp/suricata-command.socket
+# Runmode "socket" options
+socket_file = /run/suricata/suricata-command.socket
+socket_timeout = 120
+socket_poll_interval = 0.5
 
 # Community
 [cif]

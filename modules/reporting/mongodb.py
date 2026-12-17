@@ -40,6 +40,8 @@ DEFAULT_CHUNKABLE_NON_QUERY_FIELDS = (
     "behavior.processtree",
     "behavior.processes",
     "behavior.summary",
+    "behavior.enhanced",
+    "debug",
     "procdump",
     "static",
     "dropped",

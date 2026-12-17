@@ -71,7 +71,7 @@ def test_normalize_files_trims_non_strings_oversized_fields_on_retry(monkeypatch
     assert report["target"]["file"]["file_ref"] == "a" * 64
 
 
-def test_sanitize_oversized_file_request_preserves_hashes():
+def test_sanitize_oversized_file_request_strips_yara_strings_and_pe_subfields_before_dropping():
     from pymongo import UpdateOne
 
     req = UpdateOne(
@@ -81,8 +81,18 @@ def test_sanitize_oversized_file_request_preserves_hashes():
                 "_id": "b" * 64,
                 "sha256": "b" * 64,
                 "md5": "c" * 32,
-                "strings": ["x" * 20] * 2000,
-                "pe": {"sections": ["S" * 5000] * 5},
+                "cape_yara": [
+                    {
+                        "name": "ExampleFamily",
+                        "meta": {"description": "Test"},
+                        "strings": ["{ 48 8D " + f"{i:04X}" + " }" for i in range(800)],
+                        "addresses": {"a": 1234},
+                    }
+                ],
+                "pe": {
+                    "imphash": "d" * 32,
+                    "sections": ["S" * 5000] * 5,
+                },
             },
             "$addToSet": {"_task_ids": 1},
         },
@@ -90,6 +100,13 @@ def test_sanitize_oversized_file_request_preserves_hashes():
     )
     assert mongo_hooks._sanitize_oversized_file_request(req, max_bytes=10000) is True
     assert mongo_hooks._request_bson_size(req) <= 10000
-    assert req._doc["$set"]["sha256"] == "b" * 64
-    assert req._doc["$set"]["md5"] == "c" * 32
-    assert "pe" not in req._doc["$set"]
+    set_doc = req._doc["$set"]
+    assert set_doc["sha256"] == "b" * 64
+    assert set_doc["md5"] == "c" * 32
+    # YARA hit name, meta, and addresses are preserved while bloated match strings are stripped
+    assert set_doc["cape_yara"][0]["name"] == "ExampleFamily"
+    assert set_doc["cape_yara"][0]["addresses"] == {"a": 1234}
+    assert len(set_doc["cape_yara"][0]["strings"]) <= 20
+    # PE imphash is preserved while oversized pe.sections is trimmed
+    assert set_doc["pe"]["imphash"] == "d" * 32
+    assert "sections" not in set_doc["pe"]

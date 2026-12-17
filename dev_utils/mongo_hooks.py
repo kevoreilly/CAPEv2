@@ -84,14 +84,27 @@ def normalize_file(file_dict, task_id):
 
 _TRIMMABLE_STATIC_FIELDS = ("data", "strings", "pe", "yara", "cape_yara", "clamav")
 _MAX_FILE_REQUEST_BYTES = 15 * 1024 * 1024
+_DATA_PREVIEW_MAX_LEN = 65536
 
 
 def _request_bson_size(req):
     return len(bson.encode({"q": getattr(req, "_filter", {}), "u": getattr(req, "_doc", {})}))
 
 
+def _strip_yara_strings(yara_hits, keep):
+    """Trim matched 'strings' lists inside yara/cape_yara hits while keeping rule name, meta, and addresses."""
+    changed = False
+    if not isinstance(yara_hits, list):
+        return False
+    for hit in yara_hits:
+        if isinstance(hit, dict) and isinstance(hit.get("strings"), list) and len(hit["strings"]) > keep:
+            hit["strings"] = hit["strings"][:keep] if keep > 0 else []
+            changed = True
+    return changed
+
+
 def _sanitize_oversized_file_request(req, max_bytes=None):
-    """Trim bulky static fields on an oversized UpdateOne so it fits under MongoDB's 16MB BSON cap."""
+    """Progressively strip bulky sub-fields on an oversized UpdateOne so it fits under MongoDB's 16MB BSON cap."""
     if max_bytes is None:
         max_bytes = _MAX_FILE_REQUEST_BYTES
     doc = getattr(req, "_doc", None)
@@ -104,7 +117,18 @@ def _sanitize_oversized_file_request(req, max_bytes=None):
     set_doc = doc["$set"]
     modified = False
 
-    if "strings" in set_doc:
+    # 1. Strip verbose YARA match strings first (preserves rule names, meta, and offsets).
+    for yara_key in ("cape_yara", "yara"):
+        if yara_key in set_doc and _request_bson_size(req) > max_bytes:
+            if _strip_yara_strings(set_doc[yara_key], keep=20):
+                log.warning("Truncating oversized '%s' match strings for retry.", yara_key)
+                modified = True
+            if _request_bson_size(req) > max_bytes and _strip_yara_strings(set_doc[yara_key], keep=0):
+                log.warning("Clearing '%s' match strings for retry.", yara_key)
+                modified = True
+
+    # 2. Truncate / clear extracted strings list.
+    if "strings" in set_doc and _request_bson_size(req) > max_bytes:
         strings_val = set_doc["strings"]
         if isinstance(strings_val, list) and len(strings_val) > 1000:
             log.warning("Truncating oversized strings field for retry.")
@@ -115,6 +139,31 @@ def _sanitize_oversized_file_request(req, max_bytes=None):
             set_doc["strings"] = []
             modified = True
 
+    # 3. Truncate file text preview ('data').
+    if "data" in set_doc and _request_bson_size(req) > max_bytes:
+        data_val = set_doc["data"]
+        if isinstance(data_val, (str, bytes)) and len(data_val) > _DATA_PREVIEW_MAX_LEN:
+            log.warning("Truncating oversized data preview for retry.")
+            set_doc["data"] = data_val[:_DATA_PREVIEW_MAX_LEN]
+            modified = True
+
+    # 4. Trim bulky sub-fields inside 'pe' before dropping whole top-level fields.
+    if isinstance(set_doc.get("pe"), dict) and _request_bson_size(req) > max_bytes:
+        pe_doc = set_doc["pe"]
+        while _request_bson_size(req) > max_bytes:
+            pe_candidates = [
+                (len(bson.encode({k: v})), k)
+                for k, v in pe_doc.items()
+                if k not in ("imphash", "timestamp", "peid_signatures") and v not in (None, [], {}, "")
+            ]
+            if not pe_candidates:
+                break
+            size, largest_pe_key = max(pe_candidates)
+            log.warning("Dropping oversized pe.%s (%d bytes) from files upsert for retry.", largest_pe_key, size)
+            pe_doc.pop(largest_pe_key, None)
+            modified = True
+
+    # 5. Last resort: drop largest remaining non-hash static field.
     while _request_bson_size(req) > max_bytes:
         candidates = []
         for fld in _TRIMMABLE_STATIC_FIELDS:

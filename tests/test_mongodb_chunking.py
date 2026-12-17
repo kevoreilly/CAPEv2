@@ -542,3 +542,22 @@ def test_chunking_error_restores_report_fields_before_fix_large_docs_fallback(db
     assert "strings" not in stored
     assert stored["network"]["hosts"] == ["1.2.3.4"]
     assert "__chunked__" not in stored["network"]
+
+
+def test_chunking_offloads_behavior_enhanced_and_debug(db):
+    report = {
+        "info": {"id": 4242},
+        "behavior": {
+            "processes": [],
+            "processtree": [],
+            "summary": {},
+            "enhanced": [{"event": "file", "data": "E" * 10000}] * 2,
+        },
+        "debug": {"log": ["L" * 10000] * 2, "errors": []},
+        "network": {"hosts": ["1.2.3.4"]},
+    }
+    run({"chunk_large_docs": True, "fix_large_docs": False, **CHUNK_OPTS}, report)
+    doc = db["analysis"][0]
+    assert doc["behavior"]["enhanced"]["__chunked__"] is True
+    assert doc["debug"]["__chunked__"] is True
+    assert doc["network"]["hosts"] == ["1.2.3.4"]

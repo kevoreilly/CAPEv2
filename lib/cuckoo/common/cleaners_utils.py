@@ -1352,7 +1352,52 @@ def binaries_clean_before(timerange: str):
                     path_delete(bin_path)
 
 
-def files_clean_before(timerange: str):
+def _find_referenced_hashes_in_mongo(hashes: list[str]) -> Optional[set[str]]:
+    """Return the subset of candidate hashes referenced in MongoDB's files collection.
+
+    Queries ``_id`` and ``sha256`` separately with covered-index projections so
+    large ``files`` collections do not trigger full collection scans or
+    ``MaxTimeMSExpired`` errors. Returns ``None`` on error so callers fail closed.
+    """
+    if not hashes:
+        return set()
+
+    found: set[str] = set()
+    try:
+        docs = mongo_find("files", {"_id": {"$in": hashes}}, {"_id": 1}, sort=[("_id", 1)], no_hooks=True)
+        if docs is None:
+            log.warning("MongoDB query returned None; aborting storage/files cleanup to preserve referenced artifacts")
+            return None
+        for doc in docs:
+            val = doc.get("_id")
+            if isinstance(val, str) and len(val) == 64:
+                found.add(val.lower())
+            elif isinstance(doc.get("sha256"), str) and len(doc["sha256"]) == 64:
+                found.add(doc["sha256"].lower())
+
+        remaining = [h for h in hashes if h.lower() not in found]
+        if remaining:
+            docs = mongo_find(
+                "files",
+                {"sha256": {"$in": remaining}},
+                {"_id": 0, "sha256": 1},
+                sort=[("sha256", 1)],
+                no_hooks=True,
+            )
+            if docs is None:
+                log.warning("MongoDB query returned None; aborting storage/files cleanup to preserve referenced artifacts")
+                return None
+            for doc in docs:
+                val = doc.get("sha256")
+                if isinstance(val, str) and len(val) == 64:
+                    found.add(val.lower())
+    except Exception as e:
+        log.error("Failed to fetch referenced files from MongoDB; aborting storage/files cleanup: %s", e)
+        return None
+    return found
+
+
+def files_clean_before(timerange: str, db_batch_size: Optional[int] = None):
     """Remove unreferenced files in storage/files older than timerange and prune empty shard directories."""
     older_than = convert_into_time(timerange)
     files_folder = os.path.join(CUCKOO_ROOT, "storage", "files")
@@ -1360,26 +1405,13 @@ def files_clean_before(timerange: str):
         log.error("Files folder doesn't exist")
         return
 
-    files_folder_real = os.path.realpath(files_folder)
-    referenced = set()
-    if repconf.mongodb.enabled:
-        if not is_reporting_db_connected():
-            log.warning("MongoDB is enabled but disconnected; skipping storage/files cleanup to preserve referenced artifacts")
-            return
-        try:
-            docs = mongo_find("files", {}, {"_id": 1, "sha256": 1})
-            if docs is None:
-                log.warning("MongoDB query returned None; aborting storage/files cleanup to preserve referenced artifacts")
-                return
-            for doc in docs:
-                for key in ("sha256", "_id"):
-                    val = doc.get(key)
-                    if isinstance(val, str) and len(val) == 64:
-                        referenced.add(val.lower())
-        except Exception as e:
-            log.error("Failed to fetch referenced files from MongoDB; aborting storage/files cleanup: %s", e)
-            return
+    mongo_enabled = bool(repconf.mongodb.enabled)
+    if mongo_enabled and not is_reporting_db_connected():
+        log.warning("MongoDB is enabled but disconnected; skipping storage/files cleanup to preserve referenced artifacts")
+        return
 
+    files_folder_real = os.path.realpath(files_folder)
+    symlink_referenced: set[str] = set()
     analyses_folder = os.path.join(CUCKOO_ROOT, "storage", "analyses")
     if path_exists(analyses_folder):
         for root, _, filenames in os.walk(analyses_folder):
@@ -1390,11 +1422,40 @@ def files_clean_before(timerange: str):
                 try:
                     target_real = os.path.realpath(fpath)
                     if os.path.commonpath([files_folder_real, target_real]) == files_folder_real:
-                        referenced.add(os.path.basename(target_real).lower())
+                        symlink_referenced.add(os.path.basename(target_real).lower())
                 except (OSError, ValueError):
                     continue
 
+    batch_size = max(1, int(db_batch_size or DB_BATCH_SIZE or 1000))
     deleted_count = 0
+    pending_batch: list[tuple[str, str]] = []
+    dirs_to_prune: list[str] = []
+
+    def _flush_batch() -> bool:
+        nonlocal deleted_count
+        if not pending_batch:
+            return True
+
+        mongo_referenced: set[str] = set()
+        if mongo_enabled:
+            lookup_keys = list(dict.fromkeys(k for _, sha in pending_batch for k in (sha, sha.lower())))
+            res = _find_referenced_hashes_in_mongo(lookup_keys)
+            if res is None:
+                return False
+            mongo_referenced = res
+
+        for file_path, sha256 in pending_batch:
+            if sha256.lower() in mongo_referenced:
+                continue
+            try:
+                path_delete(file_path)
+                deleted_count += 1
+            except OSError as e:
+                log.error("Failed to delete file %s: %s", file_path, e)
+
+        pending_batch.clear()
+        return True
+
     for root, _, filenames in os.walk(files_folder, topdown=False):
         for sha256 in filenames:
             if sha256.startswith("."):
@@ -1402,22 +1463,26 @@ def files_clean_before(timerange: str):
             file_path = os.path.join(root, sha256)
             if not os.path.exists(file_path):
                 continue
-            if sha256.lower() in referenced:
+            if sha256.lower() in symlink_referenced:
                 continue
             try:
                 latest_ts = max(path_get_date(file_path, "st_ctime"), path_get_date(file_path, "st_mtime"))
             except OSError:
                 continue
             if datetime.fromtimestamp(latest_ts) < older_than:
-                try:
-                    path_delete(file_path)
-                    deleted_count += 1
-                except OSError as e:
-                    log.error("Failed to delete file %s: %s", file_path, e)
+                pending_batch.append((file_path, sha256))
+                if len(pending_batch) >= batch_size and not _flush_batch():
+                    return
 
         if root != files_folder:
-            with suppress(OSError):
-                os.rmdir(root)
+            dirs_to_prune.append(root)
+
+    if not _flush_batch():
+        return
+
+    for d in dirs_to_prune:
+        with suppress(OSError):
+            os.rmdir(d)
 
     log.info("Cleaned %d unreferenced files from storage/files older than %s", deleted_count, timerange)
 

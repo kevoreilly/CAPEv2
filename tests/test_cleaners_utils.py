@@ -43,27 +43,31 @@ def test_files_clean_before_preserves_mongodb_sha256_docs(tmp_path, monkeypatch)
     monkeypatch.setattr(cleaners_utils.repconf.mongodb, "enabled", True)
     monkeypatch.setattr(cleaners_utils, "is_reporting_db_connected", lambda: True)
 
-    sha_kept = "a" * 64
+    sha_kept_by_sha = "a" * 64
+    sha_kept_by_id = "c" * 64
     sha_gone = "b" * 64
-    monkeypatch.setattr(
-        cleaners_utils,
-        "mongo_find",
-        lambda coll, q, proj: [{"_id": "507f1f77bcf86cd799439011", "sha256": sha_kept}],
-        raising=False,
-    )
+    calls = []
 
-    files_dir = tmp_path / "storage" / "files" / "aa" / "aa"
-    files_dir.mkdir(parents=True)
-    kept_file = files_dir / sha_kept
-    kept_file.write_bytes(b"kept")
-    gone_dir = tmp_path / "storage" / "files" / "bb" / "bb"
-    gone_dir.mkdir(parents=True)
-    gone_file = gone_dir / sha_gone
-    gone_file.write_bytes(b"gone")
+    def fake_mongo_find(coll, q, proj, **kwargs):
+        calls.append((coll, q, proj, kwargs))
+        if "_id" in q:
+            hits = [h for h in q["_id"]["$in"] if h == sha_kept_by_id]
+            return [{"_id": h} for h in hits]
+        if "sha256" in q:
+            hits = [h for h in q["sha256"]["$in"] if h == sha_kept_by_sha]
+            return [{"sha256": h} for h in hits]
+        return []
 
-    old_ts = time.time() - 7200
-    os.utime(kept_file, (old_ts, old_ts))
-    os.utime(gone_file, (old_ts, old_ts))
+    monkeypatch.setattr(cleaners_utils, "mongo_find", fake_mongo_find, raising=False)
+
+    for prefix, sha in (("aa", sha_kept_by_sha), ("cc", sha_kept_by_id), ("bb", sha_gone)):
+        d = tmp_path / "storage" / "files" / prefix / prefix
+        d.mkdir(parents=True)
+        f = d / sha
+        f.write_bytes(b"data")
+        old_ts = time.time() - 7200
+        os.utime(f, (old_ts, old_ts))
+
     monkeypatch.setattr(
         cleaners_utils,
         "path_get_date",
@@ -71,8 +75,76 @@ def test_files_clean_before_preserves_mongodb_sha256_docs(tmp_path, monkeypatch)
     )
 
     cleaners_utils.files_clean_before("1h")
-    assert kept_file.exists()
-    assert not gone_file.exists()
+    assert (tmp_path / "storage" / "files" / "aa" / "aa" / sha_kept_by_sha).exists()
+    assert (tmp_path / "storage" / "files" / "cc" / "cc" / sha_kept_by_id).exists()
+    assert not (tmp_path / "storage" / "files" / "bb" / "bb" / sha_gone).exists()
+    assert not (tmp_path / "storage" / "files" / "bb").exists()
+
+    # Must use covered-index $in queries with no_hooks=True instead of an unbounded full scan.
+    assert len(calls) == 2
+    assert calls[0][1] == {"_id": {"$in": calls[0][1]["_id"]["$in"]}}
+    assert calls[0][2] == {"_id": 1}
+    assert calls[0][3] == {"sort": [("_id", 1)], "no_hooks": True}
+    assert calls[1][2] == {"_id": 0, "sha256": 1}
+    assert calls[1][3] == {"sort": [("sha256", 1)], "no_hooks": True}
+    assert sha_kept_by_id not in calls[1][1]["sha256"]["$in"]
+
+
+def test_files_clean_before_batches_lookups_skips_fresh_and_symlinks_and_fails_closed(tmp_path, monkeypatch):
+    import os
+    import time
+
+    monkeypatch.setattr(cleaners_utils, "CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(cleaners_utils.repconf.mongodb, "enabled", True)
+    monkeypatch.setattr(cleaners_utils, "is_reporting_db_connected", lambda: True)
+
+    now = time.time()
+    old_ts = now - 7200
+    expired = [f"{i:064x}" for i in range(5)]
+    fresh_sha = "e" * 64
+    linked_sha = "f" * 64
+
+    for sha in expired + [fresh_sha, linked_sha]:
+        d = tmp_path / "storage" / "files" / sha[:2]
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / sha
+        f.write_bytes(b"payload")
+        ts = now if sha == fresh_sha else old_ts
+        os.utime(f, (ts, ts))
+
+    link_dir = tmp_path / "storage" / "analyses" / "1" / "files"
+    link_dir.mkdir(parents=True)
+    os.symlink(str(tmp_path / "storage" / "files" / linked_sha[:2] / linked_sha), str(link_dir / linked_sha))
+
+    monkeypatch.setattr(cleaners_utils, "path_get_date", lambda path, key="st_ctime": os.stat(path).st_mtime)
+
+    queried_batches = []
+
+    def fail_on_second_batch(coll, q, proj, **kwargs):
+        if "_id" in q:
+            batch = list(q["_id"]["$in"])
+            queried_batches.append(batch)
+            if len(queried_batches) == 2:
+                raise RuntimeError("transient mongo timeout")
+        return []
+
+    monkeypatch.setattr(cleaners_utils, "mongo_find", fail_on_second_batch, raising=False)
+
+    cleaners_utils.files_clean_before("1h", db_batch_size=2)
+
+    # Batches must be capped at db_batch_size=2 and exclude fresh & symlink-referenced files.
+    assert len(queried_batches) == 2
+    assert all(len(b) <= 2 for b in queried_batches)
+    all_queried = {h for b in queried_batches for h in b}
+    assert fresh_sha not in all_queried
+    assert linked_sha not in all_queried
+
+    # First verified batch deleted; second (failed) and remaining batches preserved; fresh & symlink preserved.
+    remaining_expired = [sha for sha in expired if (tmp_path / "storage" / "files" / sha[:2] / sha).exists()]
+    assert len(remaining_expired) == 3
+    assert set(queried_batches[1]).issubset(set(remaining_expired))
+    assert (tmp_path / "storage" / "files" / fresh_sha[:2] / fresh_sha).exists()
+    assert (tmp_path / "storage" / "files" / linked_sha[:2] / linked_sha).exists()
 
 
 def test_binaries_clean_before_deletes_older_and_keeps_newer(tmp_path, monkeypatch):

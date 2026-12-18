@@ -1,0 +1,18 @@
+{% comment %} "Extracted Indicators" row: each indicator with its type tag; "decoded" when only seen in decoded
+   content. Past four indicators the rest sit in a collapsed list. {% endcomment %}
+{% if file.indicators %}
+<tr>
+    <th class="text-end text-info" style="width: 15%;">Extracted Indicators</th>
+    <td>
+        <ul class="list-unstyled mb-0">
+        {% for ind in file.indicators|slice:":4" %}{% include "analysis/scripts/_indicator_item.html" %}{% endfor %}
+        </ul>
+        {% if file.indicators|length > 4 %}
+        <div class="collapse script-more-list"><ul class="list-unstyled mb-0">
+        {% for ind in file.indicators|slice:"4:" %}{% include "analysis/scripts/_indicator_item.html" %}{% endfor %}
+        </ul></div>
+        {% include "analysis/scripts/_more_toggle.html" with count=file.indicators|length|add:"-4" %}
+        {% endif %}
+    </td>
+</tr>
+{% endif %}

@@ -85,6 +85,16 @@
             </tr>
             {% endif %}
 
+            {% if file.extracted_from_script %}
+            <tr>
+                <th class="text-end text-info" style="width: 15%;">Extracted From</th>
+                <td class="text-break">
+                    {{file.extracted_from_script.engine}} Buffer {{file.extracted_from_script.sha256}}
+                    {% if file.extracted_from_script.layer_id %}<a href="#" class="text-info text-decoration-none ms-1" onclick="var t=document.getElementById('scripts-tab'); if(t){t.click(); window.scrollTo(0,0);} return false;">(Scripts: {{file.extracted_from_script.engine}} layer #{{file.extracted_from_script.layer_id}})</a>{% endif %}
+                </td>
+            </tr>
+            {% endif %}
+
             {% if file.module_path and file.process_path != file.module_path %}
             <tr>
                 <th class="text-end text-info" style="width: 15%;">Module Path</th>

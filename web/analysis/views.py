@@ -1618,6 +1618,106 @@ def _load_etw_telemetry(task_id):
     return {k: v for k, v in out.items() if v}
 
 
+SCRIPTS_MAX_LINES = 5000
+# how each source collected a layer: (label, badge classes)
+SCRIPTS_SOURCE_BADGES = {
+    "4104": ("4104 Script Block", "bg-success text-dark"),
+    "AMSI ETW": ("AMSI ETW", "bg-info text-dark"),
+    "amsidump": ("AMSI Buffer", "bg-info text-dark"),
+    "Cmdline": ("Command Line", "bg-light text-dark"),
+    "Submitted": ("Submission", "bg-warning text-dark"),
+}
+
+
+def _source_badges(sources):
+    return [
+        {"label": SCRIPTS_SOURCE_BADGES.get(s, (s, ""))[0], "css": SCRIPTS_SOURCE_BADGES.get(s, (s, "bg-secondary"))[1]}
+        for s in sources or []
+    ]
+SCRIPTS_STATUS_ORDER = {"added": 0, "already_captured": 1, "not_added": 2, "rejected": 3}
+# stored layer files (scripts/<sha256><ext>), one extension per script engine
+SCRIPTS_EXTENSIONS = (".ps1", ".js", ".vbs")
+SCRIPTS_SCRIPT_ENGINES = ("powershell", "jscript", "vbscript")
+# Extracted Indicators: type tag label and badge classes
+SCRIPTS_INDICATOR_TAGS = {
+    "url": ("URL", "bg-info text-dark"),
+    "ip": ("IP Address", "bg-warning text-dark"),
+    "email": ("Email", "bg-light text-dark"),
+    "registry": ("Registry", "bg-secondary"),
+    "path": ("File Path", "bg-secondary"),
+}
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _prepare_scripts(scripts):
+    """Shape results["scripts"] for the Scripts tab: numbered lines, lookups, ordering."""
+    if not isinstance(scripts, dict):
+        return {}
+    for engine in SCRIPTS_SCRIPT_ENGINES:
+        if isinstance(scripts.get(engine), dict):
+            _prepare_script_engine(scripts[engine])
+    dotnet = scripts.get("dotnet")
+    if isinstance(dotnet, dict):
+        summary = dotnet.get("summary") or {}
+        summary["source_badges"] = _source_badges(summary.get("sources"))
+        for assembly in dotnet.get("assemblies") or []:
+            assembly["source_badges"] = _source_badges(assembly.get("sources"))
+        (dotnet.get("assemblies") or []).sort(key=lambda a: (SCRIPTS_STATUS_ORDER.get(a.get("status"), 9), a.get("id") or 0))
+    yara_summary = {"rules": set(), "cape_rules": set(), "families": set()}
+    sources = []
+    for engine in scripts.get("engines") or []:
+        summary = (scripts.get(engine) or {}).get("summary") or {}
+        for key in yara_summary:
+            yara_summary[key].update((summary.get("yara") or {}).get(key) or [])
+        for source in summary.get("sources") or []:
+            if source not in sources:
+                sources.append(source)
+    scripts["yara_summary"] = {key: sorted(values) for key, values in yara_summary.items()}
+    # every rule hit across engines, once each, for the summary card's Yara / CAPE Yara rows
+    overview = {"yara": {}, "cape_yara": {}}
+    for engine in SCRIPTS_SCRIPT_ENGINES:
+        for layer in (scripts.get(engine) or {}).get("layers") or []:
+            for key in overview:
+                for hit in layer.get(key) or []:
+                    seen = overview[key].setdefault(hit.get("name"), {**hit, "categories": list(hit.get("categories") or [])})
+                    for category in hit.get("categories") or []:
+                        if category not in seen["categories"]:
+                            seen["categories"].append(category)
+    scripts["yara_overview"] = {key: list(hits.values()) for key, hits in overview.items()}
+    scripts["source_badges"] = _source_badges(sources)
+    scripts["engine_tabs"] = [
+        {"key": engine, "label": (scripts.get(engine) or {}).get("label") or engine, "data": scripts.get(engine) or {}}
+        for engine in scripts.get("engines") or []
+        if isinstance(scripts.get(engine), dict)
+    ]
+    return scripts
+
+
+def _prepare_script_engine(section):
+    """Numbered lines, layer lookups and payload ordering for one script engine."""
+    layers = section.get("layers") or []
+    by_id = {layer.get("id"): layer for layer in layers}
+    for layer in layers:
+        lines = (layer.get("text") or "").splitlines() or [""]
+        layer["lines"] = lines[:SCRIPTS_MAX_LINES]
+        layer["lines_truncated"] = len(lines) > SCRIPTS_MAX_LINES or layer.get("text_truncated")
+        # one name for every layer whatever collected it; the source badges say how
+        layer["title"] = f"Buffer {layer.get('sha256', '')}"
+        layer["source_badges"] = _source_badges(layer.get("sources"))
+        layer["children"] = [by_id[c] for c in layer.get("children_ids") or [] if c in by_id]
+        layer["parent_layer"] = by_id.get(layer.get("parent_id"))
+        for indicator in layer.get("indicators") or []:
+            label, css = SCRIPTS_INDICATOR_TAGS.get(indicator.get("type"), (indicator.get("type", ""), "bg-secondary"))
+            indicator["label"], indicator["css"] = label, css
+    section["visible_layers"] = [layer for layer in layers if not layer.get("benign")]
+    summary = section.get("summary") or {}
+    summary["source_badges"] = _source_badges(summary.get("sources"))
+    payloads = section.get("payloads") or []
+    payloads.sort(key=lambda p: (SCRIPTS_STATUS_ORDER.get(p.get("status"), 9), p.get("layer_id") or 0))
+    for payload in payloads:
+        payload["layer"] = by_id.get(payload.get("layer_id"))
+
+
 def _list_evtx_members(zip_path):
     """List safe EVTX members from an archive, grouped by channel.
     Snapshot-prefixed files (e.g., 1_Security.evtx, 2_Security.evtx) are
@@ -1960,6 +2060,7 @@ def load_files(request, task_id, category):
         "tracee",
         "eventlogs",
         "etw",
+        "scripts",
     ):
         data = {}
         debugger_logs = {}
@@ -2135,6 +2236,10 @@ def load_files(request, task_id, category):
             }
         elif category == "etw":
             category_data = _load_etw_telemetry(task_id)
+        elif category == "scripts":
+            category_data = _prepare_scripts(category_data)
+            evtx_zip = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "evtx", "evtx.zip")
+            category_data["has_evtx"] = path_exists(evtx_zip)
 
         ajax_response = {
             category: category_data,
@@ -2919,6 +3024,8 @@ def report(request, task_id):
             "CAPE.configs": 1,
             "capa_summary": 1,
             "curtain": 1,
+            "scripts.engines": 1,
+            "scripts.summary": 1,
             "mitre_attck": 1,
             "statistics": 1,
             "shots": 1,
@@ -3423,6 +3530,8 @@ zip_categories = (
     "CAPEzipall",
     "capeyarazipall",
     "logszipall",
+    "scriptszip",
+    "scriptszipall",
 )
 category_map = {
     "CAPE": "CAPE",
@@ -3613,6 +3722,21 @@ def file(request, category, task_id, dlfile):
         # search in mongo and get the path
         if enabledconf["mongodb"] and web_cfg.zipped_download.download_all:
             path = _file_search_all_files(category.replace("zipall", ""), dlfile)
+    elif category == "scriptszip":
+        # one stored script by sha256 (zipped only)
+        if not _SHA256_HEX_RE.match(file_name):
+            return render(request, "error.html", {"error": "Invalid script hash"})
+        buf = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "scripts")
+        path = next(
+            (os.path.join(buf, file_name + ext) for ext in SCRIPTS_EXTENSIONS if os.path.exists(os.path.join(buf, file_name + ext))),
+            os.path.join(buf, file_name + ".ps1"),  # not found: reported as missing below
+        )
+    elif category == "scriptszipall":
+        if not web_cfg.zipped_download.download_all:
+            return render(request, "error.html", {"error": "Option is not enabled in conf/web.conf -> [zipped_download] -> download_all"})
+        buf = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id), "scripts")
+        path = sorted(os.path.join(buf, name) for name in os.listdir(buf) if name.endswith(SCRIPTS_EXTENSIONS)) if os.path.isdir(buf) else []
+        file_name = f"{task_id}_scripts"
     elif category == "logszipall":
         buf = os.path.join(CUCKOO_ROOT, "storage", "analyses", task_id, "logs")
         path = []

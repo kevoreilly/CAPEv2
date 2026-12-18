@@ -122,6 +122,24 @@ class Evtx(Thread, Auxiliary):
         except Exception as err:
             log.error("Cannot enable command line auditing - %s", err)
 
+    def enable_powershell_logging(self):
+        """Enable PowerShell script block logging (4104) for Windows PowerShell and PowerShell 7.
+
+        Policy keys are read when PowerShell starts, so this runs before the sample.
+        Used by the scripts processing module on the host.
+        """
+        is_64bit = bool(os.environ.get("PROCESSOR_ARCHITEW6432")) or os.environ.get("PROCESSOR_ARCHITECTURE", "").endswith("64")
+        reg_view = " /reg:64" if is_64bit else ""
+        for key in (
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging",
+            r"HKLM\SOFTWARE\Policies\Microsoft\PowerShellCore\ScriptBlockLogging",
+        ):
+            try:
+                cmd = f'reg add "{key}" /v EnableScriptBlockLogging /f /t REG_DWORD /d 1{reg_view}'
+                subprocess.call(cmd, startupinfo=self.startupinfo)
+            except Exception as err:
+                log.error("Cannot enable script block logging (%s) - %s", key, err)
+
     def configure_log_sizes(self):
         """Set maximum log sizes and enable disabled logs."""
         for channel in self.log_sizes:
@@ -291,6 +309,7 @@ class Evtx(Thread, Auxiliary):
             return False
 
         self.enable_cmdline_logging()
+        self.enable_powershell_logging()
         self.configure_log_sizes()
         self.enable_advanced_logging()
         self.wipe_windows_logs()

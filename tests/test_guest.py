@@ -425,3 +425,103 @@ def test_add_config_normalizes_clock_to_utc(monkeypatch, tz_name, clock_value, e
     assert captured["method"] == "/store"
     assert f"clock = {expected}" in captured["file"].splitlines()
     assert "timeout = 120" in captured["file"].splitlines()
+
+
+def test_guest_manager_e2e_with_external_agent(monkeypatch, tmp_path):
+    """Run full GuestManager start_analysis -> wait_for_completion against an external agent binary."""
+    import json
+    import os
+    import socket
+    import subprocess
+    import sys
+    import time
+    from io import BytesIO
+    from zipfile import ZIP_STORED, ZipFile
+
+    agent_bin = os.environ.get("CAPE_AGENT_BIN")
+    if not agent_bin:
+        pytest.skip("CAPE_AGENT_BIN not set")
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    proc = subprocess.Popen([agent_bin, "-python", sys.executable, "127.0.0.1", str(port)])
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError(f"agent exited with {proc.returncode}")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise TimeoutError("agent did not start in time")
+
+        marker_path = tmp_path / "analyzer_result.json"
+        # Minimal analyzer verifying analysis.conf, subdir_upload, direct-child PPID,
+        # and loopback POST /status post-pinning.
+        stub_analyzer = (
+            "import json, os, pathlib\n"
+            "from urllib.parse import urlencode\n"
+            "from urllib.request import urlopen\n"
+            "conf = pathlib.Path('analysis.conf').read_text(encoding='utf-8')\n"
+            f"pathlib.Path({str(marker_path)!r}).write_text(json.dumps({{'ppid': os.getppid(), 'conf': conf}}), encoding='utf-8')\n"
+            f"with urlopen('http://127.0.0.1:{port}/status', urlencode({{'status': 'complete', 'description': 'ok'}}).encode()) as r:\n"
+            "    r.read()\n"
+        )
+        zip_buf = BytesIO()
+        with ZipFile(zip_buf, "w", ZIP_STORED) as zf:
+            zf.writestr("/analyzer.py", stub_analyzer)
+
+        sample_file = tmp_path / "sample.bin"
+        sample_file.write_bytes(b"MZ" + b"\x00" * 2048)
+
+        guest_root = tmp_path / "guest_root"
+        guest_temp = tmp_path / "guest_temp"
+        guest_root.mkdir()
+        guest_temp.mkdir()
+
+        db_state = {"status": "starting"}
+        gm = GuestManager("vm-go", "127.0.0.1", "linux", 77, None)
+        gm.port = port
+
+        monkeypatch.setattr(guest_mod, "analyzer_zipfile", lambda _plat: zip_buf.getvalue())
+        monkeypatch.setattr(gm, "get_status_from_db", lambda: db_state["status"])
+        monkeypatch.setattr(gm, "set_status_in_db", lambda st: db_state.__setitem__("status", st))
+        monkeypatch.setattr(gm, "determine_system_drive", lambda: str(guest_root) + os.sep)
+        monkeypatch.setattr(gm, "determine_temp_path", lambda: str(guest_temp))
+        monkeypatch.setattr(gm, "upload_scripts", lambda: None)
+
+        options = {
+            "id": 77,
+            "category": "file",
+            "target": str(sample_file),
+            "file_name": "sample.bin",
+            "options": "",
+            "timeout": 30,
+        }
+        gm.start_analysis(options)
+        assert options["file_name"] == "77/sample.bin"
+        assert (guest_temp / "77" / "sample.bin").read_bytes() == sample_file.read_bytes()
+
+        db_state["status"] = "running"
+        gm.wait_for_completion()
+        assert db_state["status"] == "complete"
+
+        result = json.loads(marker_path.read_text(encoding="utf-8"))
+        assert result["ppid"] == proc.pid
+        assert "file_name = 77/sample.bin" in result["conf"]
+    finally:
+        try:
+            requests.get(f"http://127.0.0.1:{port}/kill", timeout=2)
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+

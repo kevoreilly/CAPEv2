@@ -196,19 +196,43 @@ class TestAgent:
     """Test the agent API."""
 
     agent_process: Optional[multiprocessing.Process] = None
+    agent_subprocess: Optional[subprocess.Popen] = None
 
     def setup_method(self):
-        agent.state = {"status": agent.Status.INIT, "description": "", "async_subprocess": None}
-        ev = multiprocessing.Event()
-        self.agent_process = multiprocessing.Process(
-            target=agent.app.run,
-            kwargs={"host": HOST, "port": PORT, "event": ev},
-        )
-        self.agent_process.start()
+        agent_bin = os.environ.get("CAPE_AGENT_BIN")
+        if agent_bin:
+            self.agent_process = None
+            self.agent_subprocess = subprocess.Popen(
+                [agent_bin, "-python", sys.executable, HOST, str(PORT)],
+            )
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if self.agent_subprocess.poll() is not None:
+                    raise RuntimeError(
+                        f"External agent exited prematurely with code {self.agent_subprocess.returncode}"
+                    )
+                try:
+                    with socket.create_connection((HOST, PORT), timeout=0.2):
+                        break
+                except OSError:
+                    time.sleep(0.05)
+            else:
+                self.agent_subprocess.kill()
+                self.agent_subprocess.wait(timeout=2.0)
+                raise TimeoutError("Failed to start external agent HTTP server")
+        else:
+            self.agent_subprocess = None
+            agent.state = {"status": agent.Status.INIT, "description": "", "async_subprocess": None}
+            ev = multiprocessing.Event()
+            self.agent_process = multiprocessing.Process(
+                target=agent.app.run,
+                kwargs={"host": HOST, "port": PORT, "event": ev},
+            )
+            self.agent_process.start()
 
-        # Wait for http server to start.
-        if not ev.wait(5.0):
-            raise Exception("Failed to start agent HTTP server")
+            # Wait for http server to start.
+            if not ev.wait(5.0):
+                raise Exception("Failed to start agent HTTP server")
 
         # Create temp directory for tests, as makes tidying up easier
         os.mkdir(DIRPATH, 0o777)
@@ -225,6 +249,17 @@ class TestAgent:
             pass
         finally:
             shutil.rmtree(DIRPATH, ignore_errors=True)
+            if self.agent_subprocess is not None:
+                try:
+                    self.agent_subprocess.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    self.agent_subprocess.terminate()
+                    try:
+                        self.agent_subprocess.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        self.agent_subprocess.kill()
+                        self.agent_subprocess.wait(timeout=2.0)
+                self.agent_subprocess = None
             if self.agent_process is not None:
                 if sys.platform == "win32":
                     # shutdown will hang on win32 without this

@@ -1,105 +1,74 @@
-### Do not use it yet!
-* Once it will be ready this header will be removed and changelog.md will be updated!
+# CAPE Agent (Go Implementation)
 
-# CAPE Agent (Go Port)
-
-This is a Golang port of the CAPE Sandbox Agent. It is designed to be a drop-in replacement for the Python agent, offering better performance, zero dependencies (no Python installation required to *run* the agent), and improved stealth.
+Standalone Go implementation of the CAPE Sandbox Guest Agent (`v0.27`), drop-in compatible with `agent/agent.py` on Windows and Linux with zero external Go dependencies.
 
 ## Build Instructions
 
 ### Prerequisites
-- Go 1.21 or higher
+- Go 1.27+
 
-### Building for Windows (x86)
-Most sandboxes use 32-bit Windows environments or require 32-bit compatibility.
-
-```bash
-GOOS=windows GOARCH=386 go build -ldflags="-s -w" -trimpath -o agent.exe
-```
-
-### Optimized & Small Binaries
-To produce the smallest possible binary with no local path leaks:
-- `-s`: Omit the symbol table and debug information.
-- `-w`: Omit the DWARF symbol table.
-- `-trimpath`: Remove all file system paths from the compiled executable.
-
-#### (Optional) UPX Compression
-If you need an extremely small binary (e.g., ~500KB), you can use UPX.
-**Note:** UPX-packed binaries are often flagged by AV heuristics.
-```bash
-upx --best --lzma agent.exe
-```
-
-### Building for Windows (x64)
+### Windows (x64 — Recommended)
+Use `-H=windowsgui` so the agent runs without spawning a console window (equivalent to `agent.pyw`, preventing interference with `human.py`):
 
 ```bash
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -trimpath -o agent.exe
+GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H=windowsgui" -trimpath -o agent.exe .
 ```
 
-### Building for Linux
-
+### Windows (x86)
 ```bash
-GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o agent
+GOOS=windows GOARCH=386 go build -ldflags="-s -w -H=windowsgui" -trimpath -o agent.exe .
 ```
+
+### Linux (x64)
+```bash
+GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -trimpath -o agent .
+```
+
+### Build Flags
+- `-s`: Strip symbol table.
+- `-w`: Strip DWARF debug info.
+- `-H=windowsgui`: Windows GUI subsystem (no console window).
+- `-trimpath`: Strip local filesystem paths from the binary.
 
 ## Usage
 
-In the VM, run the agent:
+Supports both flag syntax and `agent.py`-compatible positional `[host] [port]` arguments:
 
-```cmd
-agent.exe
-or specify host and port. Default is 0.0.0.0:8000
-agent.exe -host 0.0.0.0 -port 8000
+```bash
+# Default 0.0.0.0:8000
+./agent
+./agent 0.0.0.0 8000 -v
+
+# Explicit flags
+./agent -host 0.0.0.0 -port 8000 -python /usr/bin/python3
+agent.exe -host 0.0.0.0 -port 8000 -python "C:\Python314\python.exe"
 ```
 
-## Features
-- **Zero Dependency**: Runs as a standalone binary.
-- **Stealth**: Can be renamed to anything (e.g., `svchost.exe`).
-- **Compatibility**: Implements the full CAPE Agent API (v0.20).
-- **Python Execution**: executing `.py` analysis scripts requires `python.exe` to be in the system `PATH`.
+### Flags
+| Flag | Default | Description |
+|---|---|---|
+| `-host` | `0.0.0.0` | Listen address |
+| `-port` | `8000` | Listen port |
+| `-v`, `--verbose` | `false` | Log to stdout/stderr instead of capturing in `/logs` |
+| `-python` | auto | Explicit Python >= 3.6 interpreter path (also reads `CAPE_PYTHON`) |
+| `-auth` | `""` | Optional `Authorization: Bearer <token>` for non-loopback requests |
+| `-enable-update` | `false` | Opt-in `/update` binary self-replacement endpoint |
 
-## Dev Notes
-- **Mutexes**: Fully implemented using Windows syscalls.
-- **ZipSlip Protection**: Built-in check against path traversal in zip extraction.
+## Python Analyzer Execution (`/execpy`)
+- Automatically discovers Python >= 3.6 (`-python`, `CAPE_PYTHON`, `PATH`, PEP 514 Windows registry, common install directories).
+- Unwraps launcher shims (`py.exe`, WindowsApps PEP 773 shims) via `sys.executable` probing and rejects non-functional Microsoft Store stubs.
+- Spawns the concrete Python binary directly as a child process with `CREATE_NO_WINDOW` on Windows, preserving direct parent-child `PPID` hiding for `capemon` and `zer0m0n`.
 
-## How to pull file from VM to Host
-### Start Agent with Auth (Optional but Recommended):
+## Testing
 
-* `agent.exe -auth "my-secret-token-123"`
+```bash
+# Go unit & race tests
+go test -race -v ./...
 
-### Pull a file to HOST (CAPE):
+# Cross-compile verification
+GOOS=windows GOARCH=amd64 go vet ./...
+GOOS=windows GOARCH=386 go vet ./...
+
+# Python cross-agent contract suite (from repo root)
+CAPE_AGENT_BIN=./agent/go/agent pytest agent/test_agent.py -k TestAgent -v
 ```
-# Host-side logic (e.g., in CAPE's auxiliary module)
-requests.post(
-    "http://<VM_IP>:8000/push",
-    data={"filepath": "C:\\malware_output.txt", "port": "8000"},
-    headers={"Authorization": "Bearer my-secret-token-123"}
-)
-# The agent will POST the file back to http://<HOST_IP>:8000/upload
-```
-
-## Agent update
-* Consider update on start of the analysis if version mismatch
-
-How it works (/update endpoint)
-   1. Receive: The Host POSTs the new binary to the agent.
-   2. Rename: The agent renames its own running executable to agent.exe.old.
-   3. Save: It saves the new binary as agent.exe.
-   4. Restart: It spawns the new agent.exe.
-   5. Exit: The old agent process terminates, releasing port 8000.
-       * Reliability: A retry loop has been added to the main() function. If the new agent starts before the old one has fully released port 8000, it will retry for 10 seconds instead of crashing.
-
-Usage
-  To update the agent on a running VM (from the Host):
-
-```
-import requests
-# Upload the new agent binary
-with open("agent_v2.exe", "rb") as f:
-    requests.post(
-        "http://<VM_IP>:8000/update",
-        files={"file": f},
-        headers={"Authorization": "Bearer <token>"} # If auth is enabled
-    )
-```
-The agent will respond with 200 OK and then restart itself immediately.

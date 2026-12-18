@@ -1,0 +1,100 @@
+name: Go agent tests
+
+on:
+  push:
+    branches: [ master, staging ]
+    paths:
+      - "agent/go/**"
+      - "agent/test_agent.py"
+      - ".github/workflows/go-agent.yml"
+  pull_request:
+    branches: [ master, staging ]
+    paths:
+      - "agent/go/**"
+      - "agent/test_agent.py"
+      - ".github/workflows/go-agent.yml"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install Python test dependencies
+        run: pip install --upgrade pytest requests
+
+      - name: Go vet and race tests
+        working-directory: agent/go
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=386 go vet ./...
+          go test -race -v ./...
+
+      - name: Build Go agent (Linux + Windows cross-compile check)
+        working-directory: agent/go
+        run: |
+          go build -ldflags="-s -w" -trimpath -o agent-linux .
+          GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H=windowsgui" -trimpath -o agent-win64.exe .
+          GOOS=windows GOARCH=386 go build -ldflags="-s -w -H=windowsgui" -trimpath -o agent-win32.exe .
+
+      - name: Run Python agent contract tests against Go agent
+        env:
+          CAPE_AGENT_BIN: ${{ github.workspace }}/agent/go/agent-linux
+        run: |
+          cd agent
+          pytest -v test_agent.py -k TestAgent
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: ["x64", "x86"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          architecture: ${{ matrix.architecture }}
+
+      - name: Install Python test dependencies
+        run: pip install --upgrade pytest requests
+
+      - name: Go vet, tests, and build
+        working-directory: agent/go
+        shell: pwsh
+        run: |
+          $env:GOARCH = if ("${{ matrix.architecture }}" -eq "x86") { "386" } else { "amd64" }
+          go vet ./...
+          go test -v ./...
+          go build -ldflags="-s -w -H=windowsgui" -trimpath -o agent.exe .
+
+      - name: Run Python agent contract tests against Go agent
+        shell: pwsh
+        env:
+          CAPE_AGENT_BIN: ${{ github.workspace }}\agent\go\agent.exe
+        run: |
+          cd agent
+          pytest -v test_agent.py -k TestAgent

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from lib.common.abstracts import Package
+from lib.common.abstracts import Package, is_option_enabled
 from lib.common.constants import (
     ARCHIVE_OPTIONS,
     OPT_ARGUMENTS,
@@ -80,7 +80,7 @@ class Archive(Package):
 
     def execute(self, path, args, interest):
         pid = super().execute(path, args, interest)
-        if self.options.get(OPT_FREE, False):
+        if is_option_enabled(self.options, OPT_FREE):
             self._free_mode_execution_succeeded = True
         return pid
 
@@ -106,14 +106,14 @@ class Archive(Package):
                             ret_list.extend(pids)
                         else:
                             ret_list.append(pids)
-                    elif self.options.get(OPT_FREE, False) and self._free_mode_execution_succeeded:
+                    elif is_option_enabled(self.options, OPT_FREE) and self._free_mode_execution_succeeded:
                         launched_files += 1
                 except CuckooPackageError as e:
                     last_error = e
                     log.error("Failed to execute interesting file '%s': %s", interesting_file, e)
 
             if not ret_list:
-                if self.options.get(OPT_FREE, False) and self._free_mode_execution_succeeded:
+                if is_option_enabled(self.options, OPT_FREE) and self._free_mode_execution_succeeded:
                     return ret_list
                 if last_error:
                     raise last_error

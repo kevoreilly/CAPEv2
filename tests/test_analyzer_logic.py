@@ -105,6 +105,14 @@ def mock_archive_package(monkeypatch):
 
     mock_abstracts = types.ModuleType("lib.common.abstracts")
 
+    def is_option_enabled(options, name):
+        val = (options or {}).get(name, False)
+        if isinstance(val, bool):
+            return val
+        if isinstance(val, int):
+            return bool(val)
+        return str(val).strip().lower() in ("1", "true", "yes", "on")
+
     class MockPackage:
         def __init__(self, options=None, config=None):
             self.options = options or {}
@@ -113,11 +121,12 @@ def mock_archive_package(monkeypatch):
         def execute(self, path, args, interest):
             if "execute_error" in self.options:
                 raise self.options["execute_error"]
-            if self.options.get("OPT_FREE", False):
+            if is_option_enabled(self.options, "OPT_FREE"):
                 return None
             return 1234
 
     mock_abstracts.Package = MockPackage
+    mock_abstracts.is_option_enabled = is_option_enabled
     monkeypatch.setitem(sys.modules, "lib.common.abstracts", mock_abstracts)
 
     mock_zip_utils = types.ModuleType("lib.common.zip_utils")
@@ -198,6 +207,22 @@ def test_archive_free_mode_launch_failure_is_still_an_error(mock_archive_package
 
     with pytest.raises(CuckooPackageError, match="failed execution"):
         archive_pkg.execute_files("C:\\extracted", ["failing.exe"])
+
+
+def test_archive_free_option_zero_does_not_enable_free_mode(mock_archive_package):
+    Archive, _ = mock_archive_package
+    from unittest.mock import MagicMock
+
+    archive_pkg = Archive(options={"OPT_FREE": "0"}, config=MagicMock())
+
+    def mock_execute_interesting(root, name, path):
+        if name == "skip.dat":
+            return None
+        return archive_pkg.execute(path, "", path)
+
+    archive_pkg.execute_interesting_file = mock_execute_interesting
+    pids = archive_pkg.execute_files("C:\\extracted", ["first.exe", "skip.dat", "second.exe"], max_executables=2)
+    assert pids == [1234, 1234]
 
 
 def test_windows_archive_encrypted_headers_extracted_before_discovery(mock_archive_package, tmp_path, monkeypatch):
@@ -361,6 +386,7 @@ def windows_abstracts_mod(monkeypatch):
         "lib.common",
         "lib.common.common",
         "lib.common.constants",
+        "lib.common.defines",
         "lib.common.exceptions",
         "lib.common.parse_pe",
         "lib.core",
@@ -369,6 +395,8 @@ def windows_abstracts_mod(monkeypatch):
         monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
 
     sys.modules["lib.api.process"].Process = MagicMock()
+    sys.modules["lib.api.process"].pid_from_service_name = MagicMock(return_value=0)
+    sys.modules["lib.common.defines"].KERNEL32 = MagicMock()
     sys.modules["lib.common.common"].check_file_extension = lambda p, ext: p
     sys.modules["lib.common.common"].disable_wow64_redirection = lambda fn: fn
     for opt in [

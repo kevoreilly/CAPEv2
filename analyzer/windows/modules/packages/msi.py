@@ -19,5 +19,6 @@ class Msi(Package):
     def start(self, path):
         path = check_file_extension(path, ".msi")
         msi_path = self.get_path("msiexec.exe")
+        self.prepare_msiserver()
         msi_args = f'/I "{path}" /qb ACCEPTEULA=1 LicenseAccepted=1'
         return self.execute(msi_path, msi_args, path)

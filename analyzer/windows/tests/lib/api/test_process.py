@@ -817,9 +817,9 @@ class ProcessTests(unittest.TestCase):
                     patch.object(p, "detect_dll_sideloading", return_value=False),
                     patch("lib.api.process.subprocess.run") as mock_run,
                 ):
-                    # Non-zero/non-1 loader exit code discards cached config entry.
+                    # Non-zero/non-1 loader exit code returns False and discards cached config entry.
                     mock_run.return_value = MagicMock(returncode=2)
-                    p.inject(interest=r"C:\Temp\attempt1.exe")
+                    self.assertFalse(p.inject(interest=r"C:\Temp\attempt1.exe"))
                     self.assertNotIn(4211, Process._configured_pids)
 
                     # Exception in subprocess.run also discards cached config entry.
@@ -979,3 +979,78 @@ class ProcessTests(unittest.TestCase):
             finally:
                 Process.process_num = orig_num
                 os.chdir(orig_cwd)
+
+    def test_pid_from_service_name_success_and_null_handles(self):
+        import struct
+        from lib.api.process import pid_from_service_name
+
+        def make_status(state, pid):
+            def fill_status(_h_svc, _level, buf, _size, _needed):
+                packed = struct.pack("IIIIIIIII", 0, state, 0, 0, 0, 0, 0, pid, 0)
+                ctypes.memmove(buf, packed, len(packed))
+                return 1
+
+            return fill_status
+
+        cases = [
+            ("running", 0x100, 0x200, make_status(4, 2416), 2416, [0x200, 0x100]),
+            ("stopped", 0x100, 0x200, make_status(1, 2416), 0, [0x200, 0x100]),
+            ("stop_pending", 0x100, 0x200, make_status(3, 2416), 0, [0x200, 0x100]),
+            ("null_scm", None, None, None, 0, []),
+            ("null_service", 0x100, None, None, 0, [0x100]),
+            ("query_failed", 0x100, 0x200, lambda *_a: 0, 0, [0x200, 0x100]),
+        ]
+        for label, scm_handle, svc_handle, query_effect, expected_pid, expected_closed in cases:
+            with self.subTest(case=label):
+                with patch("lib.api.process.ADVAPI32") as mock_advapi:
+                    mock_advapi.OpenSCManagerA.return_value = scm_handle
+                    mock_advapi.OpenServiceW.return_value = svc_handle
+                    if query_effect is not None:
+                        mock_advapi.QueryServiceStatusEx.side_effect = query_effect
+                    self.assertEqual(pid_from_service_name("msiserver"), expected_pid)
+                    closed = [c[0][0] for c in mock_advapi.CloseServiceHandle.call_args_list]
+                    self.assertEqual(closed, expected_closed)
+
+    def test_write_monitor_config_handles_none_interest_and_count_process_false(self):
+        import tempfile
+        from lib.api import process as proc_mod
+
+        orig_process_num = Process.process_num
+        orig_cwd = os.getcwd()
+        Process.process_num = 0
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                os.makedirs(os.path.join(tmpdir, "dll"), exist_ok=True)
+                os.chdir(tmpdir)
+                try:
+                    cfg = MagicMock(ip="127.0.0.1", port=2042)
+                    with (
+                        patch.dict(proc_mod.LOGSERVER_POOL, {}, clear=True),
+                        patch("lib.api.process.LogServer") as mock_logserver,
+                    ):
+                        # Service pre-injection must not claim first-process=1 or increment process_num.
+                        svc_proc = Process(options={}, config=cfg, pid=2416)
+                        svc_proc.write_monitor_config(interest=None, nosleepskip=True, count_process=False)
+                        self.assertEqual(Process.process_num, 0)
+                        with open(os.path.join(tmpdir, "dll", "2416.ini"), encoding="utf-8") as fh:
+                            svc_cfg = fh.read()
+                        self.assertIn("first-process=0\n", svc_cfg)
+                        self.assertIn("file-of-interest=\n", svc_cfg)
+                        self.assertIn("force-sleepskip=0\n", svc_cfg)
+                        self.assertIn("referrer=\n", svc_cfg)
+
+                        # Sample root process still receives first-process=1 and process_num=1.
+                        root_proc = Process(options={}, config=cfg, pid=1580)
+                        root_proc.write_monitor_config(interest=r"C:\Temp\sample.msi", nosleepskip=False)
+                        self.assertEqual(Process.process_num, 1)
+                        with open(os.path.join(tmpdir, "dll", "1580.ini"), encoding="utf-8") as fh:
+                            root_cfg = fh.read()
+                        self.assertIn("first-process=1\n", root_cfg)
+                        self.assertIn("force-sleepskip=0\n", root_cfg)
+                        mock_logserver.assert_called()
+                finally:
+                    os.chdir(orig_cwd)
+        finally:
+            Process._configured_pids.pop(2416, None)
+            Process._configured_pids.pop(1580, None)
+            Process.process_num = orig_process_num

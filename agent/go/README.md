@@ -1,6 +1,6 @@
 # CAPE Agent (Go Implementation)
 
-Standalone Go implementation of the CAPE Sandbox Guest Agent (`v0.27`), drop-in compatible with `agent/agent.py` on Windows and Linux with zero external Go dependencies.
+Standalone Go implementation of the CAPE Sandbox Guest Agent (`v0.28`), drop-in compatible with `agent/agent.py` on Windows and Linux with zero external Go dependencies.
 
 ## Build Instructions
 
@@ -53,6 +53,8 @@ agent.exe -host 0.0.0.0 -port 8000 -python "C:\Python314\python.exe"
 | `-python` | auto | Explicit Python >= 3.6 interpreter path (also reads `CAPE_PYTHON`) |
 | `-auth` | `""` | Optional `Authorization: Bearer <token>` for non-loopback requests |
 | `-enable-update` | `false` | Opt-in `/update` binary self-replacement endpoint |
+
+The per-task token the host sends as `X-CAPE-Auth-Token` at `/pinning` is kept in agent memory only; once set, `POST /status` requires it.
 
 ## Python Analyzer Execution (`/execpy`)
 - Automatically discovers Python >= 3.6 (`-python`, `CAPE_PYTHON`, `PATH`, PEP 514 Windows registry, common install directories).

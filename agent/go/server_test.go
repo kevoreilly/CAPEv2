@@ -577,8 +577,10 @@ func TestTaskTokenRequiredForPostStatus(t *testing.T) {
 		return rr
 	}
 	form := url.Values{"status": {"complete"}, "description": {"done"}}
+	// Random, so the /environ check can't match something already in the process environment.
+	taskToken := randomASCIILetters(32)
 
-	if rr := doReq(http.MethodGet, "/pinning", "192.168.122.1:50000", "task-token", nil); rr.Code != http.StatusOK {
+	if rr := doReq(http.MethodGet, "/pinning", "192.168.122.1:50000", taskToken, nil); rr.Code != http.StatusOK {
 		t.Fatalf("pinning failed: %d %s", rr.Code, rr.Body.String())
 	}
 	for _, tok := range []string{"", "wrong"} {
@@ -586,10 +588,10 @@ func TestTaskTokenRequiredForPostStatus(t *testing.T) {
 			t.Fatalf("POST /status with token %q must be refused, got %d", tok, rr.Code)
 		}
 	}
-	if rr := doReq(http.MethodGet, "/environ", "192.168.122.1:50000", "", nil); strings.Contains(rr.Body.String(), "task-token") {
+	if rr := doReq(http.MethodGet, "/environ", "192.168.122.1:50000", "", nil); strings.Contains(rr.Body.String(), taskToken) {
 		t.Fatal("task token leaked into /environ")
 	}
-	if rr := doReq(http.MethodPost, "/status", "127.0.0.1:41234", "task-token", form); rr.Code != http.StatusOK {
+	if rr := doReq(http.MethodPost, "/status", "127.0.0.1:41234", taskToken, form); rr.Code != http.StatusOK {
 		t.Fatalf("POST /status with the task token must succeed, got %d (%s)", rr.Code, rr.Body.String())
 	}
 }

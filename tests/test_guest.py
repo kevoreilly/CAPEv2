@@ -10,6 +10,7 @@ import logging
 import socket
 from threading import Event, Lock, Thread
 import time
+from unittest import mock
 
 import pytest
 import requests
@@ -525,3 +526,22 @@ def test_guest_manager_e2e_with_external_agent(monkeypatch, tmp_path):
             proc.kill()
             proc.wait(timeout=2)
 
+
+@pytest.mark.parametrize("token", [None, "a" * 64])
+def test_pinning_sends_task_token(monkeypatch, token):
+    """The per-task token (only present when agent_auth is on) goes to the agent at pinning."""
+    gm = GuestManager("vm0", "127.0.0.1", "windows", 10, None)
+    root = mock.Mock(status_code=200)
+    root.json.return_value = {"version": "0.28", "features": ["pinning"]}
+    get = mock.Mock(return_value=root)
+    monkeypatch.setattr(gm, "wait_available", lambda: None)
+    monkeypatch.setattr(gm, "get_status_from_db", lambda: "starting")
+    monkeypatch.setattr(gm, "get", get)
+    # Stop right after pinning.
+    monkeypatch.setattr(gm, "query_environ", mock.Mock(side_effect=RuntimeError("stop")))
+    options = {"timeout": 10}
+    if token:
+        options["token"] = token
+    with pytest.raises(RuntimeError, match="stop"):
+        gm.start_analysis(options)
+    get.assert_called_with("/pinning", headers={"X-CAPE-Auth-Token": token} if token else None)

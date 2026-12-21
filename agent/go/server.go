@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	AgentVersion   = "0.27"
+	AgentVersion   = "0.28"
 	Base64Encoding = "base64"
 
 	StatusInit      = "init"
@@ -92,6 +92,9 @@ type agentState struct {
 	asyncPID      int
 	asyncExitCode int
 	hasExitCode   bool
+	// authToken is the per-task token the host sends at pinning. It lives only in agent
+	// memory: the environment would leak it to the analyzer, the sample and /environ.
+	authToken string
 }
 
 // AgentServer implements the CAPE Guest Agent HTTP API.
@@ -456,6 +459,13 @@ func (s *AgentServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 		desc := fields["description"]
 		s.stateMu.Lock()
+		// Once the host has provisioned a task token at pinning, only callers holding it (the
+		// analyzer) may set the status, so other in-guest code can't end the analysis early.
+		if s.state.authToken != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CAPE-Auth-Token")), []byte(s.state.authToken)) != 1 {
+			s.stateMu.Unlock()
+			jsonError(w, http.StatusForbidden, "Unauthorized", nil)
+			return
+		}
 		if isTerminalStatus(parsed) {
 			s.state.asyncCmd = nil
 			s.state.asyncPID = 0
@@ -565,6 +575,11 @@ func (s *AgentServer) handlePinning(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.state.clientIP = clientIP
+	if token := r.Header.Get("X-CAPE-Auth-Token"); token != "" {
+		s.state.authToken = token
+	} else {
+		s.logger.Println("no auth token supplied during pinning; agent authentication is disabled")
+	}
 	s.stateMu.Unlock()
 
 	jsonSuccess(w, "Successfully pinned Agent", map[string]any{

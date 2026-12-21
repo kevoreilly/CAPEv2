@@ -554,6 +554,48 @@ func TestPinningAndLoopbackExemptions(t *testing.T) {
 	}
 }
 
+func TestTaskTokenRequiredForPostStatus(t *testing.T) {
+	ag := NewAgentServer(Config{})
+	defer ag.Close()
+	handler := ag.Handler()
+
+	doReq := func(method, path, remoteAddr, token string, form url.Values) *httptest.ResponseRecorder {
+		var body io.Reader
+		if form != nil {
+			body = strings.NewReader(form.Encode())
+		}
+		req := httptest.NewRequest(method, "http://agent:8000"+path, body)
+		req.RemoteAddr = remoteAddr
+		if form != nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		if token != "" {
+			req.Header.Set("X-CAPE-Auth-Token", token)
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+	form := url.Values{"status": {"complete"}, "description": {"done"}}
+	// Random, so the /environ check can't match something already in the process environment.
+	taskToken := randomASCIILetters(32)
+
+	if rr := doReq(http.MethodGet, "/pinning", "192.168.122.1:50000", taskToken, nil); rr.Code != http.StatusOK {
+		t.Fatalf("pinning failed: %d %s", rr.Code, rr.Body.String())
+	}
+	for _, tok := range []string{"", "wrong"} {
+		if rr := doReq(http.MethodPost, "/status", "127.0.0.1:41234", tok, form); rr.Code != http.StatusForbidden {
+			t.Fatalf("POST /status with token %q must be refused, got %d", tok, rr.Code)
+		}
+	}
+	if rr := doReq(http.MethodGet, "/environ", "192.168.122.1:50000", "", nil); strings.Contains(rr.Body.String(), taskToken) {
+		t.Fatal("task token leaked into /environ")
+	}
+	if rr := doReq(http.MethodPost, "/status", "127.0.0.1:41234", taskToken, form); rr.Code != http.StatusOK {
+		t.Fatalf("POST /status with the task token must succeed, got %d (%s)", rr.Code, rr.Body.String())
+	}
+}
+
 func TestBrowserExtensionAtomicAndRecreate(t *testing.T) {
 	extRoot := t.TempDir()
 	ag, ts := newTestServer(t, Config{BrowserTempDir: extRoot})

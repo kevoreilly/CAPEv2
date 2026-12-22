@@ -423,5 +423,6 @@ class AWS(Machinery):
             time.sleep(1)
         log.debug("new volume %s in state %s", new_volume.id, new_volume.state)
         if new_volume.state != "in-use":
+            state = new_volume.state
             new_volume.delete()
-            raise CuckooMachineError("New volume turned into state %s instead of 'in-use'", old_volume.state)
+            raise CuckooMachineError("New volume turned into state %s instead of 'in-use'" % state)

@@ -220,7 +220,7 @@ def extract_zip(zip_path, extract_path, password=b"infected", recursion_depth=1,
                     try:
                         archive.extractall(path=extract_path, pwd=pword)
                     except RuntimeError as e:
-                        raise CuckooPackageError("Unable to extract Zip file: %s", str(e)) from e
+                        raise CuckooPackageError(f"Unable to extract Zip file: {e}") from e
             finally:
                 if recursion_depth < 4:
                     # Extract nested archives.
@@ -244,7 +244,7 @@ def extract_zip(zip_path, extract_path, password=b"infected", recursion_depth=1,
                                 log.error("Error extracting nested Zip file %s with details: %s", name, run_err)
 
         if password_fail:
-            raise CuckooPackageError("Unable to extract password-protected Zip file with the password(s): %s", str(passwords))
+            raise CuckooPackageError(f"Unable to extract password-protected Zip file with the password(s): {passwords}")
 
 
 def is_overwritten(zip_path):

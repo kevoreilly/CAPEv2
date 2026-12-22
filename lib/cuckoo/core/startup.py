@@ -405,8 +405,8 @@ def create_structure():
         create_folders(root=CUCKOO_ROOT, folders=folders)
     except CuckooOperationalError as e:
         raise CuckooStartupError(
-            "Can't create folders. Ensure that you executed CAPE with proper USER! Maybe should be cape user?. %s", str(e)
-        )
+            f"Can't create folders. Ensure that you executed CAPE with proper USER! Maybe should be cape user?. {e}"
+        ) from e
 
 
 def check_linux_dist():

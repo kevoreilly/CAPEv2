@@ -120,27 +120,27 @@ class VMwareREST(Machinery):
                 vmx_filename = os.path.basename(vm["path"].replace("\\", os.sep))
                 if vmx_filename == f"{id}.vmx":
                     return vm["id"]
-        raise CuckooMachineError("There was a problem getting vmmoid for vm %s", id)
+        raise CuckooMachineError(f"There was a problem getting vmmoid for vm {id}")
 
     def poweron_vm(self, id):
         vmmoid = self.get_vmmoid(id)
         if vmmoid:
             log.info("Powering on vm %s", id)
             return self.change_power_state(vmmoid, "on")
-        raise CuckooMachineError("There was a problem powering on vm %s", id)
+        raise CuckooMachineError(f"There was a problem powering on vm {id}")
 
     def poweroff_vm(self, id):
         vmmoid = self.get_vmmoid(id)
         if vmmoid:
             log.info("Powering off vm %s", id)
             return self.change_power_state(vmmoid, "off")
-        raise CuckooMachineError("There was a problem powering off vm %s", id)
+        raise CuckooMachineError(f"There was a problem powering off vm {id}")
 
     def get_power_for_vm(self, id):
         vmmoid = self.get_vmmoid(id)
         if vmmoid:
             return self.get_power(vmmoid)
-        raise CuckooMachineError("There was a problem querying power status for vm %s", id)
+        raise CuckooMachineError(f"There was a problem querying power status for vm {id}")
 
     def start(self, id):
         log.info("Starting vm %s", id)

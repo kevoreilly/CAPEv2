@@ -773,7 +773,7 @@ class Analyzer:
             # let it go, not every package is configurable
             log.debug("package %s does not support configure, ignoring", self.package_name)
         except Exception as e:
-            raise CuckooPackageError("error configuring package %s: %s", self.package_name, e) from e
+            raise CuckooPackageError(f"error configuring package {self.package_name}: {e}") from e
 
         # Do any package configuration stored in "data/packages/<self.package_name>"
         try:
@@ -785,7 +785,7 @@ class Analyzer:
             # let it go but emit a warning; assume a dependency is missing
             log.warning("configuration error for package %s: %s", self.package_name, ie)
         except Exception as e:
-            raise CuckooPackageError("error configuring package %s: %s", self.package_name, e) from e
+            raise CuckooPackageError(f"error configuring package {self.package_name}: {e}") from e
 
         if self.options.get("manual", False):
             self.pid_check = True

@@ -145,6 +145,7 @@ BOCHS_SEABIOS_BLOCK_REPLACER='<WOOT>'
 
 # SMBIOS values for whatever the VM definition (<sysinfo> in libvirt) leaves unset. Without them QEMU reports "QEMU" and
 # the machine type (e.g. pc-q35-9.2) for system, board, chassis, CPU and memory, and no serial or part number for memory.
+# Override these in ./kvm-config.sh (or here) to avoid sharing the default SMBIOS fingerprint across hosts.
 SMBIOS_MANUFACTURER='Dell Inc.'
 SMBIOS_PRODUCT='OptiPlex 7090'
 SMBIOS_VERSION='1.0'
@@ -803,10 +804,10 @@ function replace_qemu_clues_public() {
     _sed_aux 's/Bochs Pseudo/Intel RealTime/g' qemu*/roms/ipxe/src/drivers/net/pnic.c 'Bochs Pseudo was not replaced in roms/ipxe/src/drivers/net/pnic.c'
     _sed_aux 's/BXPC/'"$BXPC_REPLACER"'/g' qemu*/include/hw/acpi/aml-build.h 'BXPC was not replaced in include/hw/acpi/aml-build.h'
     _sed_aux 's/define PCI_VENDOR_ID_REDHAT.*0x1b36/define PCI_VENDOR_ID_REDHAT             '"$PCI_VENDOR_ID_REPLACEMENT"'/' qemu*/include/hw/pci/pci.h 'PCI_VENDOR_ID_REDHAT was not replaced in include/hw/pci/pci.h'
-    _sed_aux 's/smbios_have_defaults = true;/smbios_have_defaults = true; manufacturer = "'"$SMBIOS_MANUFACTURER"'"; product = "'"$SMBIOS_PRODUCT"'"; version = "'"$SMBIOS_VERSION"'";/' qemu*/hw/smbios/smbios.c 'SMBIOS defaults were not replaced in hw/smbios/smbios.c'
-    _sed_aux 's/SMBIOS_SET_DEFAULT(type4.manufacturer, manufacturer)/SMBIOS_SET_DEFAULT(type4.manufacturer, "'"$SMBIOS_CPU_MANUFACTURER"'")/' qemu*/hw/smbios/smbios.c 'SMBIOS CPU manufacturer was not replaced in hw/smbios/smbios.c'
-    _sed_aux 's/SMBIOS_SET_DEFAULT(type4.version, version)/SMBIOS_SET_DEFAULT(type4.version, "'"$SMBIOS_CPU_VERSION"'")/' qemu*/hw/smbios/smbios.c 'SMBIOS CPU version was not replaced in hw/smbios/smbios.c'
-    _sed_aux 's/SMBIOS_SET_DEFAULT(type17.manufacturer, manufacturer);/SMBIOS_SET_DEFAULT(type17.manufacturer, "'"$SMBIOS_MEMORY_MANUFACTURER"'"); SMBIOS_SET_DEFAULT(type17.serial, "'"$SMBIOS_MEMORY_SERIAL"'"); SMBIOS_SET_DEFAULT(type17.part, "'"$SMBIOS_MEMORY_PART"'"); if (!type17.speed) { type17.speed = '"$SMBIOS_MEMORY_SPEED"'; }/' qemu*/hw/smbios/smbios.c 'SMBIOS memory values were not replaced in hw/smbios/smbios.c'
+    _sed_aux 's|smbios_have_defaults = true;$|smbios_have_defaults = true; manufacturer = "'"$SMBIOS_MANUFACTURER"'"; product = "'"$SMBIOS_PRODUCT"'"; version = "'"$SMBIOS_VERSION"'";|' qemu*/hw/smbios/smbios.c 'SMBIOS defaults were not replaced in hw/smbios/smbios.c'
+    _sed_aux 's|SMBIOS_SET_DEFAULT(type4.manufacturer, manufacturer)|SMBIOS_SET_DEFAULT(type4.manufacturer, "'"$SMBIOS_CPU_MANUFACTURER"'")|' qemu*/hw/smbios/smbios.c 'SMBIOS CPU manufacturer was not replaced in hw/smbios/smbios.c'
+    _sed_aux 's|SMBIOS_SET_DEFAULT(type4.version, version)|SMBIOS_SET_DEFAULT(type4.version, "'"$SMBIOS_CPU_VERSION"'")|' qemu*/hw/smbios/smbios.c 'SMBIOS CPU version was not replaced in hw/smbios/smbios.c'
+    _sed_aux 's|SMBIOS_SET_DEFAULT(type17.manufacturer, manufacturer);|SMBIOS_SET_DEFAULT(type17.manufacturer, "'"$SMBIOS_MEMORY_MANUFACTURER"'"); SMBIOS_SET_DEFAULT(type17.serial, "'"$SMBIOS_MEMORY_SERIAL"'"); SMBIOS_SET_DEFAULT(type17.part, "'"$SMBIOS_MEMORY_PART"'"); SMBIOS_SET_DEFAULT(type17.speed, '"${SMBIOS_MEMORY_SPEED:-0}"');|' qemu*/hw/smbios/smbios.c 'SMBIOS memory values were not replaced in hw/smbios/smbios.c'
 }
 
 function replace_seabios_clues_public() {

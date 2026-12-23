@@ -58,7 +58,7 @@ QTARGETS="--target-list=i386-softmmu,x86_64-softmmu,i386-linux-user,x86_64-linux
 
 
 #https://www.qemu.org/download/#source or https://download.qemu.org/
-qemu_version=9.2.2
+qemu_version=11.2.0
 # libvirt - https://libvirt.org/sources/
 # changelog - https://libvirt.org/news.html
 libvirt_version=11.1.0
@@ -808,6 +808,7 @@ function replace_qemu_clues_public() {
     _sed_aux 's|SMBIOS_SET_DEFAULT(type4.manufacturer, manufacturer)|SMBIOS_SET_DEFAULT(type4.manufacturer, "'"$SMBIOS_CPU_MANUFACTURER"'")|' qemu*/hw/smbios/smbios.c 'SMBIOS CPU manufacturer was not replaced in hw/smbios/smbios.c'
     _sed_aux 's|SMBIOS_SET_DEFAULT(type4.version, version)|SMBIOS_SET_DEFAULT(type4.version, "'"$SMBIOS_CPU_VERSION"'")|' qemu*/hw/smbios/smbios.c 'SMBIOS CPU version was not replaced in hw/smbios/smbios.c'
     _sed_aux 's|SMBIOS_SET_DEFAULT(type17.manufacturer, manufacturer);|SMBIOS_SET_DEFAULT(type17.manufacturer, "'"$SMBIOS_MEMORY_MANUFACTURER"'"); SMBIOS_SET_DEFAULT(type17.serial, "'"$SMBIOS_MEMORY_SERIAL"'"); SMBIOS_SET_DEFAULT(type17.part, "'"$SMBIOS_MEMORY_PART"'"); SMBIOS_SET_DEFAULT(type17.speed, '"${SMBIOS_MEMORY_SPEED:-0}"');|' qemu*/hw/smbios/smbios.c 'SMBIOS memory values were not replaced in hw/smbios/smbios.c'
+    _sed_aux 's|qemu_opt_get_bool(opts, "vm", true)|qemu_opt_get_bool(opts, "vm", false)|' qemu*/hw/smbios/smbios.c 'SMBIOS type 0 VM flag default was not replaced in hw/smbios/smbios.c'
 }
 
 function replace_seabios_clues_public() {

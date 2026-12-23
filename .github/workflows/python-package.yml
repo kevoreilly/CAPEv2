@@ -20,22 +20,60 @@ jobs:
       - name: Check out repository code
         uses: actions/checkout@v7
 
+      - name: Resolve external test-data revisions
+        id: data_refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          testfiles_sha=$(gh api repos/CAPESandbox/CAPE-TestFiles/commits/main --jq .sha 2>/dev/null || true)
+          mitre_sha=$(gh api 'repos/CAPESandbox/community/commits?path=data/mitre&per_page=1' --jq '.[0].sha' 2>/dev/null || true)
+          [[ "$testfiles_sha" =~ ^[0-9a-f]{40}$ ]] || testfiles_sha=""
+          [[ "$mitre_sha" =~ ^[0-9a-f]{40}$ ]] || mitre_sha=""
+          echo "testfiles_sha=${testfiles_sha}" >> "$GITHUB_OUTPUT"
+          echo "mitre_sha=${mitre_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache test files repo
+        id: cache_testfiles
+        if: steps.data_refs.outputs.testfiles_sha != ''
+        uses: actions/cache@v6
+        with:
+          path: tests/data
+          key: cape-testfiles-${{ steps.data_refs.outputs.testfiles_sha }}
+
       - name: Checkout test files repo
+        if: steps.cache_testfiles.outputs.cache-hit != 'true'
         uses: actions/checkout@v7
         with:
           repository: CAPESandbox/CAPE-TestFiles
+          ref: ${{ steps.data_refs.outputs.testfiles_sha }}
           path: tests/data/
+          persist-credentials: false
+
+      - name: Strip test files git metadata
+        if: steps.cache_testfiles.outputs.cache-hit != 'true'
+        run: rm -rf tests/data/.git
+
+      - name: Cache MITRE data
+        id: cache_mitre
+        if: steps.data_refs.outputs.mitre_sha != ''
+        uses: actions/cache@v6
+        with:
+          path: data/mitre
+          key: cape-mitre-${{ steps.data_refs.outputs.mitre_sha }}
 
       - name: Checkout MITRE data from community repo
+        if: steps.cache_mitre.outputs.cache-hit != 'true'
         uses: actions/checkout@v7
         with:
           repository: CAPESandbox/community
+          ref: ${{ steps.data_refs.outputs.mitre_sha }}
           path: .community
           sparse-checkout: data/mitre
           sparse-checkout-cone-mode: true
           persist-credentials: false
 
       - name: Stage MITRE data
+        if: steps.cache_mitre.outputs.cache-hit != 'true'
         run: |
           mkdir -p data
           cp -r .community/data/mitre data/mitre

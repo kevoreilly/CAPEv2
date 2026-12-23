@@ -26,6 +26,20 @@ jobs:
           repository: CAPESandbox/CAPE-TestFiles
           path: tests/data/
 
+      - name: Checkout MITRE data from community repo
+        uses: actions/checkout@v7
+        with:
+          repository: CAPESandbox/community
+          path: .community
+          sparse-checkout: data/mitre
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+
+      - name: Stage MITRE data
+        run: |
+          mkdir -p data
+          cp -r .community/data/mitre data/mitre
+
       - uses: ./.github/actions/python-setup/
         with:
           python-version: ${{ matrix.python-version }}

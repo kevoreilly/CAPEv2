@@ -1448,22 +1448,83 @@ ${USER} ALL=(ALL) NOPASSWD: /usr/bin/chmod o+x ${CAPE_ROOT}
 ${USER} ALL=(ALL) NOPASSWD: /usr/bin/chmod o+x ${CAPE_ROOT}/web
 ${USER} ALL=(ALL) NOPASSWD: /usr/bin/chmod -R o+rX ${CAPE_ROOT}/web/static_collected/
 EOF
+    chmod 0440 /etc/sudoers.d/cape
 fi
-if [ ! -f /etc/sudoers.d/ip_netns ]; then
-    cat >> /etc/sudoers.d/ip_netns << EOF
-${USER} ALL=NOPASSWD: /usr/sbin/ip netns exec * /usr/bin/sudo -u cape *
+install_mitmdump_netns_helper
+}
+
+function install_mitmdump_netns_helper() {
+    local sudoers_dir="${SUDOERS_DIR:-/etc/sudoers.d}"
+    local sbin_dir="${SBIN_DIR:-/usr/local/sbin}"
+    local mitmproxy_dir="${MITMPROXY_DIR:-/opt/mitmproxy}"
+    local helper_path="${sbin_dir}/cape-mitmdump-netns"
+    local wrapper_path="${mitmproxy_dir}/mitmdump_wrapper.sh"
+    local sudoers_file="${sudoers_dir}/ip_netns"
+
+    mkdir -p "$sbin_dir" "$sudoers_dir"
+    {
+        echo '#!/bin/bash'
+        echo 'set -euo pipefail'
+        printf 'readonly CAPE_USER=%q\n' "${USER}"
+        printf 'readonly WRAPPER=%q\n' "${wrapper_path}"
+        cat << 'EOF'
+
+if [ "$#" -ne 4 ]; then
+    echo "Usage: $0 <netns> <port> <mitmdump_bin> <hardump_path>" >&2
+    exit 2
+fi
+
+netns="$1"
+port="$2"
+mitmdump_bin="$3"
+hardump_path="$4"
+
+if [[ ! "$netns" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+    echo "Invalid network namespace: $netns" >&2
+    exit 2
+fi
+if [[ ! "$port" =~ ^[1-9][0-9]*$ ]] || [ "$port" -gt 65535 ]; then
+    echo "Invalid port: $port" >&2
+    exit 2
+fi
+if [[ "$mitmdump_bin" != /* ]] || [[ "$hardump_path" != /* ]]; then
+    echo "mitmdump_bin and hardump_path must be absolute paths" >&2
+    exit 2
+fi
+
+exec /usr/sbin/ip netns exec "$netns" \
+    /usr/sbin/runuser -u "$CAPE_USER" -- \
+    "$WRAPPER" "$mitmdump_bin" -q --listen-host 0.0.0.0 -p "$port" --set "hardump=${hardump_path}"
 EOF
-fi
-if [ ! -f /opt/mitmproxy/mitmdump_wrapper.sh ]; then
-    mkdir -p /opt/mitmproxy/
-    cat >> /opt/mitmproxy/mitmdump_wrapper.sh << EOF
+    } > "${helper_path}.tmp"
+    if [ "$(id -u)" -eq 0 ]; then
+        chown root:root "${helper_path}.tmp"
+    fi
+    chmod 0755 "${helper_path}.tmp"
+    mv -f "${helper_path}.tmp" "$helper_path"
+
+    # Replace the legacy wildcard rule (rejected by sudo-rs on Ubuntu 26.04) or install fresh.
+    if [ ! -f "$sudoers_file" ] || grep -qF '/usr/sbin/ip netns exec *' "$sudoers_file"; then
+        cat > "${sudoers_file}.tmp" << EOF
+${USER} ALL=(root) NOPASSWD: ${helper_path}
+EOF
+        if [ "$(id -u)" -eq 0 ]; then
+            chown root:root "${sudoers_file}.tmp"
+        fi
+        chmod 0440 "${sudoers_file}.tmp"
+        mv -f "${sudoers_file}.tmp" "$sudoers_file"
+    fi
+
+    if [ ! -f "$wrapper_path" ]; then
+        mkdir -p "$mitmproxy_dir"
+        cat > "$wrapper_path" << 'EOF'
 #!/bin/bash
 echo $$ > mitmdump.pid
 # exec full args
-exec $@
+exec "$@"
 EOF
-    chmod +x /opt/mitmproxy/mitmdump_wrapper.sh
-fi
+        chmod +x "$wrapper_path"
+    fi
 }
 
 function install_systemd() {
@@ -1537,6 +1598,7 @@ Cmnd_Alias CAPE_FSTAB_SVC = /usr/bin/systemctl stop cape-fstab, /usr/bin/systemc
 
 %cape ALL=CAPE_FSTAB_SVC
 EOF
+        chmod 0440 /etc/sudoers.d/cape
     fi
 }
 

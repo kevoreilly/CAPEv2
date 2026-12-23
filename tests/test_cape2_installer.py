@@ -815,3 +815,124 @@ def test_install_nginx_and_letsencrypt_require_domain_and_dispatcher_forwards_ar
         res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
         assert res.returncode == 1
         assert "<domain.com>" in res.stderr
+
+
+def _run_install_mitmdump_netns_helper(tmp_path, user="cape", extra_args=()):
+    cape2_src = CAPE2_SH.read_text(encoding="utf-8")
+    fn_body = cape2_src.split("function install_mitmdump_netns_helper() {", 1)[1].split("\nfunction install_systemd()", 1)[0]
+    fn_src = "function install_mitmdump_netns_helper() {" + fn_body
+
+    sudoers_dir = tmp_path / "sudoers.d"
+    sbin_dir = tmp_path / "sbin"
+    mitmproxy_dir = tmp_path / "mitmproxy"
+    script = (
+        "set -euo pipefail\n"
+        f"USER={user!r}\n"
+        f"SUDOERS_DIR={str(sudoers_dir)!r}\n"
+        f"SBIN_DIR={str(sbin_dir)!r}\n"
+        f"MITMPROXY_DIR={str(mitmproxy_dir)!r}\n"
+        f"{fn_src}\n"
+        "install_mitmdump_netns_helper\n"
+    )
+    subprocess.run(["bash", "-c", script, "cape2.sh", *extra_args], check=True)
+    return sudoers_dir / "ip_netns", sbin_dir / "cape-mitmdump-netns", mitmproxy_dir / "mitmdump_wrapper.sh"
+
+
+def test_install_mitmdump_netns_helper_and_sudoers_rule(tmp_path):
+    sudoers_file, helper, wrapper = _run_install_mitmdump_netns_helper(
+        tmp_path, user="sandbox", extra_args=("all", "192.168.1.1")
+    )
+
+    # Sudoers rule has mode 0440 and no wildcards (sudo-rs compatible).
+    rule = sudoers_file.read_text(encoding="utf-8").strip()
+    assert rule == f"sandbox ALL=(root) NOPASSWD: {helper}"
+    assert "*" not in rule and "?" not in rule
+    assert stat.S_IMODE(sudoers_file.stat().st_mode) == 0o440
+
+    # Helper and wrapper are valid bash; wrapper keeps literal $$ and "$@".
+    assert stat.S_IMODE(helper.stat().st_mode) == 0o755
+    for path in (helper, wrapper):
+        res = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True, check=False)
+        assert res.returncode == 0, res.stderr
+    wrapper_text = wrapper.read_text(encoding="utf-8")
+    assert "echo $$ > mitmdump.pid" in wrapper_text
+    assert 'exec "$@"' in wrapper_text
+    assert "192.168.1.1" not in wrapper_text
+
+    # Re-running replaces the legacy wildcard rule even when mode is 0440,
+    # while leaving a custom rule untouched.
+    sudoers_file.unlink()
+    sudoers_file.write_text("sandbox ALL=NOPASSWD: /usr/sbin/ip netns exec * /usr/bin/sudo -u cape *\n", encoding="utf-8")
+    sudoers_file.chmod(0o440)
+    _run_install_mitmdump_netns_helper(tmp_path, user="sandbox")
+    assert sudoers_file.read_text(encoding="utf-8").strip() == f"sandbox ALL=(root) NOPASSWD: {helper}"
+
+    sudoers_file.unlink()
+    custom_rule = "sandbox ALL=(root) NOPASSWD: /usr/local/sbin/custom-netns\n"
+    sudoers_file.write_text(custom_rule, encoding="utf-8")
+    sudoers_file.chmod(0o440)
+    _run_install_mitmdump_netns_helper(tmp_path, user="sandbox")
+    assert sudoers_file.read_text(encoding="utf-8") == custom_rule
+
+
+def test_mitmdump_netns_helper_validates_args_and_execs_expected_argv(tmp_path):
+    _, helper, wrapper = _run_install_mitmdump_netns_helper(tmp_path, user="sandbox")
+    argv_log = tmp_path / "argv.log"
+    fake_ip = tmp_path / "fake_ip"
+    _write_exe(fake_ip, f'#!/bin/bash\nprintf "%s\\n" "$@" > {str(argv_log)!r}\n')
+
+    test_helper = tmp_path / "test-helper"
+    test_helper.write_text(
+        helper.read_text(encoding="utf-8").replace("/usr/sbin/ip", str(fake_ip)),
+        encoding="utf-8",
+    )
+    test_helper.chmod(0o755)
+
+    invalid_cases = [
+        [],
+        ["ns1", "8001", "/opt/mitmproxy/mitmdump"],
+        ["ns1", "8001", "/opt/mitmproxy/mitmdump", "/tmp/a.har", "extra"],
+        ["-n", "8001", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        [".", "8001", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["..", "8001", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["../ns", "8001", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["ns1 /bin/sh", "8001", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["ns1;id", "8001", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["ns1", "0", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["ns1", "08001", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["ns1", "65536", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["ns1", "abc", "/opt/mitmproxy/mitmdump", "/tmp/a.har"],
+        ["ns1", "8001", "mitmdump", "/tmp/a.har"],
+        ["ns1", "8001", "/opt/mitmproxy/mitmdump", "dump.har"],
+    ]
+    for args in invalid_cases:
+        res = subprocess.run([str(test_helper), *args], capture_output=True, text=True, check=False)
+        assert res.returncode == 2, f"expected rc=2 for {args}, got {res.returncode}"
+    assert not argv_log.exists()
+
+    har_path = str(tmp_path / "dir with space" / "dump.har")
+    res = subprocess.run(
+        [str(test_helper), "vpn-ns_1.0", "8005", "/opt/mitmproxy/mitmdump", har_path],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert argv_log.read_text(encoding="utf-8").splitlines() == [
+        "netns",
+        "exec",
+        "vpn-ns_1.0",
+        "/usr/sbin/runuser",
+        "-u",
+        "sandbox",
+        "--",
+        str(wrapper),
+        "/opt/mitmproxy/mitmdump",
+        "-q",
+        "--listen-host",
+        "0.0.0.0",
+        "-p",
+        "8005",
+        "--set",
+        f"hardump={har_path}",
+    ]

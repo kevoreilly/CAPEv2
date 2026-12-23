@@ -10,16 +10,18 @@
 #!/bin/bash
 echo $$ > mitmdump.pid
 # exec full args
-exec $@
+exec "$@"
 """
 
 # NOTE  mitmdump is launched in net namespace,
-# root access is needed to run in other namespace
-# workaround for now is to allow sudo, which is security issue
-# alternative could be to use rooter module
-# in /etc/sudoers.d/ip_netns, add a line like
+# root access is needed to run in other namespace.
+# Use the root-owned /usr/local/sbin/cape-mitmdump-netns wrapper installed by
+# installer/cape2.sh (alternative could be to use the rooter module) so the
+# sudoers rule needs no wildcards (rejected by sudo-rs on Ubuntu 26.04) and
+# cannot be used to execute arbitrary commands as root.
+# in /etc/sudoers.d/ip_netns (mode 0440), add a line like
 """
-cape ALL=NOPASSWD: /usr/sbin/ip netns exec * /usr/bin/sudo -u cape *
+cape ALL=(root) NOPASSWD: /usr/local/sbin/cape-mitmdump-netns
 """
 
 
@@ -38,6 +40,8 @@ from lib.cuckoo.common.constants import CUCKOO_ROOT
 from lib.cuckoo.core.rooter import rooter
 
 mitmdump = Config("mitmdump")
+
+MITMDUMP_NETNS_HELPER = "/usr/local/sbin/cape-mitmdump-netns"
 
 log = logging.getLogger(__name__)
 
@@ -280,32 +284,31 @@ class MitmdumpThread(Thread):
 
         file_path = os.path.join(self.mitmdump_path, "dump.har")
         try:
-            mitmdump_args = []
-            listen_host = self.host_ip
+            os.makedirs(self.mitmdump_path, exist_ok=True)
             if netns:
                 log.info("has netns: %s", netns)
-                listen_host = "0.0.0.0"  # listen in net namespace
-                # sudo for ip netns exec, then sudo back to cape
-                mitmdump_args.extend(["/usr/bin/sudo", "ip", "netns", "exec", netns, "/usr/bin/sudo", "-u", "cape"])
-
-            os.makedirs(self.mitmdump_path, exist_ok=True)
-            mitmdump_args.extend(
-                [
+                # Delegate `ip netns exec` + privilege drop to the root-owned helper
+                mitmdump_args = [
+                    "/usr/bin/sudo",
+                    "--non-interactive",
+                    MITMDUMP_NETNS_HELPER,
+                    netns,
+                    str(self.host_port),
+                    self.mitmdump_bin,
+                    file_path,
+                ]
+            else:
+                mitmdump_args = [
                     "/opt/mitmproxy/mitmdump_wrapper.sh",
                     self.mitmdump_bin,
                     "-q",
                     "--listen-host",
-                    listen_host,
+                    self.host_ip,
                     "-p",
                     str(self.host_port),
                     "--set",
-                    "hardump=",
-                    file_path,
+                    f"hardump={file_path}",
                 ]
-            )
-            mitmdump_args[-2:] = [
-                "".join(mitmdump_args[-2:])
-            ]  # concatenate the last two arguments, otherwise the HAR file will not be created.
             self.proc = subprocess.Popen(mitmdump_args, stdout=None, stderr=None, shell=False, cwd=self.mitmdump_path)
             with self._state_lock:
                 self._process_started = True

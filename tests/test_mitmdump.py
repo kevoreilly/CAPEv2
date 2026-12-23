@@ -317,3 +317,73 @@ class TestMitmdumpEnabled:
 
         mock_kill.assert_called_once_with(24680, signal.SIGTERM)
         assert [c.args[0] for c in mock_rooter.call_args_list] == ["enable_mitmdump", "disable_mitmdump"]
+
+    def test_run_with_netns_uses_non_interactive_sudo_helper(self, tmp_path):
+        with (
+            patch.object(mitmdump_mod, "CUCKOO_ROOT", str(tmp_path)),
+            patch.object(mitmdump_mod.MitmdumpThread, "_get_unused_port", return_value="8005"),
+        ):
+            thread = mitmdump_mod.MitmdumpThread(
+                _make_task(task_id=46, options="mitmdump=yes,netns=vpn-ns0"),
+                _make_machine("10.0.0.8"),
+            )
+
+        fake_proc = MagicMock(pid=11111)
+        with (
+            patch.object(mitmdump_mod, "rooter", return_value={"output": "", "exception": None}),
+            patch.object(mitmdump_mod.subprocess, "Popen", return_value=fake_proc) as mock_popen,
+        ):
+            thread.run()
+
+        expected_har = os.path.join(thread.mitmdump_path, "dump.har")
+        mock_popen.assert_called_once_with(
+            [
+                "/usr/bin/sudo",
+                "--non-interactive",
+                mitmdump_mod.MITMDUMP_NETNS_HELPER,
+                "vpn-ns0",
+                "8005",
+                thread.mitmdump_bin,
+                expected_har,
+            ],
+            stdout=None,
+            stderr=None,
+            shell=False,
+            cwd=thread.mitmdump_path,
+        )
+
+    def test_run_without_netns_invokes_wrapper_directly(self, tmp_path):
+        with (
+            patch.object(mitmdump_mod, "CUCKOO_ROOT", str(tmp_path)),
+            patch.object(mitmdump_mod.MitmdumpThread, "_get_unused_port", return_value="8006"),
+        ):
+            thread = mitmdump_mod.MitmdumpThread(
+                _make_task(task_id=47, options="mitmdump=yes"),
+                _make_machine("10.0.0.9"),
+            )
+
+        fake_proc = MagicMock(pid=22222)
+        with (
+            patch.object(mitmdump_mod, "rooter", return_value={"output": "", "exception": None}),
+            patch.object(mitmdump_mod.subprocess, "Popen", return_value=fake_proc) as mock_popen,
+        ):
+            thread.run()
+
+        expected_har = os.path.join(thread.mitmdump_path, "dump.har")
+        mock_popen.assert_called_once_with(
+            [
+                "/opt/mitmproxy/mitmdump_wrapper.sh",
+                thread.mitmdump_bin,
+                "-q",
+                "--listen-host",
+                thread.host_ip,
+                "-p",
+                "8006",
+                "--set",
+                f"hardump={expected_har}",
+            ],
+            stdout=None,
+            stderr=None,
+            shell=False,
+            cwd=thread.mitmdump_path,
+        )

@@ -2,6 +2,7 @@
 # This file is part of Cuckoo Sandbox - http://www.cuckoosandbox.org
 # See the file 'docs/LICENSE' for copying permission.
 
+import functools
 import os
 import pathlib
 import struct
@@ -10,7 +11,9 @@ from unittest import mock
 
 import pytest
 
+from lib.cuckoo.common import quarantine
 from lib.cuckoo.common.quarantine import bytearray_xor, mbam_unquarantine, mse_unquarantine, trend_unquarantine, unquarantine
+from lib.cuckoo.common.utils import store_temp_file
 
 # from tcr_misc import get_sample
 
@@ -104,30 +107,79 @@ class TestOriginalName:
 
     content = b"MZ" + bytes(range(256)) * 20
 
+    @pytest.fixture(autouse=True)
+    def _isolate_temp_dir(self, tmp_path, monkeypatch):
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        monkeypatch.setattr(quarantine, "store_temp_file", functools.partial(store_temp_file, path=str(out_dir).encode()))
+
     def check(self, tmp_path, quarantined, name, expected_name):
         path = tmp_path / name
         path.write_bytes(quarantined)
         result = pathlib.Path(unquarantine(str(path)).decode())
         assert result != path
+        assert result.is_relative_to(tmp_path)
         assert result.read_bytes() == self.content
         assert result.name == expected_name
 
     @pytest.mark.parametrize("suffix", [".bup", ""])
-    def test_mcafee(self, tmp_path, suffix):
-        details = "[Details]\r\nNumberOfFiles=1\r\n\r\n[File_0]\r\nObjectType=5\r\nOriginalName=C:\\Users\\bob\\evil.exe\r\n"
+    @pytest.mark.parametrize(
+        "orig_line,expected_name",
+        [
+            ("OriginalName=C:\\Users\\bob\\evil.exe\r\n", "evil.exe"),
+            ("OriginalName=C:\\Users\\bob\\evil.exe\0junk\r\n", "evil.exe"),
+            ("OriginalName=C:\\\r\n", "McAfeeDequarantineFile"),
+            ("", "McAfeeDequarantineFile"),
+        ],
+    )
+    def test_mcafee(self, tmp_path, suffix, orig_line, expected_name):
+        details = f"[Details]\r\nNumberOfFiles=1\r\n\r\n[File_0]\r\nObjectType=5\r\n{orig_line}"
         streams = [
             ("File_0", bytes(bytearray_xor(bytearray(self.content), 0x6A))),
             ("Details", bytes(bytearray_xor(bytearray(details.encode().ljust(5000)), 0x6A))),
         ]
-        self.check(tmp_path, ole_file(streams), "7e8a1f" + suffix, "evil.exe")
+        self.check(tmp_path, ole_file(streams), "7e8a1f" + suffix, expected_name)
+
+    def test_mcafee_skips_unreadable_stream(self, tmp_path, monkeypatch):
+        import olefile
+
+        details = "[Details]\r\nNumberOfFiles=2\r\n\r\n[File_0]\r\nOriginalName=a.exe\r\n[File_1]\r\nOriginalName=b.exe\r\n"
+        streams = [
+            ("File_0", bytes(bytearray_xor(bytearray(b"A" * 5000), 0x6A))),
+            ("File_1", bytes(bytearray_xor(bytearray(self.content), 0x6A))),
+            ("Details", bytes(bytearray_xor(bytearray(details.encode().ljust(5000)), 0x6A))),
+        ]
+        orig_open = olefile.OleFileIO.openstream
+
+        def flaky_open(self_ole, filename, *args, **kwargs):
+            if filename == ["File_0"]:
+                raise OSError("corrupt stream")
+            return orig_open(self_ole, filename, *args, **kwargs)
+
+        monkeypatch.setattr(olefile.OleFileIO, "openstream", flaky_open)
+        self.check(tmp_path, ole_file(streams), "7e8a1f.bup", "b.exe")
 
     def test_other_ole_file_is_not_mcafee(self, tmp_path):
         path = tmp_path / "document.doc"
         path.write_bytes(ole_file([("File_0", self.content)]))
         assert unquarantine(str(path)) == str(path).encode()
 
+    def test_other_ole_file_with_non_ini_details_is_not_mcafee(self, tmp_path):
+        path = tmp_path / "document_with_details.doc"
+        streams = [
+            ("File_0", self.content),
+            ("Details", b"not a mcafee ini".ljust(5000)),
+        ]
+        path.write_bytes(ole_file(streams))
+        assert unquarantine(str(path)) == str(path).encode()
+
     @pytest.mark.parametrize(
-        "original,expected_name", [(b"C:\\Users\\bob\\recycler.lnk", "recycler.lnk"), (b"", "SEPDequarantineFile")]
+        "original,expected_name",
+        [
+            (b"C:\\Users\\bob\\recycler.lnk", "recycler.lnk"),
+            (b"C:\\", "SEPDequarantineFile"),
+            (b"", "SEPDequarantineFile"),
+        ],
     )
     def test_symantec(self, tmp_path, original, expected_name):
         header = struct.pack("<I", 0x1290) + original.ljust(384, b"\0")
@@ -143,7 +195,15 @@ class TestOriginalName:
         data = bytearray_xor(bytearray((b"\0" * 0x28) + body), 0x5A)
         self.check(tmp_path, header.ljust(0x1290, b"\0") + bytes(data), "1A2B3C.VBN", expected_name)
 
-    @pytest.mark.parametrize("original,expected_name", [("d\u00f6ner.exe", "d\u00f6ner.exe"), ("", "UnknownTrendFile.bin")])
+    @pytest.mark.parametrize(
+        "original,expected_name",
+        [
+            ("d\u00f6ner.exe", "d\u00f6ner.exe"),
+            ("d\u00f6ner.exe\0junk", "d\u00f6ner.exe"),
+            ("C:\\", "UnknownTrendFile.bin"),
+            ("", "UnknownTrendFile.bin"),
+        ],
+    )
     def test_trend(self, tmp_path, original, expected_name):
         tags = b"".join(
             struct.pack("<BH", code, len(value)) + value
@@ -156,14 +216,23 @@ class TestOriginalName:
         data = struct.pack("<IIH", 0x58425356, len(tags), 3) + tags + self.content
         self.check(tmp_path, bytes(bytearray_xor(bytearray(data), 0xFF)), "VS123.000", expected_name)
 
-    def test_kaspersky(self, tmp_path):
+    @pytest.mark.parametrize(
+        "original,expected_name",
+        [
+            ("C:\\Users\\bob\\evil.exe", "evil.exe"),
+            ("C:\\Users\\bob\\evil.exe\0junk", "evil.exe"),
+            ("C:\\", "KAVDequarantineFile"),
+            ("", "KAVDequarantineFile"),
+        ],
+    )
+    def test_kaspersky(self, tmp_path, original, expected_name):
         key = bytes([0xE2, 0x45, 0x48, 0xEC, 0x69, 0x0E, 0x5C, 0xAC])
 
         def crypt(value):
             return bytes(byte ^ key[index % len(key)] for index, byte in enumerate(value))
 
         name = b"cNP_QB_FULLNAME\0"
-        record = crypt(struct.pack("<I", len(name)) + name + "C:\\Users\\bob\\evil.exe\0".encode("utf-16le"))
+        record = crypt(struct.pack("<I", len(name)) + name + f"{original}\0".encode("utf-16le"))
         meta = struct.pack("<I", len(record)) + record + b"\0" * 4
         header = bytearray(0x40)
         struct.pack_into("<I", header, 0, 0x42514C4B)
@@ -171,7 +240,7 @@ class TestOriginalName:
         struct.pack_into("<I", header, 0x10, len(header) + len(self.content))
         struct.pack_into("<I", header, 0x20, len(meta))
         struct.pack_into("<I", header, 0x30, len(self.content))
-        self.check(tmp_path, bytes(header) + crypt(self.content) + meta, "a1b2c3.klq", "evil.exe")
+        self.check(tmp_path, bytes(header) + crypt(self.content) + meta, "a1b2c3.klq", expected_name)
 
 
 class TestUnquarantine:

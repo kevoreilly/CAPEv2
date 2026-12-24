@@ -89,9 +89,9 @@ class ircMessage:
         logirc = False
         for element in lines:
             if re.match(b"^:", element) is not None:
-                command = "([a-zA-Z]+|[0-9]{3})"
-                params = "(\x20.+)"
-                irc_server_msg = re.findall(r"(^:[\w+.{}!@|()]+\x20)" + command + params, element)
+                command = b"([a-zA-Z]+|[0-9]{3})"
+                params = b"(\x20.+)"
+                irc_server_msg = re.findall(rb"(^:[\w+.{}!@|()]+\x20)" + command + params, element)
                 if irc_server_msg:
                     self._sc["prefix"] = convert_to_printable(irc_server_msg[0][0].strip())
                     self._sc["command"] = convert_to_printable(irc_server_msg[0][1].strip())
@@ -100,10 +100,12 @@ class ircMessage:
                     if logirc:
                         self._messages.append(dict(self._sc))
             else:
-                irc_client_msg = re.findall(b"([a-zA-Z]+\x20)(.+[\x0a\0x0d])", element)
-                if irc_client_msg and irc_client_msg[0][0].strip() in self.__methods_client:
-                    self._cc["command"] = convert_to_printable(irc_client_msg[0][0].strip())
-                    if self._cc["command"] in ("NICK", "USER"):
+                irc_client_msg = re.findall(b"^([a-zA-Z]+\x20)(.+\n)", element)
+                command = convert_to_printable(irc_client_msg[0][0].strip()) if irc_client_msg else ""
+                if command in self.__methods_client:
+                    self._cc["command"] = command
+                    # POP3 and FTP have a USER command too, but only the one of IRC has four parameters
+                    if command == "NICK" or (command == "USER" and len(irc_client_msg[0][1].split()) >= 4):
                         logirc = True
                     self._cc["params"] = convert_to_printable(irc_client_msg[0][1].strip())
                     self._cc["type"] = "client"

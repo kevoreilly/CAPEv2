@@ -173,7 +173,7 @@ if dist_conf.distributed.enabled:
 
 db: _Database = Database()
 
-ALLOWED_YARA_CATEGORIES = ("binaries", "urls", "memory", "CAPE", "macro", "monitor")
+ALLOWED_YARA_CATEGORIES = ("binaries", "urls", "memory", "CAPE", "macro", "monitor", "scripts")
 
 # Conditional decorator for web authentication
 class conditional_login_required:

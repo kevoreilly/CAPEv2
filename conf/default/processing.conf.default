@@ -15,6 +15,19 @@ skip_number = 30
 [curtain]
 enabled = no
 
+# Script analysis supporting multiple script types such as PowerShell, VBScript, JScript, Dotnet with more to be added. Eventually will replace Curtain.
+# Ensure you have script block logging setup and AMSI ETW enabled in auxiliary.conf
+# Capable of capturing scripts, yara scanning of extracted scripts, decoding strings and payloads where payloads are verified as a file or shellcode and added to payloads tab. Supports simple indicator extraction too.
+[scripts]
+enabled = no
+min_payload_size = 512
+add_payloads = yes
+# Characters of each script kept in the report; the full script is always stored in scripts/
+max_report_text = 1048576
+yara = yes
+# If CAPE family is available in yara rule set this. Useful for classifying entirely script based malware or tracking threats.
+malfamily = yes
+
 # Community
 [sysmon]
 enabled = no

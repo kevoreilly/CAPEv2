@@ -88,10 +88,12 @@ class ircMessage:
 
         logirc = False
         for element in lines:
+            if not logirc and any((b < 0x20 and b not in (0x09, 0x0A, 0x0D)) or b == 0x7F for b in element):
+                return False
             if re.match(b"^:", element) is not None:
                 command = b"([a-zA-Z]+|[0-9]{3})"
                 params = b"(\x20.+)"
-                irc_server_msg = re.findall(rb"(^:[\w+.{}!@|()]+\x20)" + command + params, element)
+                irc_server_msg = re.findall(rb"(^:[\w+.{}!@|()-]+\x20)" + command + params, element)
                 if irc_server_msg:
                     self._sc["prefix"] = convert_to_printable(irc_server_msg[0][0].strip())
                     self._sc["command"] = convert_to_printable(irc_server_msg[0][1].strip())
@@ -103,11 +105,21 @@ class ircMessage:
                 irc_client_msg = re.findall(b"^([a-zA-Z]+\x20)(.+\n)", element)
                 command = convert_to_printable(irc_client_msg[0][0].strip()) if irc_client_msg else ""
                 if command in self.__methods_client:
+                    raw_params = irc_client_msg[0][1].strip()
                     self._cc["command"] = command
-                    # POP3 and FTP have a USER command too, but only the one of IRC has four parameters
-                    if command == "NICK" or (command == "USER" and len(irc_client_msg[0][1].split()) >= 4):
-                        logirc = True
-                    self._cc["params"] = convert_to_printable(irc_client_msg[0][1].strip())
+                    # POP3 and FTP have a USER command too, but only the one of IRC has four parameters.
+                    if not logirc and raw_params:
+                        tokens = raw_params.split()
+                        if command == "NICK" and len(tokens) == 1 and raw_params.isascii():
+                            logirc = True
+                        elif command == "USER" and len(tokens) >= 4 and all(t.isascii() for t in tokens[:3]):
+                            try:
+                                raw_params.decode("utf-8")
+                            except UnicodeDecodeError:
+                                pass
+                            else:
+                                logirc = True
+                    self._cc["params"] = convert_to_printable(raw_params)
                     self._cc["type"] = "client"
                     if logirc:
                         self._messages.append(dict(self._cc))

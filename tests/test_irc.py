@@ -23,10 +23,22 @@ def test_client_messages():
 
 
 def test_server_messages():
-    data = LOGIN + b":irc.example.com 001 bot-1234 :Welcome\r\n:irc.example.com 266 bot-1234 :Users\r\n"
+    data = LOGIN + b":irc-1.example.com 001 bot-1234 :Welcome\r\n:irc-1.example.com 266 bot-1234 :Users\r\n"
     messages = ircMessage().getServerMessagesFilter(data, ["266"])
     assert commands(messages) == [("001", "bot-1234 :Welcome")]
-    assert messages[0]["prefix"] == ":irc.example.com"
+    assert messages[0]["prefix"] == ":irc-1.example.com"
+
+
+def test_user_only_utf8_realname_is_irc():
+    assert ircMessage().isthereIRC(b"USER bot 8 * :b\xc3\xb6t\r\n")
+
+
+def test_ctcp_after_login_is_preserved():
+    data = b"NICK bot-1234\r\nPRIVMSG #c :\x01VERSION\x01\r\n"
+    assert commands(ircMessage().getClientMessages(data)) == [
+        ("NICK", "bot-1234"),
+        ("PRIVMSG", "#c :\x01VERSION\x01"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -35,11 +47,16 @@ def test_server_messages():
         b"",
         b"USER bob\r\n",  # POP3 or FTP
         b"USER bob@example.com\r\nPASS secret\r\n",
+        b"USER bot 8 * :\xff\xfe\r\n",
         b"PASS secret\r\n",
         b":irc.example.com 001 bot-1234 :Welcome\r\n",
         b"\x16\x03\x01\x00NICK bot\r\n\xff\xfe",
+        b"\x16\x03\x01\nNICK bot\r\n",
         b"HELLO NICK bot\r\n",
         b"NICK",
+        b"NICK \r\n",
+        b"NICK foo bar\r\n",
+        b"NICK \x00\xff\r\n",
     ],
 )
 def test_other_data_is_not_irc(data):

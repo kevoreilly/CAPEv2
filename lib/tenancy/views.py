@@ -406,6 +406,7 @@ _FILEREPORT_FORMATS = {
     "metadata": "report.metadata.xml",
     "misp": "misp.json",
     "litereport": "lite.json",
+    "navigator": "navigator.json",
     "cents": "cents.rules",
     "parti": "report.parti",
 }

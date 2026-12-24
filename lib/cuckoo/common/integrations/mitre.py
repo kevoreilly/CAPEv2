@@ -4,10 +4,14 @@
 
 import logging
 import os
+import re
 
 from lib.cuckoo.common.constants import CUCKOO_ROOT
 
 log = logging.getLogger("mitre")
+
+# Signatures can also carry IDs of other catalogs, e.g. Unprotect (U1225)
+ATTCK_TECHNIQUE_ID = re.compile(r"T\d{4}(?:\.\d{3})?")
 
 
 def mitre_generate_attck(results, mitre):
@@ -44,6 +48,58 @@ def mitre_generate_attck(results, mitre):
         log.error(("Mitre", e))
 
     return attck
+
+
+def mitre_navigator_layer(results):
+    """Build a MITRE ATT&CK Navigator layer from the TTPs of an analysis.
+
+    Each technique is scored by the number of distinct signatures that matched it, and
+    lists them in its comment. It doesn't require pyattck nor the MITRE datasets.
+    Format: https://github.com/mitre-attack/attack-navigator/blob/master/layers/spec/v4.5/layerformat.md
+
+    @param results: CAPE results dict.
+    @return: layer dict, or an empty dict if there are no ATT&CK techniques.
+    """
+    techniques = {}
+    for ttp_block in results.get("ttps") or []:
+        for ttp in ttp_block.get("ttps", []):
+            if ATTCK_TECHNIQUE_ID.fullmatch(ttp):
+                techniques.setdefault(ttp, set()).add(ttp_block["signature"])
+
+    if not techniques:
+        return {}
+
+    descriptions = {sig.get("name"): sig.get("description") for sig in results.get("signatures") or []}
+    # Sub-techniques are collapsed by default, so their parents have to be expanded
+    parents = {ttp.split(".", 1)[0] for ttp in techniques if "." in ttp}
+
+    entries = []
+    for ttp in sorted(techniques.keys() | parents):
+        entry = {"techniqueID": ttp}
+        if ttp in techniques:
+            signatures = sorted(techniques[ttp])
+            entry["score"] = len(signatures)
+            entry["comment"] = "\n".join(f"{name}: {descriptions[name]}" if descriptions.get(name) else name for name in signatures)
+        if ttp in parents:
+            entry["showSubtechniques"] = True
+        entries.append(entry)
+
+    task_id = results.get("info", {}).get("id")
+    target = results.get("target", {})
+    target_name = target.get("file", {}).get("name") or target.get("url") or ""
+
+    return {
+        "name": f"CAPE analysis {task_id}",
+        "versions": {"navigator": "5.0.0", "layer": "4.5"},
+        "domain": "enterprise-attack",
+        "description": f"Techniques detected by CAPE in {target_name}" if target_name else "Techniques detected by CAPE",
+        "techniques": entries,
+        "gradient": {
+            "colors": ["#ffe0e0", "#ff6666"],
+            "minValue": 0,
+            "maxValue": max(len(signatures) for signatures in techniques.values()),
+        },
+    }
 
 
 def init_mitre_attck(online: bool = False):

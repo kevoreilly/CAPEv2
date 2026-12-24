@@ -14,6 +14,11 @@ start_sid = 1000000
 [mitre]
 enabled = no
 
+# Export the detected TTPs as a MITRE ATT&CK Navigator layer (navigator.json)
+# Open it with https://mitre-attack.github.io/attack-navigator/
+[navigator]
+enabled = no
+
 # https://github.com/CAPESandbox/binGraph
 [bingraph]
 enabled = yes

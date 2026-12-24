@@ -1397,6 +1397,7 @@ def tasks_report(request, task_id, report_format="json", make_zip=False):
         "maec5": "report.maec-5.0.json",
         "metadata": "report.metadata.xml",
         "litereport": "lite.json",
+        "navigator": "navigator.json",
         "parti": "report.parti",
     }
 
@@ -1442,7 +1443,7 @@ def tasks_report(request, task_id, report_format="json", make_zip=False):
         if not os.path.normpath(report_path).startswith(ANALYSIS_BASE_PATH):
             return render(request, "error.html", {"error": f"File not found {os.path.basename(report_path)}"})
         if path_exists(report_path):
-            if report_format in ("litereport", "json", "maec5"):
+            if report_format in ("litereport", "json", "maec5", "navigator"):
                 content = "application/json; charset=UTF-8"
                 ext = "json"
             elif report_format.startswith("html"):
@@ -1552,6 +1553,7 @@ _BULK_REPORT_FORMATS = {
     "maec5": ("report.maec-5.0.json", "json"),
     "metadata": ("report.metadata.xml", "xml"),
     "litereport": ("lite.json", "json"),
+    "navigator": ("navigator.json", "json"),
     "parti": ("report.parti", "parti"),
 }
 

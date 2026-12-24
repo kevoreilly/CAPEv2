@@ -3,6 +3,7 @@
 
 import json
 import os
+from contextlib import suppress
 
 from lib.cuckoo.common.abstracts import Report
 from lib.cuckoo.common.exceptions import CuckooReportError
@@ -17,12 +18,15 @@ class Navigator(Report):
         @param results: CAPE results dict.
         @raise CuckooReportError: if fails to write the layer.
         """
+        path = os.path.join(self.reports_path, "navigator.json")
         layer = mitre_navigator_layer(results)
         if not layer:
+            with suppress(FileNotFoundError):
+                os.remove(path)
             return
 
         try:
-            with open(os.path.join(self.reports_path, "navigator.json"), "w", encoding="utf-8") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 json.dump(layer, f, indent=4)
         except (UnicodeError, TypeError, OSError) as e:
             raise CuckooReportError(f"Failed to generate ATT&CK Navigator layer: {e}") from e

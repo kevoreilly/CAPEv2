@@ -16,6 +16,7 @@ enabled = no
 
 # Export the detected TTPs as a MITRE ATT&CK Navigator layer (navigator.json)
 # Open it with https://mitre-attack.github.io/attack-navigator/
+# Does not require pyattck; data/mitre/TTPs.json (community.py --mitre-offline) is optional for remapping legacy IDs.
 [navigator]
 enabled = no
 

@@ -54,7 +54,8 @@ def mitre_navigator_layer(results):
     """Build a MITRE ATT&CK Navigator layer from the TTPs of an analysis.
 
     Each technique is scored by the number of distinct signatures that matched it, and
-    lists them in its comment. It doesn't require pyattck nor the MITRE datasets.
+    lists them in its comment. It doesn't require pyattck; data/mitre/TTPs.json
+    (utils/community.py --mitre-offline) is only needed to remap legacy ATT&CK IDs.
     Format: https://github.com/mitre-attack/attack-navigator/blob/master/layers/spec/v4.5/layerformat.md
 
     @param results: CAPE results dict.
@@ -62,9 +63,12 @@ def mitre_navigator_layer(results):
     """
     techniques = {}
     for ttp_block in results.get("ttps") or []:
-        for ttp in ttp_block.get("ttps", []):
-            if ATTCK_TECHNIQUE_ID.fullmatch(ttp):
-                techniques.setdefault(ttp, set()).add(ttp_block["signature"])
+        signature = ttp_block.get("signature")
+        if not signature:
+            continue
+        for ttp in ttp_block.get("ttps") or []:
+            if isinstance(ttp, str) and ATTCK_TECHNIQUE_ID.fullmatch(ttp):
+                techniques.setdefault(ttp, set()).add(signature)
 
     if not techniques:
         return {}
@@ -84,12 +88,14 @@ def mitre_navigator_layer(results):
             entry["showSubtechniques"] = True
         entries.append(entry)
 
-    task_id = results.get("info", {}).get("id")
-    target = results.get("target", {})
-    target_name = target.get("file", {}).get("name") or target.get("url") or ""
+    task_id = (results.get("info") or {}).get("id")
+    target = results.get("target") or {}
+    target_file = target.get("file") or {}
+    target_name = target_file.get("name") or target.get("url") or ""
+    sha256 = target_file.get("sha256") or ""
 
-    return {
-        "name": f"CAPE analysis {task_id}",
+    layer = {
+        "name": f"CAPE analysis {task_id}" if task_id is not None else "CAPE analysis",
         "versions": {"navigator": "5.0.0", "layer": "4.5"},
         "domain": "enterprise-attack",
         "description": f"Techniques detected by CAPE in {target_name}" if target_name else "Techniques detected by CAPE",
@@ -100,6 +106,16 @@ def mitre_navigator_layer(results):
             "maxValue": max(len(signatures) for signatures in techniques.values()),
         },
     }
+
+    metadata = []
+    if task_id is not None:
+        metadata.append({"name": "task_id", "value": str(task_id)})
+    if sha256:
+        metadata.append({"name": "sha256", "value": str(sha256)})
+    if metadata:
+        layer["metadata"] = metadata
+
+    return layer
 
 
 def init_mitre_attck(online: bool = False):

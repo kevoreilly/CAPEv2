@@ -72,3 +72,67 @@ def test_no_report_without_techniques(tmp_path):
     report.reports_path = str(tmp_path)
     report.run({"info": {"id": 1}, "ttps": []})
     assert not (tmp_path / "navigator.json").exists()
+
+
+def test_parent_and_subtechnique_both_matched():
+    results = {
+        "info": {"id": 7},
+        "signatures": [
+            {"name": "sig_parent", "description": "Parent match"},
+            {"name": "sig_sub", "description": "Sub match"},
+        ],
+        "ttps": [
+            {"signature": "sig_parent", "ttps": ["T1027"]},
+            {"signature": "sig_sub", "ttps": ["T1027.002"]},
+        ],
+    }
+    techniques = _techniques(mitre_navigator_layer(results))
+    assert techniques["T1027"] == {
+        "techniqueID": "T1027",
+        "score": 1,
+        "comment": "sig_parent: Parent match",
+        "showSubtechniques": True,
+    }
+    assert techniques["T1027.002"] == {
+        "techniqueID": "T1027.002",
+        "score": 1,
+        "comment": "sig_sub: Sub match",
+    }
+
+
+def test_null_and_missing_fields_are_handled():
+    results = {
+        "info": None,
+        "target": {"category": "file", "file": None},
+        "signatures": None,
+        "ttps": [
+            {"signature": "sig_none_ttps", "ttps": None},
+            {"signature": None, "ttps": ["T1055"]},
+            {"signature": "sig_ok", "ttps": [None, 123, "T1059.001"]},
+        ],
+    }
+    layer = mitre_navigator_layer(results)
+    assert layer["name"] == "CAPE analysis"
+    assert layer["description"] == "Techniques detected by CAPE"
+    assert "metadata" not in layer
+    assert "T1059.001" in _techniques(layer)
+    assert _techniques(layer)["T1059"] == {"techniqueID": "T1059", "showSubtechniques": True}
+
+
+def test_metadata_includes_task_id_and_sha256():
+    sha = "a" * 64
+    layer = mitre_navigator_layer({**RESULTS, "target": {"category": "file", "file": {"name": "s.exe", "sha256": sha}}})
+    assert layer["metadata"] == [
+        {"name": "task_id", "value": "42"},
+        {"name": "sha256", "value": sha},
+    ]
+
+
+def test_reprocess_removes_stale_report(tmp_path):
+    report = Navigator()
+    report.reports_path = str(tmp_path)
+    report.run(RESULTS)
+    assert (tmp_path / "navigator.json").exists()
+
+    report.run({"info": {"id": 42}, "ttps": []})
+    assert not (tmp_path / "navigator.json").exists()

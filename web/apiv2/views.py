@@ -1438,27 +1438,28 @@ def tasks_report(request, task_id, report_format="json", make_zip=False):
         },
     }
 
-    if report_format.lower() in formats:
-        report_path = os.path.join(srcdir, formats[report_format.lower()])
+    fmt = report_format.lower()
+    if fmt in formats:
+        report_path = os.path.join(srcdir, formats[fmt])
         if not os.path.normpath(report_path).startswith(ANALYSIS_BASE_PATH):
             return render(request, "error.html", {"error": f"File not found {os.path.basename(report_path)}"})
         if path_exists(report_path):
-            if report_format in ("litereport", "json", "maec5", "navigator"):
+            if fmt in ("litereport", "json", "maec5", "navigator"):
                 content = "application/json; charset=UTF-8"
                 ext = "json"
-            elif report_format.startswith("html"):
+            elif fmt.startswith("html"):
                 content = "text/html"
                 ext = "html"
-            elif report_format in ("maec", "metadata"):
+            elif fmt in ("maec", "metadata"):
                 content = "text/xml"
                 ext = "xml"
-            elif report_format == "pdf":
+            elif fmt == "pdf":
                 content = "application/pdf"
                 ext = "pdf"
-            elif report_format == "protobuf":
+            elif fmt == "protobuf":
                 content = "application/octet-stream"
                 ext = "protobuf"
-            elif report_format == "parti":
+            elif fmt == "parti":
                 ext = "parti"
                 content = "application/zip"
             fname = "%s_report.%s" % (task_id, ext)
@@ -1479,7 +1480,7 @@ def tasks_report(request, task_id, report_format="json", make_zip=False):
 
                     resp = StreamingHttpResponse(mem_zip, content_type="application/zip")
                     resp["Content-Length"] = len(mem_zip.getvalue())
-                    resp["Content-Disposition"] = f"attachment; filename={report_format}.zip"
+                    resp["Content-Disposition"] = f"attachment; filename={fmt}.zip"
             else:
                 resp = StreamingHttpResponse(
                     FileWrapper(open(report_path, "rb"), 8096), content_type=content or "application/octet-stream;"

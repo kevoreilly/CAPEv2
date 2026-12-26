@@ -2,6 +2,7 @@ import datetime
 import logging
 import os
 import pathlib
+import queue
 from typing import Generator
 
 import pytest
@@ -12,12 +13,13 @@ from sqlalchemy.exc import OperationalError
 
 from lib.cuckoo.common.abstracts import Machinery
 from lib.cuckoo.common.config import Config, ConfigMeta
-from lib.cuckoo.core.analysis_manager import AnalysisManager
-from lib.cuckoo.core.data.task import TASK_COMPLETED, TASK_FAILED_ANALYSIS, TASK_RUNNING, Task
+from lib.cuckoo.common.exceptions import CuckooMachineError, CuckooUnserviceableTaskError
+from lib.cuckoo.core.analysis_manager import AnalysisManager, CuckooDeadMachine
+from lib.cuckoo.core.data.task import TASK_COMPLETED, TASK_FAILED_ANALYSIS, TASK_PENDING, TASK_RUNNING, Task
 from lib.cuckoo.core.data.guests import Guest
 from lib.cuckoo.core.data.machines import Machine
 from lib.cuckoo.core.database import _Database
-from lib.cuckoo.core.machinery_manager import MachineryManager
+from lib.cuckoo.core.machinery_manager import DEAD_MACHINE_RETRY_DELAY, MachineryManager
 from lib.cuckoo.core.scheduler import Scheduler
 
 
@@ -34,6 +36,7 @@ class MockMachinery(Machinery):
                 "platform": "windows",
                 "arch": "x64",
                 "ip": "1.2.3.4",
+                "resultserver_port": "2043",
             },
         }
 
@@ -1654,6 +1657,162 @@ class TestAnalysisManager:
         assert "FaLlBk99" not in caplog.text
         assert "FaLlBk99" not in formatted_tb
         assert "<redacted>" in caplog.text
+
+    @staticmethod
+    def _set_cuckoo_options(custom_conf_path: pathlib.Path, **options):
+        with open(custom_conf_path / "cuckoo.conf.d" / "dead_machine.conf", "wt") as fil:
+            print("[cuckoo]", *(f"{key} = {value}" for key, value in options.items()), sep="\n", file=fil)
+        ConfigMeta.refresh()
+
+    @staticmethod
+    def _fail_to_start(db: _Database, task: Task, machine: Machine, machinery_manager: MachineryManager, mocker):
+        """Run the task on a machine that fails to start and return the mocked timer."""
+        timer = mocker.patch("lib.cuckoo.core.machinery_manager.threading.Timer")
+        mocker.patch.object(machinery_manager, "start_machine", side_effect=CuckooMachineError("rollback failed"))
+        with db.session.begin():
+            am = AnalysisManager(
+                task=db.view_task(task.id), machine=db.view_machine(machine.name), machinery_manager=machinery_manager
+            )
+            am.prepare_task_and_machine_to_start()
+        db.session.expunge_all()
+        with pytest.raises(CuckooDeadMachine):
+            am.launch_analysis()
+        with db.session.begin():
+            assert db.view_machine(machine.name) is None
+            assert db.view_task(task.id).status == TASK_PENDING
+        return timer
+
+    @pytest.mark.parametrize("stop_error", [None, CuckooMachineError("already stopped")])
+    def test_dead_machine_is_added_again(
+        self, db: _Database, task, machine, machinery_manager, mocker, custom_conf_path, tmp_cuckoo_root, stop_error
+    ):
+        self._set_cuckoo_options(custom_conf_path, freespace=0)
+        timer = self._fail_to_start(db, task, machine, machinery_manager, mocker)
+        timer.assert_called_once_with(DEAD_MACHINE_RETRY_DELAY, machinery_manager.add_dead_machine_again, args=("name0",))
+        timer.return_value.start.assert_called_once_with()
+        assert timer.return_value.daemon is True
+
+        sched = Scheduler()
+        sched.machinery_manager = machinery_manager
+        start = mocker.patch.object(AnalysisManager, "start")
+
+        # The task waits for the machine instead of failing as unserviceable.
+        sched.do_main_loop_work(queue.Queue())
+        start.assert_not_called()
+        with db.session.begin():
+            assert db.view_task(task.id).status == TASK_PENDING
+
+        seen = []
+
+        def stop(label):
+            with db.session.begin():
+                seen.append((label, db.view_machine("name0").locked, set(machinery_manager.dead_machines)))
+            if stop_error:
+                raise stop_error
+
+        mocker.patch.object(machinery_manager.machinery, "stop", side_effect=stop)
+        # Only the dead machine may be loaded. Loading name1 would fail, as it isn't configured.
+        machinery_manager.machinery.options["mock"]["machines"] = ["name1", "name0"]
+        machinery_manager.add_dead_machine_again("name0")
+        # Nothing may use the machine until it is stopped, but that must not affect tasks for other machines.
+        assert seen == [("label0", True, set())]
+
+        sched.do_main_loop_work(queue.Queue())
+        start.assert_called_once_with()
+        with db.session.begin():
+            assert db.view_task(task.id).status == TASK_RUNNING
+            assert db.view_machine("name0").ip == "1.2.3.4"
+
+    def test_task_is_unserviceable_without_dead_machines(
+        self, db: _Database, task, machinery_manager, custom_conf_path, tmp_cuckoo_root
+    ):
+        self._set_cuckoo_options(custom_conf_path, freespace=0)
+        sched = Scheduler()
+        sched.machinery_manager = machinery_manager
+        sched.do_main_loop_work(queue.Queue())
+        with db.session.begin():
+            assert db.view_task(task.id).status == TASK_FAILED_ANALYSIS
+
+    @pytest.mark.parametrize("retries", [0, 2])
+    def test_dead_machine_is_not_added_after_the_last_retry(
+        self, db: _Database, task, machine, machinery_manager, mocker, custom_conf_path, tmp_cuckoo_root, retries
+    ):
+        self._set_cuckoo_options(custom_conf_path, dead_machine_retries=retries)
+        mocker.patch.object(MockMachinery, "stop")
+        for _ in range(retries):
+            self._fail_to_start(db, task, machine, machinery_manager, mocker).assert_called_once()
+            machinery_manager.add_dead_machine_again(machine.name)
+
+        self._fail_to_start(db, task, machine, machinery_manager, mocker).assert_not_called()
+        assert not machinery_manager.dead_machines
+
+    def test_auto_scaled_dead_machine_is_not_added_again(
+        self, db: _Database, task, machine, machinery_manager, mocker, tmp_cuckoo_root
+    ):
+        machinery_manager.machinery.options["mock"]["machines"] = ["name1"]
+        self._fail_to_start(db, task, machine, machinery_manager, mocker).assert_not_called()
+        assert not machinery_manager.dead_machines
+
+    def test_dead_machine_already_back(self, db: _Database, machine, machinery_manager, mocker):
+        """It might be in use, so it must be left alone."""
+        load = mocker.patch.object(MockMachinery, "load_machine")
+        stop = mocker.patch.object(MockMachinery, "stop")
+        with db.session.begin():
+            db.lock_machine(db.view_machine(machine.name))
+        machinery_manager.dead_machines.add(machine.name)
+        machinery_manager.add_dead_machine_again(machine.name)
+        load.assert_not_called()
+        stop.assert_not_called()
+        assert not machinery_manager.dead_machines
+        with db.session.begin():
+            assert db.view_machine(machine.name).locked
+
+    def test_dead_machine_that_cannot_be_loaded(self, db: _Database, machinery_manager, mocker):
+        mocker.patch.object(machinery_manager.machinery, "load_machine", side_effect=CuckooMachineError("bad config"))
+        machinery_manager.dead_machines.add("name0")
+        machinery_manager.add_dead_machine_again("name0")
+        assert not machinery_manager.dead_machines
+
+    @pytest.mark.parametrize("method", ["view_machine", "unlock_machine"])
+    def test_dead_machine_is_added_again_after_a_lost_db_connection(self, db: _Database, machinery_manager, mocker, method):
+        mocker.patch.object(MockMachinery, "stop")
+        mocker.patch("lib.cuckoo.core.database.time.sleep")
+        real = getattr(_Database, method)
+        lost = OperationalError("stmt", {}, Exception("server closed the connection unexpectedly"), connection_invalidated=True)
+        calls = []
+
+        def flaky(self, *args):
+            calls.append(args)
+            if len(calls) == 1:
+                raise lost
+            return real(self, *args)
+
+        mocker.patch.object(_Database, method, flaky)
+        machinery_manager.add_dead_machine_again("name0")
+        with db.session.begin():
+            assert not db.view_machine("name0").locked
+
+    @pytest.mark.parametrize("before, after", [({"name0"}, set()), (set(), {"name0"})])
+    def test_task_waits_when_a_machine_comes_back_or_dies_during_the_search(self, machinery_manager, mocker, before, after):
+        def search(task):
+            machinery_manager.dead_machines = after
+            raise CuckooUnserviceableTaskError
+
+        mocker.patch.object(machinery_manager.machinery, "find_machine_to_service_task", side_effect=search)
+        machinery_manager.dead_machines = before
+        assert machinery_manager.find_machine_to_service_task(mocker.Mock()) is None
+
+    def test_dead_count_is_reset_by_a_good_analysis(self, db: _Database, task, machine, machinery_manager, mocker):
+        mocker.patch.object(machinery_manager, "start_machine")
+        mocker.patch.object(MockMachinery, "stop")
+        machinery_manager.dead_count[machine.name] = 2
+        with db.session.begin():
+            am = AnalysisManager(task=db.view_task(task.id), machine=machine, machinery_manager=machinery_manager)
+            am.prepare_task_and_machine_to_start()
+        db.session.expunge_all()
+        with am.machine_running():
+            pass
+        assert not machinery_manager.dead_count
 
     def test_result_server_operational_error_does_not_push_to_scheduler_error_queue(
         self,

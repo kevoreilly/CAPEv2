@@ -154,13 +154,24 @@ class Machinery:
         # Run initialization checks.
         self._initialize_check()
 
-    def _initialize(self) -> None:
+    def configured_machines(self) -> List[str]:
+        """Names of the machines listed in the configuration. Auto-scaled machines are not among them."""
+        return [machine_id.strip() for machine_id in self.options.get(self.module_name).get("machines") or []]
+
+    def load_machine(self, name: str) -> None:
+        """Load a single machine from the configuration."""
+        # Not self._initialize(), which modules such as vSphere override without `only`.
+        Machinery._initialize(self, only=name)
+
+    def _initialize(self, only: Optional[str] = None) -> None:
         """Read configuration."""
         multiworker_enabled = cfg.resultserver.get("multiworker", False)
         base_port = cfg.resultserver.get("base_port", 2042)
 
         mmanager_opts = self.options.get(self.module_name)
         for machine_index, machine_id in enumerate(mmanager_opts["machines"]):
+            if only and machine_id.strip() != only:
+                continue
             try:
                 machine_opts = self.options.get(machine_id.strip())
                 machine = Dictionary()

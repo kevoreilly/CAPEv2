@@ -389,6 +389,8 @@ class AnalysisManager(threading.Thread):
 
             yield
 
+            self.machinery_manager.dead_count.pop(machine_name, None)
+
             # Take a memory dump of the machine before shutting it off.
             self.dump_machine_memory()
 
@@ -401,6 +403,8 @@ class AnalysisManager(threading.Thread):
             if callable(getattr(machinery, "clear_vnc_password", None)):
                 machinery.clear_vnc_password(machine_label)
 
+            self.machinery_manager.schedule_dead_machine_retry(machine_name)
+
             # Remove the guest from the database, so that we can assign a
             # new guest when the task is being analyzed with another machine.
             def _forget_dead_machine():
@@ -408,7 +412,8 @@ class AnalysisManager(threading.Thread):
                 self.db.clear_vnc_password(task_id)
                 # Re-read: after a retry the session that loaded self.task is gone.
                 self.db.assign_machine_to_task(self.db.view_task(task_id), None)
-                # ToDo do we really need to delete machine here?
+                # Deleted, not left locked: a locked machine counts towards max_machines_count
+                # and keeps x86 tasks from running on a free x64 machine.
                 self.machinery_manager.machinery.delete_machine(machine_name)
 
             self._db_unit(_forget_dead_machine, f"dead machine cleanup for {machine_name}")

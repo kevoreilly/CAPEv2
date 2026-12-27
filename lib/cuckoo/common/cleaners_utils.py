@@ -1488,7 +1488,7 @@ def files_clean_before(timerange: str, db_batch_size: Optional[int] = None):
 
 
 def cleanup_mongodb_calls_collection(args: dict):
-    if not is_reporting_db_connected():
+    if not repconf.mongodb.enabled or not is_reporting_db_connected():
         return
 
     timerange = args.get("cleanup_mongo_calls")
@@ -1509,7 +1509,7 @@ def cleanup_files_collection_by_id(task_id: int):
     This function scans and pull out task_ids lower than task_id argument.
     It useful when admin had to do emergency cleanup directly using postgres/mongodb without cleaner
     """
-    if not is_reporting_db_connected():
+    if not repconf.mongodb.enabled or not is_reporting_db_connected():
         return
     """
         db.files.updateMany({},{$pull: {"_task_ids": {$lt: 1280759}}})
@@ -1524,7 +1524,7 @@ def cleanup_files_collection_by_id(task_id: int):
         { bytesFreed: Long('107198922752'), ok: 1 }
 
     """
-    mongo_update_many({"_task_ids": {"$lt": task_id}}, {"$pull": {"_task_ids": {"$lt": task_id}}})
+    mongo_update_many("files", {"_task_ids": {"$lt": task_id}}, {"$pull": {"_task_ids": {"$lt": task_id}}})
 
 
 def execute_cleanup(args: dict, init_log=True, isolate_errors: bool = False):

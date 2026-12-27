@@ -720,3 +720,29 @@ def test_cuckoo_clean_warns_when_cuckoo_lock_held(db, tmp_path, monkeypatch, cap
     warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
     assert any("CAPE appears to be running (PID 424242)" in msg for msg in warnings)
     assert (tmp_path / "log").is_dir()
+
+
+def test_cleanup_files_collection_by_id_updates_files_collection(monkeypatch, mocker):
+    from dev_utils import mongodb
+
+    # Use the real helper so that its signature is checked too.
+    results_db = mocker.patch.object(mongodb, "results_db", create=True)
+    monkeypatch.setattr(cleaners_utils.repconf.mongodb, "enabled", True)
+    monkeypatch.setattr(cleaners_utils, "mongo_update_many", mongodb.mongo_update_many, raising=False)
+    monkeypatch.setattr(cleaners_utils, "is_reporting_db_connected", lambda: True)
+
+    cleaners_utils.cleanup_files_collection_by_id(1000)
+
+    results_db.files.update_many.assert_called_once_with(
+        {"_task_ids": {"$lt": 1000}}, {"$pull": {"_task_ids": {"$lt": 1000}}}
+    )
+
+
+def test_cleanup_mongo_helpers_noop_when_mongodb_disabled(monkeypatch):
+    monkeypatch.setattr(cleaners_utils.repconf.mongodb, "enabled", False)
+    monkeypatch.setattr(cleaners_utils, "is_reporting_db_connected", lambda: True)
+    monkeypatch.delattr(cleaners_utils, "mongo_update_many", raising=False)
+    monkeypatch.delattr(cleaners_utils, "mongo_delete_calls_by_task_id_in_range", raising=False)
+
+    cleaners_utils.cleanup_files_collection_by_id(1000)
+    cleaners_utils.cleanup_mongodb_calls_collection({"cleanup_mongo_calls": "1d"})

@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 #   "<name>": "lib.cuckoo.common.integrations.threatintelligence.<module>.<Class>",
 _INDICATOR_MODULES: Dict[str, str] = {
     "threatfox": "lib.cuckoo.common.integrations.threatintelligence.threatfox_provider.ThreatFoxProvider",
+    "vpndetection": "lib.cuckoo.common.integrations.threatintelligence.vpndetection_provider.VPNDetectionProvider",
 }
 
 # Register additional family providers here (same dotted-path pattern).

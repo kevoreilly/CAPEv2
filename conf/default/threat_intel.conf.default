@@ -103,6 +103,16 @@ minimum_confidence = 50
 retries = 3
 backoff = 0.5
 
+# ---- VPNDetection -- indicator engine ----------------------
+# Tags contacted IPs that are a VPN, Tor or a proxy, for example
+# anonymizer:tor. Context only: it adds no family and no detection.
+[vpndetection]
+enabled = no
+# REQUIRED. A free key covers VPNs and Tor, proxies need a paid plan:
+# https://app.vpndetection.io
+api_key =
+host = https://api.vpndetection.io
+
 # ---- Malpedia (Fraunhofer FKIE) -- family engine -----------
 [malpedia]
 enabled = yes

@@ -2,6 +2,12 @@
 # This file is part of Cuckoo Sandbox - http://www.cuckoosandbox.org
 # See the file 'docs/LICENSE' for copying permission.
 
+from contextlib import closing
+from pathlib import Path
+
+import bson
+import pytest
+
 from lib.cuckoo.common.config import Config
 from lib.cuckoo.common.dictionary import Dictionary
 from modules.processing.behavior import Enhanced, ParseProcessLog, Summary
@@ -10,6 +16,24 @@ cfg = Config("processing")
 
 
 class TestParseProcessLog:
+    @pytest.mark.parametrize("ram_boost", [False, True])
+    def test_mmap_bson_calls(self, tmp_path, ram_boost):
+        path = tmp_path / "calls.bson"
+        path.write_bytes(
+            Path(__file__).with_name("test_bson.bson").read_bytes()
+            + bson.encode({"type": "info", "I": 42, "name": "TestCall", "category": "test", "args": ["Value"]})
+            + bson.encode({"I": 42, "args": ["example"]})
+        )
+        options = Dictionary(dict(cfg.behavior))
+        options.ram_boost = ram_boost
+        options.ram_mmap = True
+        with closing(ParseProcessLog(str(path), options)) as log:
+            assert log.use_mmap
+            assert log.process_id == 1976
+            call = next(log)
+            assert call["api"] == "TestCall"
+            assert call["arguments"][0]["value"] == "example"
+
     def test_init(self):
         assert (
             str(ParseProcessLog("CAPEv2/tests/test_bson.bson", cfg.behavior))

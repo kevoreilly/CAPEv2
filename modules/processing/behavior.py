@@ -107,9 +107,6 @@ class ParseProcessLog(list):
             self.close()
 
     def close(self):
-        if hasattr(self, "mv") and self.mv:
-            self.mv.release()
-            self.mv = None
         if hasattr(self, "mm") and self.mm:
             self.mm.close()
             self.mm = None
@@ -126,13 +123,11 @@ class ParseProcessLog(list):
 
         self.use_mmap = False
         self.mm = None
-        self.mv = None
         self.mm_pos = 0
 
         if self.options.ram_mmap:
             try:
                 self.mm = mmap.mmap(self.fd.fileno(), 0, access=mmap.ACCESS_READ)
-                self.mv = memoryview(self.mm)
                 self.use_mmap = True
             except (ValueError, OSError) as e:
                 log.debug("mmap failed, falling back to standard file reading: %s", e)
@@ -165,7 +160,7 @@ class ParseProcessLog(list):
         if self.use_mmap:
             if self.mm_pos + length > len(self.mm):
                 raise EOFError()
-            buf = self.mv[self.mm_pos : self.mm_pos + length]
+            buf = self.mm[self.mm_pos : self.mm_pos + length]
             self.mm_pos += length
             return buf
 

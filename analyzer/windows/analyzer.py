@@ -398,7 +398,7 @@ class Analyzer:
         # 2. Formulate command
         # We use cmd.exe to ensure the working directory is correct.
         # cmd /c "cd /d <cwd> && <python> <analyzer>"
-        command = 'cmd /c "cd /d "{}" && "{}" "{}"'.format(working_dir, python_path, analyzer_path)
+        command = 'cmd /c "cd /d "{}" && "{}" "{}""'.format(working_dir, python_path, analyzer_path)
 
         # 3. Write to Registry
         from lib.common.registry import set_regkey_full

@@ -1475,14 +1475,14 @@ wheels = [
 
 [[package]]
 name = "dnfile"
-version = "0.17.0"
+version = "0.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pefile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3a/6c/648728a197ef98231b648e9cfeca6d14bf79a58c5c2975f4dd87950f469f/dnfile-0.17.0.tar.gz", hash = "sha256:9faf58f704a0d8ad4587f4a605d06596c3be3184153beae0934cb57b605cdd2d", size = 50744, upload-time = "2025-08-22T02:53:30.432Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/c3/89dbe3a48dfa303060d59b74b97b8401cc70b9b4d4c24982202861fd82e9/dnfile-0.18.0.tar.gz", hash = "sha256:24eec63d65535b702236001e648bbf2fa139d1a7bea191fdca17c3be337eb4db", size = 51519, upload-time = "2026-01-31T05:09:11.212Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ff/04/07ed406e30c79e484114a420a7bf23e38b6a0abc5b446480cadd16eea8f9/dnfile-0.17.0-py3-none-any.whl", hash = "sha256:d477f2b371e87bd66f916e0e68fbfb336fa797b915f3ae1d329c984914b80775", size = 47440, upload-time = "2025-08-22T02:53:29.412Z" },
+    { url = "https://files.pythonhosted.org/packages/39/ad/4f945155a78800cea02cb258bc0b7704c43cf94f50f75c808f0618694153/dnfile-0.18.0-py3-none-any.whl", hash = "sha256:7579fe2d6bb1d854aa154929c309fbf34e70b622053a043a51d42f079fad1772", size = 48044, upload-time = "2026-01-31T05:09:09.703Z" },
 ]
 
 [[package]]

@@ -389,10 +389,10 @@ class AnalysisManager(threading.Thread):
 
             yield
 
-            self.machinery_manager.dead_count.pop(machine_name, None)
-
             # Take a memory dump of the machine before shutting it off.
             self.dump_machine_memory()
+
+            self.machinery_manager.dead_count.pop(machine_name, None)
 
         except (CuckooMachineError, CuckooGuestCriticalTimeout) as e:
             is_dead = True

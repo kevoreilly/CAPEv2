@@ -1814,6 +1814,96 @@ class TestAnalysisManager:
             pass
         assert not machinery_manager.dead_count
 
+    def test_dead_count_not_reset_when_memory_dump_fails(
+        self, db: _Database, task, machine, machinery_manager, mocker, tmp_cuckoo_root
+    ):
+        mocker.patch("lib.cuckoo.core.machinery_manager.threading.Timer")
+        mocker.patch.object(machinery_manager, "start_machine")
+        mocker.patch.object(MockMachinery, "stop")
+        machinery_manager.dead_count[machine.name] = 2
+        with db.session.begin():
+            am = AnalysisManager(task=db.view_task(task.id), machine=machine, machinery_manager=machinery_manager)
+            am.prepare_task_and_machine_to_start()
+        db.session.expunge_all()
+        os.makedirs(am.storage, exist_ok=True)
+        mocker.patch.object(am, "dump_machine_memory", side_effect=CuckooMachineError("dump failed"))
+        with pytest.raises(CuckooDeadMachine):
+            with am.machine_running():
+                pass
+        assert machinery_manager.dead_count[machine.name] == 3
+
+    def test_dead_machine_deleted_if_unlock_fails(self, db: _Database, machinery_manager, mocker):
+        mocker.patch.object(MockMachinery, "stop")
+        mocker.patch.object(_Database, "unlock_machine", side_effect=RuntimeError("db down"))
+        machinery_manager.dead_machines.add("name0")
+        machinery_manager.add_dead_machine_again("name0")
+        assert not machinery_manager.dead_machines
+        with db.session.begin():
+            assert db.view_machine("name0") is None
+
+    def test_dead_machine_load_skips_missing_config(self, db: _Database, machinery_manager, mocker):
+        mocker.patch.object(machinery_manager.machinery, "load_machine", return_value=None)
+        stop = mocker.patch.object(MockMachinery, "stop")
+        machinery_manager.dead_machines.add("name0")
+        machinery_manager.add_dead_machine_again("name0")
+        stop.assert_not_called()
+        assert not machinery_manager.dead_machines
+        with db.session.begin():
+            assert db.view_machine("name0") is None
+
+    def test_dead_machine_retries_zero_skips_dead_count_and_error_log(
+        self, db: _Database, task, machine, machinery_manager, mocker, custom_conf_path, tmp_cuckoo_root, caplog
+    ):
+        self._set_cuckoo_options(custom_conf_path, dead_machine_retries=0)
+        with caplog.at_level(logging.ERROR):
+            self._fail_to_start(db, task, machine, machinery_manager, mocker).assert_not_called()
+        assert not machinery_manager.dead_count
+        assert "after 0 retries" not in caplog.text
+
+    def test_dead_machine_retry_delay_is_configurable(
+        self, db: _Database, task, machine, machinery_manager, mocker, custom_conf_path, tmp_cuckoo_root
+    ):
+        self._set_cuckoo_options(custom_conf_path, dead_machine_retry_delay=45)
+        timer = self._fail_to_start(db, task, machine, machinery_manager, mocker)
+        timer.assert_called_once_with(45, machinery_manager.add_dead_machine_again, args=("name0",))
+
+    def test_shutdown_cancels_dead_machine_retry_timers(
+        self, db: _Database, task, machine, machinery_manager, mocker, tmp_cuckoo_root
+    ):
+        timer = self._fail_to_start(db, task, machine, machinery_manager, mocker)
+        mocker.patch.object(machinery_manager.machinery, "shutdown")
+        sched = Scheduler()
+        sched.machinery_manager = machinery_manager
+        sched.shutdown_machinery()
+        timer.return_value.cancel.assert_called_once_with()
+        assert not machinery_manager.dead_machines
+        machinery_manager.add_dead_machine_again(machine.name)
+        with db.session.begin():
+            assert db.view_machine(machine.name) is None
+
+    def test_unserviceable_task_for_other_platform_fails_despite_dead_machine(
+        self, db: _Database, task, machine, machinery_manager, mocker, custom_conf_path, tmp_cuckoo_root
+    ):
+        self._set_cuckoo_options(custom_conf_path, freespace=0)
+        self._fail_to_start(db, task, machine, machinery_manager, mocker)
+        with db.session.begin():
+            linux_task = Task(target="linux.elf")
+            linux_task.category = "file"
+            linux_task.platform = "linux"
+            linux_task.options = ""
+            linux_task.status = TASK_PENDING
+            db.session.add(linux_task)
+            db.session.flush()
+            linux_task_id = linux_task.id
+
+        sched = Scheduler()
+        sched.machinery_manager = machinery_manager
+        mocker.patch.object(AnalysisManager, "start")
+        sched.do_main_loop_work(queue.Queue())
+        with db.session.begin():
+            assert db.view_task(task.id).status == TASK_PENDING
+            assert db.view_task(linux_task_id).status == TASK_FAILED_ANALYSIS
+
     def test_result_server_operational_error_does_not_push_to_scheduler_error_queue(
         self,
         db: _Database,

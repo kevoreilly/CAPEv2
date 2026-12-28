@@ -391,6 +391,7 @@ class Scheduler:
     def shutdown_machinery(self):
         """Shutdown machine manager (used to kill machines that still alive)."""
         if self.machinery_manager:
+            self.machinery_manager.cancel_dead_machine_retries()
             try:
                 self.machinery_manager.machinery.shutdown()
             except Exception:

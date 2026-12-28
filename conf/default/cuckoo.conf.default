@@ -64,11 +64,12 @@ reschedule = off
 # will have its status set to "failed".
 fail_unserviceable = on
 
-# A machine that fails to start is removed. After 5 minutes CAPE stops it and adds it again,
-# up to this many times in a row. Until then, tasks that no machine can run stay pending, even
-# if fail_unserviceable is on. Set to 0 to keep the machine removed until CAPE is restarted.
-# Auto-scaled machines (az, aws) are never added again.
+# A machine that fails to start is removed. After dead_machine_retry_delay seconds CAPE stops
+# it and adds it again, up to this many times in a row. Until then, tasks that the dead machine
+# could service stay pending, even if fail_unserviceable is on. Set to 0 to keep the machine
+# removed until CAPE is restarted. Auto-scaled machines (az, aws) are never added again.
 dead_machine_retries = 3
+dead_machine_retry_delay = 300
 
 # Limit the amount of analysis jobs a Cuckoo process goes through.
 # This can be used together with a watchdog to mitigate risk of memory leaks.

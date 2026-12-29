@@ -375,17 +375,13 @@ class MachineryManager:
     def stop_machine(self, machine: Machine) -> None:
         self.machinery.stop(machine.label)
 
-    def schedule_dead_machine_retry(self, name: str) -> None:
-        """Add a dead machine again later, unless it died too many times in a row. Call it before the machine is deleted."""
+    def register_dead_machine(self, name: str) -> None:
+        """Let tasks wait for a dead machine, unless it died too many times in a row. Call it before the machine is deleted."""
         retries = self.cfg.cuckoo.get("dead_machine_retries")
         if retries is None or retries <= 0:
             return
         if name not in self.machinery.configured_machines():
             return
-        delay = self.cfg.cuckoo.get("dead_machine_retry_delay")
-        if delay is None:
-            delay = DEAD_MACHINE_RETRY_DELAY
-        delay = max(0, delay)
         with self._dead_machine_lock:
             if self._shutting_down:
                 return
@@ -393,8 +389,18 @@ class MachineryManager:
             if self.dead_count[name] > retries:
                 log.error("Machine %s is dead after %d retries, removing it until CAPE is restarted", name, retries)
                 return
-            log.warning("Machine %s is dead, trying it again in %d seconds", name, delay)
             self.dead_machines.add(name)
+
+    def schedule_dead_machine_retry(self, name: str) -> None:
+        """Add a registered dead machine again later. Call it after the machine is deleted, or a short delay finds the old row."""
+        delay = self.cfg.cuckoo.get("dead_machine_retry_delay")
+        if delay is None:
+            delay = DEAD_MACHINE_RETRY_DELAY
+        delay = max(0, delay)
+        with self._dead_machine_lock:
+            if self._shutting_down or name not in self.dead_machines:
+                return
+            log.warning("Machine %s is dead, trying it again in %d seconds", name, delay)
             prev_timer = self._dead_machine_timers.pop(name, None)
             if prev_timer is not None:
                 prev_timer.cancel()

@@ -403,7 +403,7 @@ class AnalysisManager(threading.Thread):
             if callable(getattr(machinery, "clear_vnc_password", None)):
                 machinery.clear_vnc_password(machine_label)
 
-            self.machinery_manager.schedule_dead_machine_retry(machine_name)
+            self.machinery_manager.register_dead_machine(machine_name)
 
             # Remove the guest from the database, so that we can assign a
             # new guest when the task is being analyzed with another machine.
@@ -417,6 +417,7 @@ class AnalysisManager(threading.Thread):
                 self.machinery_manager.machinery.delete_machine(machine_name)
 
             self._db_unit(_forget_dead_machine, f"dead machine cleanup for {machine_name}")
+            self.machinery_manager.schedule_dead_machine_retry(machine_name)
 
             # Remove the analysis directory that has been created so
             # far, as perform_analysis() is going to be doing that again.

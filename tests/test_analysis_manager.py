@@ -3,6 +3,7 @@ import logging
 import os
 import pathlib
 import queue
+import threading
 from typing import Generator
 
 import pytest
@@ -1866,6 +1867,50 @@ class TestAnalysisManager:
         self._set_cuckoo_options(custom_conf_path, dead_machine_retry_delay=45)
         timer = self._fail_to_start(db, task, machine, machinery_manager, mocker)
         timer.assert_called_once_with(45, machinery_manager.add_dead_machine_again, args=("name0",))
+
+    def test_dead_machine_comes_back_without_a_retry_delay(
+        self, db: _Database, task, machine, machinery_manager, mocker, custom_conf_path, tmp_cuckoo_root
+    ):
+        self._set_cuckoo_options(custom_conf_path, dead_machine_retry_delay=0)
+        mocker.patch.object(MockMachinery, "stop")
+        mocker.patch.object(machinery_manager, "start_machine", side_effect=CuckooMachineError("rollback failed"))
+        # A timer that fires as soon as it is started. It runs in this thread, as each thread has its own in-memory
+        # database, so the lock held while starting it must be reentrant.
+        timer = mocker.patch("lib.cuckoo.core.machinery_manager.threading.Timer")
+        timer.return_value.start.side_effect = lambda: machinery_manager.add_dead_machine_again(machine.name)
+        machinery_manager._dead_machine_lock = threading.RLock()
+        waiting = []
+        delete_machine = machinery_manager.machinery.delete_machine
+
+        def delete(name):
+            waiting.append(set(machinery_manager.dead_machines))
+            delete_machine(name)
+
+        mocker.patch.object(machinery_manager.machinery, "delete_machine", side_effect=delete)
+        with db.session.begin():
+            am = AnalysisManager(
+                task=db.view_task(task.id), machine=db.view_machine(machine.name), machinery_manager=machinery_manager
+            )
+            am.prepare_task_and_machine_to_start()
+        db.session.expunge_all()
+        with pytest.raises(CuckooDeadMachine):
+            am.launch_analysis()
+
+        timer.assert_called_once_with(0, machinery_manager.add_dead_machine_again, args=(machine.name,))
+        # Tasks must already wait for the machine when it is deleted, or they fail as unserviceable.
+        assert waiting == [{machine.name}]
+        assert not machinery_manager.dead_machines
+        with db.session.begin():
+            assert not db.view_machine(machine.name).locked
+
+    def test_dead_machine_retry_is_not_scheduled_after_shutdown(self, machinery_manager, mocker):
+        """CAPE might shut down while the dead machine is being deleted."""
+        timer = mocker.patch("lib.cuckoo.core.machinery_manager.threading.Timer")
+        machinery_manager.register_dead_machine("name0")
+        assert machinery_manager.dead_machines == {"name0"}
+        machinery_manager.cancel_dead_machine_retries()
+        machinery_manager.schedule_dead_machine_retry("name0")
+        timer.assert_not_called()
 
     def test_shutdown_cancels_dead_machine_retry_timers(
         self, db: _Database, task, machine, machinery_manager, mocker, tmp_cuckoo_root

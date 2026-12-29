@@ -16,6 +16,8 @@ import timeit
 import xml.etree.ElementTree as ET
 from builtins import NotImplementedError
 from contextlib import suppress
+from copy import deepcopy
+from inspect import getattr_static
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -1147,6 +1149,12 @@ class Signature:
     banned_suricata_sids = ()
 
     def __init__(self, results=None):
+        # Rules extend class defaults in place, including lists inside MBC mappings.
+        for attr in ("mbcs", "ttps"):
+            # Avoid evaluating computed properties before results are available.
+            default = getattr_static(self, attr)
+            if isinstance(default, (list, dict, tuple, set)):
+                setattr(self, attr, deepcopy(default))
         self.data = []
         self.new_data = []
         self.results = results

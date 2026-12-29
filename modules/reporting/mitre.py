@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 
 class MITRE_TTPS(Report):
     def run(self, results):
-        if not results.get("ttps") or not hasattr(self, "mitre"):
+        if not any(row.get("ttps") for row in results.get("ttps") or ()) or not hasattr(self, "mitre"):
             return
 
         attck = mitre_generate_attck(results, self.mitre)

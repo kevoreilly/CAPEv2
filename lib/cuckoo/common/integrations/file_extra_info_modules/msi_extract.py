@@ -11,7 +11,7 @@ from lib.cuckoo.common.integrations.file_extra_info_modules import (
     time_tracker,
 )
 from lib.cuckoo.common.objects import File
-from lib.cuckoo.common.path_utils import path_delete, path_exists, path_is_file
+from lib.cuckoo.common.path_utils import path_delete, path_exists
 from lib.cuckoo.common.integrations.utils import run_tool
 
 log = logging.getLogger(__name__)
@@ -47,11 +47,7 @@ def extract_details(file: str, *, filetype: str, **kwargs) -> ExtractorReturnTyp
                 stderr=subprocess.PIPE,
             )
         if output:
-            extracted_files = [
-                extracted_file
-                for extracted_file in list(filter(None, output.split("\n")))
-                if path_is_file(os.path.join(tempdir, extracted_file))
-            ]
+            extracted_files = collect_extracted_filenames(tempdir)
         else:
             output = run_tool(
                 [sevenzip_binary, "e", f"-o{tempdir}", "-y", file],
@@ -62,8 +58,13 @@ def extract_details(file: str, *, filetype: str, **kwargs) -> ExtractorReturnTyp
             for root, _, filenames in os.walk(tempdir):
                 for filename in filenames:
                     path = os.path.join(root, filename)
+                    if os.path.islink(path):
+                        path_delete(path)
+                        continue
                     if any([x in File(path).get_type() for x in valid_msi_filetypes]):
-                        os.rename(path, os.path.join(root, filename.split(".")[-1].strip("'").strip("!")))
+                        new_name = filename.split(".")[-1].strip("'").strip("!")
+                        if new_name and new_name not in (".", "..") and new_name != filename:
+                            os.rename(path, os.path.join(root, new_name))
                     else:
                         path_delete(path)
             extracted_files = collect_extracted_filenames(tempdir)

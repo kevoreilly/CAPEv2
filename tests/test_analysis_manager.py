@@ -4,6 +4,7 @@ import os
 import pathlib
 import queue
 import threading
+import time
 from typing import Generator
 
 import pytest
@@ -19,7 +20,7 @@ from lib.cuckoo.core.analysis_manager import AnalysisManager, CuckooDeadMachine
 from lib.cuckoo.core.data.task import TASK_COMPLETED, TASK_FAILED_ANALYSIS, TASK_PENDING, TASK_RUNNING, Task
 from lib.cuckoo.core.data.guests import Guest
 from lib.cuckoo.core.data.machines import Machine
-from lib.cuckoo.core.database import _Database
+from lib.cuckoo.core.database import Database, _Database, init_database, reset_database_FOR_TESTING_ONLY, run_db_unit
 from lib.cuckoo.core.machinery_manager import DEAD_MACHINE_RETRY_DELAY, MachineryManager
 from lib.cuckoo.core.scheduler import Scheduler
 
@@ -1793,14 +1794,18 @@ class TestAnalysisManager:
         with db.session.begin():
             assert not db.view_machine("name0").locked
 
-    @pytest.mark.parametrize("before, after", [({"name0"}, set()), (set(), {"name0"})])
-    def test_task_waits_when_a_machine_comes_back_or_dies_during_the_search(self, machinery_manager, mocker, before, after):
+    @pytest.mark.parametrize("before, during", [("register", "add"), (None, "register")])
+    def test_task_waits_when_a_machine_comes_back_or_dies_during_the_search(self, machinery_manager, mocker, before, during):
+        change = {"register": machinery_manager.register_dead_machine, "add": machinery_manager.add_dead_machine_again}
+
         def search(task):
-            machinery_manager.dead_machines = after
+            change[during]("name0")
             raise CuckooUnserviceableTaskError
 
+        mocker.patch.object(MockMachinery, "stop")
         mocker.patch.object(machinery_manager.machinery, "find_machine_to_service_task", side_effect=search)
-        machinery_manager.dead_machines = before
+        if before:
+            change[before]("name0")
         assert machinery_manager.find_machine_to_service_task(mocker.Mock()) is None
 
     def test_dead_count_is_reset_by_a_good_analysis(self, db: _Database, task, machine, machinery_manager, mocker):
@@ -1841,6 +1846,31 @@ class TestAnalysisManager:
         assert not machinery_manager.dead_machines
         with db.session.begin():
             assert db.view_machine("name0") is None
+
+    def test_dead_machine_that_dies_again_at_once_is_retried(self, db: _Database, machinery_manager, mocker):
+        """Another analysis can take the machine as soon as it is unlocked, before the retry has returned."""
+        mocker.patch.object(MockMachinery, "stop")
+        timer = mocker.patch("lib.cuckoo.core.machinery_manager.threading.Timer")
+
+        def unit(db, fn, desc, **kwargs):
+            result = run_db_unit(db, fn, desc, **kwargs)
+            if desc.startswith("release"):
+                machinery_manager.register_dead_machine("name0")
+            return result
+
+        mocker.patch("lib.cuckoo.core.machinery_manager.run_db_unit", side_effect=unit)
+        machinery_manager.add_dead_machine_again("name0")
+        machinery_manager.schedule_dead_machine_retry("name0")
+        timer.assert_called_once()
+
+    def test_dead_machine_is_not_added_after_the_last_retry_if_a_cleanup_failed(
+        self, db: _Database, task, machine, machinery_manager, mocker, custom_conf_path, tmp_cuckoo_root
+    ):
+        self._set_cuckoo_options(custom_conf_path, dead_machine_retries=1)
+        # The machine died, but it could not be deleted, so no retry was scheduled.
+        machinery_manager.register_dead_machine(machine.name)
+        self._fail_to_start(db, task, machine, machinery_manager, mocker).assert_not_called()
+        assert not machinery_manager.dead_machines
 
     def test_dead_machine_load_skips_missing_config(self, db: _Database, machinery_manager, mocker):
         mocker.patch.object(machinery_manager.machinery, "load_machine", return_value=None)
@@ -1988,3 +2018,142 @@ class TestAnalysisManager:
 
 
 
+
+
+class TestDeadMachineThreads:
+    """Retries with real timers, which need a database that all threads share."""
+
+    @pytest.fixture
+    def db(self, tmp_path):
+        reset_database_FOR_TESTING_ONLY()
+        init_database(dsn=f"sqlite:///{tmp_path}/cuckoo.db", schema_check=False).strict_transactions = True
+        yield Database()
+        Database().engine.dispose()
+        reset_database_FOR_TESTING_ONLY()
+
+    @pytest.fixture
+    def sched(self, db, task, machine, machinery_manager, mocker, custom_conf_path, tmp_cuckoo_root):
+        """A scheduler with one pending task, which doesn't run any analysis."""
+        TestAnalysisManager._set_cuckoo_options(custom_conf_path, freespace=0, dead_machine_retries=2, dead_machine_retry_delay=0)
+        mocker.patch.object(AnalysisManager, "start")
+        sched = Scheduler()
+        sched.machinery_manager = machinery_manager
+        yield sched
+        machinery_manager.cancel_dead_machine_retries()
+
+    @staticmethod
+    def _die(machinery_manager: MachineryManager):
+        """Do what machine_running() does when a machine fails to start."""
+        machinery_manager.register_dead_machine("name0")
+        machinery_manager.machinery.delete_machine("name0")
+        machinery_manager.schedule_dead_machine_retry("name0")
+
+    @staticmethod
+    def _wait_for_retries(machinery_manager: MachineryManager):
+        def is_retry(thread):
+            return getattr(thread, "function", None) == machinery_manager.add_dead_machine_again
+
+        deadline = time.monotonic() + 30
+        while timers := list(filter(is_retry, threading.enumerate())):
+            assert time.monotonic() < deadline
+            timers[0].join(1)
+
+    @staticmethod
+    def _task_status(db: _Database, task: Task) -> str:
+        with db.session.begin():
+            return db.view_task(task.id).status
+
+    @pytest.mark.parametrize("failures", [1, 2])
+    def test_machine_that_cannot_be_stopped_is_not_used(self, db: _Database, task, machinery_manager, sched, mocker, failures):
+        unlock = mocker.spy(_Database, "unlock_machine")
+        errors = [CuckooMachineError("Timeout hit"), CuckooMachineError("Trying to stop an already stopped machine")]
+        stop = mocker.patch.object(MockMachinery, "stop", side_effect=errors[:1] * failures + errors[1:])
+        self._die(machinery_manager)
+        self._wait_for_retries(machinery_manager)
+        assert stop.call_count == 2
+        sched.do_main_loop_work(queue.Queue())
+        if failures == 1:
+            unlock.assert_called_once()
+            assert self._task_status(db, task) == TASK_RUNNING
+        else:
+            # That was the last retry.
+            unlock.assert_not_called()
+            assert self._task_status(db, task) == TASK_FAILED_ANALYSIS
+
+    def test_task_waits_when_a_machine_dies_and_comes_back_during_the_search(
+        self, db: _Database, task, machinery_manager, sched, mocker
+    ):
+        mocker.patch.object(MockMachinery, "stop")
+        find_machine = db.find_machine_to_service_task
+        searches = []
+
+        def search(task):
+            searches.append(task.id)
+            if len(searches) > 1:
+                return find_machine(task)
+            # This has to be done in another thread, as the scheduler is in a transaction.
+            dying = threading.Thread(target=machinery_manager.machinery.delete_machine, args=("name0",))
+            machinery_manager.register_dead_machine("name0")
+            dying.start()
+            dying.join()
+            try:
+                return find_machine(task)
+            finally:
+                machinery_manager.schedule_dead_machine_retry("name0")
+                self._wait_for_retries(machinery_manager)
+
+        mocker.patch.object(machinery_manager.machinery, "find_machine_to_service_task", side_effect=search)
+        sched.do_main_loop_work(queue.Queue())
+        assert self._task_status(db, task) == TASK_PENDING
+        sched.do_main_loop_work(queue.Queue())
+        assert self._task_status(db, task) == TASK_RUNNING
+
+    def test_returned_machine_is_counted_before_its_name_is_removed(self, machinery_manager, sched, mocker):
+        """The search for a machine takes no lock, so it can see the state between the two."""
+        removed, resume = threading.Event(), threading.Event()
+
+        class Names(set):
+            def discard(self, name):
+                super().discard(name)
+                removed.set()
+                assert resume.wait(30)
+
+        def search(task):
+            self._die(machinery_manager)
+            assert removed.wait(30)
+            raise CuckooUnserviceableTaskError
+
+        mocker.patch.object(MockMachinery, "stop")
+        mocker.patch.object(machinery_manager.machinery, "find_machine_to_service_task", side_effect=search)
+        machinery_manager.dead_machines = Names()
+        try:
+            assert machinery_manager.find_machine_to_service_task(mocker.Mock()) is None
+        finally:
+            resume.set()
+
+    @pytest.mark.parametrize("method", ["load_machine", "stop"])
+    def test_shutdown_waits_for_a_running_retry(self, db: _Database, machinery_manager, sched, mocker, method):
+        started, resume, events = threading.Event(), threading.Event(), []
+        load_machine = machinery_manager.machinery.load_machine
+
+        def slow(name):
+            started.set()
+            assert resume.wait(30)
+            if method == "load_machine":
+                load_machine(name)
+            events.append("retry")
+
+        mocker.patch.object(MockMachinery, "stop")
+        mocker.patch.object(machinery_manager.machinery, method, side_effect=slow)
+        mocker.patch.object(machinery_manager.machinery, "shutdown", side_effect=lambda: events.append("shutdown"))
+        self._die(machinery_manager)
+        assert started.wait(30)
+        shutdown = threading.Thread(target=sched.shutdown_machinery)
+        shutdown.start()
+        shutdown.join(0.5)
+        assert events == []
+        resume.set()
+        shutdown.join(30)
+        assert events == ["retry", "shutdown"]
+        with db.session.begin():
+            assert not db.view_machine("name0").locked

@@ -449,7 +449,7 @@ def test_multiworker_add_task_joins_after_kill_when_terminate_times_out(monkeypa
     rs.workers = {}
 
     task = types.SimpleNamespace(id=78, attributes={})
-    machine = types.SimpleNamespace(ip="192.168.56.12", resultserver_port=2045)
+    machine = types.SimpleNamespace(ip="192.168.56.12", resultserver_port="2045")
 
     with pytest.raises(CuckooOperationalError, match="failed to start for task #78"):
         rs._add_task_multiworker(task, machine)
@@ -458,21 +458,113 @@ def test_multiworker_add_task_joins_after_kill_when_terminate_times_out(monkeypa
     assert created[0].events == ["start", "terminate", ("join", 5), "kill", ("join", 5), "close"]
 
 
-def test_worker_set_task_returns_false_immediately_when_failed_event_set():
-    import threading
+def test_worker_set_task_returns_false_immediately_when_failed_flag_set():
     import time
 
-    w = object.__new__(rs_mod.ResultServerWorkerProcess)
-    w.ip = "192.168.56.11"
-    w.listen_ip = "127.0.0.1"
-    w.port = 2044
-    w._task_id = types.SimpleNamespace(value=0)
-    w._main_task_id = types.SimpleNamespace(value=0)
-    w._ready = threading.Event()
-    w._failed = threading.Event()
-    w._failed.set()
+    w = rs_mod.ResultServerWorkerProcess("127.0.0.1", 0, "127.0.0.1")
+    w._failed.value = 1
     w.is_alive = lambda: True
 
     t0 = time.monotonic()
     assert w.set_task(12) is False
     assert time.monotonic() - t0 < 1.0
+
+
+def test_ready_worker_must_still_dispatch_events(monkeypatch):
+    worker = rs_mod.ResultServerWorkerProcess("127.0.0.1", 0, "127.0.0.1")
+    monkeypatch.setattr(worker, "is_alive", lambda: True)
+    # A worker which previously ran but now stalls cannot reuse an old heartbeat.
+    worker._heartbeat.value = 42
+    clock = iter([0.0, 11.0])
+    monkeypatch.setattr(rs_mod.time, "monotonic", lambda: next(clock))
+    assert not worker.set_task(81)
+
+
+def test_multiworker_replaces_unresponsive_worker_once(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG, logger=rs_mod.log.name)
+    stale = MagicMock(pid=1)
+    stale.is_alive.side_effect = [True, True, False]
+    stale.set_task.return_value = False
+    replacement = MagicMock(pid=2)
+    replacement.set_task.return_value = True
+    factory = MagicMock(return_value=replacement)
+    monkeypatch.setattr(rs_mod, "ResultServerWorkerProcess", factory)
+    rs = object.__new__(rs_mod.ResultServer)
+    rs.ip = "127.0.0.1"
+    machine = types.SimpleNamespace(ip="192.168.56.12", resultserver_port="2045")
+    rs.workers = {machine.ip: stale}
+    task = types.SimpleNamespace(id=82, attributes={})
+
+    rs._add_task_multiworker(task, machine, main_task_id=80)
+
+    assert "Started worker for 192.168.56.12 on port 2045" in caplog.text
+    stale.terminate.assert_called_once()
+    stale.close.assert_called_once()
+    factory.assert_called_once()
+    replacement.start.assert_called_once()
+    replacement.set_task.assert_called_once_with(82, main_task_id=80)
+    assert rs.workers[machine.ip] is replacement
+
+
+def test_worker_heartbeat_from_real_event_loop():
+    worker = rs_mod.ResultServerWorkerProcess("127.0.0.1", 0, "127.0.0.1")
+    worker.start()
+    try:
+        assert worker.set_task(83)
+        worker.clear_task()
+        assert worker.set_task(84, main_task_id=83)
+        assert worker.get_task_id() == 84
+        assert worker.get_main_task_id() == 83
+    finally:
+        worker.terminate()
+        worker.join(timeout=5)
+        if worker.is_alive():
+            worker.kill()
+            worker.join(timeout=5)
+        worker.close()
+
+
+def test_stalled_reader_cannot_block_task_assignment_or_clear(monkeypatch):
+    import threading
+
+    worker = rs_mod.ResultServerWorkerProcess("127.0.0.1", 0, "127.0.0.1")
+    monkeypatch.setattr(worker, "is_alive", lambda: True)
+    results = []
+    worker._main_task_id.value = 84
+    worker._task_id.value = 83
+
+    def register():
+        results.append(worker.set_task(85, main_task_id=86))
+        results.append(worker.clear_task())
+
+    with worker._task_id.get_lock():
+        thread = threading.Thread(target=register, daemon=True)
+        thread.start()
+        thread.join(timeout=3)
+        assert not thread.is_alive()
+    assert results == [False, False]
+    assert (worker.get_task_id(), worker.get_main_task_id()) == (83, 84)
+
+
+def test_multiworker_reuse_logs_registration(caplog):
+    rs = object.__new__(rs_mod.ResultServer)
+    worker = MagicMock()
+    rs.workers = {"127.0.0.1": worker}
+    with caplog.at_level(logging.DEBUG, logger=rs_mod.log.name):
+        rs._add_task_multiworker(types.SimpleNamespace(id=86, attributes={}), types.SimpleNamespace(ip="127.0.0.1"))
+    assert "Task #86: Registered with worker for 127.0.0.1" in caplog.text
+
+
+def test_failed_cleanup_does_not_mask_analysis_error(caplog):
+    rs = object.__new__(rs_mod.ResultServer)
+    worker = MagicMock()
+    worker.clear_task.return_value = False
+    rs.workers = {"127.0.0.1": worker}
+    with pytest.raises(RuntimeError, match="original analysis error"):
+        try:
+            raise RuntimeError("original analysis error")
+        finally:
+            rs._del_task_multiworker(types.SimpleNamespace(id=87), types.SimpleNamespace(ip="127.0.0.1"))
+    assert "Could not stop ResultServer worker" in caplog.text
+    assert rs.workers["127.0.0.1"] is worker
+    worker.close.assert_not_called()

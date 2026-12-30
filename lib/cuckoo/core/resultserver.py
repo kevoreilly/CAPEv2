@@ -907,6 +907,8 @@ class SingleVMResultServerWorker(GeventResultServerWorker):
             log.warning("Worker for %s has no active task, rejecting connection from %s", self._vm_ip, addr[0])
             return
         main_task_id = (self._shared_main_task_id.value if self._shared_main_task_id is not None else 0) or None
+        if self._shared_task_id.value != task_id:
+            return
 
         self.task_id = task_id
         self.storagepath = os.path.join(CUCKOO_ROOT, "storage", "analyses", str(task_id))
@@ -988,12 +990,13 @@ class ResultServerWorkerProcess(_rs_spawn_ctx.Process):
         self.ip = ip
         self.port = port
         self.listen_ip = listen_ip
-        # Value/Event must come from the same spawn context as the Process so they
+        # Shared values must come from the same spawn context as the Process so they
         # are shared correctly across the spawn boundary (pickled into the child).
         self._task_id = _rs_spawn_ctx.Value("i", 0)
-        self._main_task_id = _rs_spawn_ctx.Value("i", 0)
-        self._ready = _rs_spawn_ctx.Event()
-        self._failed = _rs_spawn_ctx.Event()
+        self._main_task_id = _rs_spawn_ctx.Value("i", 0, lock=self._task_id.get_lock())
+        # Only the child writes this counter. Never wait on a lock held by a stalled child.
+        self._heartbeat = _rs_spawn_ctx.RawValue("I", 0)
+        self._failed = _rs_spawn_ctx.RawValue("b", 0)
 
     def run(self):
         """Entry point for the worker process. Sets up a standalone
@@ -1015,7 +1018,7 @@ class ResultServerWorkerProcess(_rs_spawn_ctx.Process):
         except OSError as e:
             with suppress(OSError):
                 sock.close()
-            self._failed.set()
+            self._failed.value = 1
             log.error("Worker for %s failed to bind on %s:%s: %s", self.ip, self.listen_ip, self.port, e)
             return
         try:
@@ -1023,7 +1026,7 @@ class ResultServerWorkerProcess(_rs_spawn_ctx.Process):
         except OSError as e:
             with suppress(OSError):
                 sock.close()
-            self._failed.set()
+            self._failed.value = 1
             log.error("Worker for %s failed to listen on %s:%s: %s", self.ip, self.listen_ip, self.port, e)
             return
 
@@ -1039,27 +1042,49 @@ class ResultServerWorkerProcess(_rs_spawn_ctx.Process):
         except Exception as e:
             with suppress(OSError):
                 sock.close()
-            self._failed.set()
+            self._failed.value = 1
             log.error("Worker for %s failed to initialize on %s:%s: %s", self.ip, self.listen_ip, self.port, e)
             return
 
-        self._ready.set()
         log.info("ResultServer worker for VM %s started on port %d (pid %d)", self.ip, self.port, os.getpid())
+        server.start()
+        gevent.spawn(self._pulse, server)
         server.serve_forever()
+
+    def _pulse(self, server):
+        """Publish progress from the same gevent hub that accepts uploads."""
+        while server.started:
+            self._heartbeat.value += 1
+            gevent.sleep(0.05)
+
+    def _write_ids(self, task_id, main_task_id):
+        # Publish both IDs under one lock. A stopped reader must not block
+        # assignment or cleanup indefinitely, or leave a half-updated pair.
+        lock = self._task_id.get_lock()
+        if not lock.acquire(timeout=0.5):
+            return False
+        try:
+            self._main_task_id.get_obj().value = main_task_id
+            self._task_id.get_obj().value = task_id
+            return True
+        finally:
+            lock.release()
 
     def set_task(self, task_id, main_task_id=None):
         """Register a task with this worker (called from parent process)."""
-        self._main_task_id.value = int(main_task_id) if main_task_id else 0
-        self._task_id.value = task_id
+        if not self._write_ids(task_id, int(main_task_id) if main_task_id else 0):
+            return False
+        previous = self._heartbeat.value
         deadline = time.monotonic() + 10.0
         ready = False
         while time.monotonic() < deadline:
-            if self._ready.wait(timeout=0.05):
+            if self._failed.value or not self.is_alive():
+                break
+            if self._heartbeat.value != previous:
                 ready = True
                 break
-            if self._failed.is_set() or not self.is_alive():
-                break
-        if not ready or self._failed.is_set() or not self.is_alive():
+            time.sleep(0.05)
+        if not ready or self._failed.value or not self.is_alive():
             log.error(
                 "ResultServer worker for %s on %s:%s failed to become ready for task #%s",
                 self.ip,
@@ -1072,8 +1097,7 @@ class ResultServerWorkerProcess(_rs_spawn_ctx.Process):
 
     def clear_task(self):
         """Clear the current task (called from parent process)."""
-        self._task_id.value = 0
-        self._main_task_id.value = 0
+        return self._write_ids(0, 0)
 
     def get_task_id(self):
         return self._task_id.value
@@ -1241,40 +1265,48 @@ class ResultServer(metaclass=Singleton):
             main_task_id = extract_main_task_id(task)
         worker = self.workers.get(machine.ip)
 
-        # Spawn a new worker if none exists or the previous one died
-        if worker is None or not worker.is_alive():
-            if worker is not None:
-                log.warning("Worker for %s (pid %d) died, spawning replacement", machine.ip, worker.pid)
-                worker.close()
-            worker = ResultServerWorkerProcess(
-                ip=machine.ip,
-                port=int(machine.resultserver_port),
-                listen_ip=self.ip,
-            )
-            worker.start()
-            self.workers[machine.ip] = worker
-            log.debug("Task #%d: Started worker for %s on port %d", task.id, machine.ip, machine.resultserver_port)
+        if worker is not None:
+            if worker.is_alive() and worker.set_task(task.id, main_task_id=main_task_id):
+                log.debug("Task #%d: Registered with worker for %s", task.id, machine.ip)
+                return
+            log.warning("Replacing unresponsive ResultServer worker for %s (pid %d)", machine.ip, worker.pid)
+            self._discard_worker(machine.ip, worker)
 
+        # One fresh attempt only, even when the replacement also fails.
+        worker = ResultServerWorkerProcess(ip=machine.ip, port=int(machine.resultserver_port), listen_ip=self.ip)
+        worker.start()
+        self.workers[machine.ip] = worker
+        log.debug("Task #%d: Started worker for %s on port %s", task.id, machine.ip, machine.resultserver_port)
         if not worker.set_task(task.id, main_task_id=main_task_id):
-            self.workers.pop(machine.ip, None)
-            if worker.is_alive():
-                worker.terminate()
-                worker.join(timeout=5)
-                if worker.is_alive():
-                    worker.kill()
-                    worker.join(timeout=5)
-            with suppress(Exception):
-                worker.close()
+            self._discard_worker(machine.ip, worker)
             raise CuckooOperationalError(
                 f"ResultServer worker for {machine.ip} on {self.ip}:{machine.resultserver_port} failed to start for task #{task.id}"
             )
         log.debug("Task #%d: Registered with worker for %s", task.id, machine.ip)
 
+    def _discard_worker(self, ip, worker):
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(timeout=5)
+            if worker.is_alive():
+                worker.kill()
+                worker.join(timeout=5)
+                if worker.is_alive():
+                    raise CuckooOperationalError(f"Could not stop ResultServer worker for {ip}")
+        self.workers.pop(ip, None)
+        worker.close()
+
     def _del_task_multiworker(self, task, machine):
         """Clear task from worker. Worker stays alive for reuse."""
         worker = self.workers.get(machine.ip)
         if worker and worker.is_alive():
-            worker.clear_task()
+            if not worker.clear_task():
+                try:
+                    self._discard_worker(machine.ip, worker)
+                except CuckooOperationalError:
+                    # Keep tracking the live process, preserving the original analysis outcome.
+                    log.exception("Task #%d: Failed to clean up ResultServer worker for %s", task.id, machine.ip)
+                return
             log.debug("Task #%d: Cleared from worker for %s", task.id, machine.ip)
         else:
             log.warning("Task #%d: No alive worker found for %s", task.id, machine.ip)

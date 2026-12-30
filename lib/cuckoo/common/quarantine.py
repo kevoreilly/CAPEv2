@@ -14,7 +14,7 @@ from typing import Optional, Tuple, Union
 from Cryptodome.Cipher import ARC4
 
 from lib.cuckoo.common.utils import store_temp_file
-from lib.cuckoo.common.path_utils import path_exists
+from lib.cuckoo.common.path_utils import path_exists, path_get_filename
 
 try:
     import olefile
@@ -23,6 +23,12 @@ try:
 except ImportError:
     HAVE_OLEFILE = False
     print("Missed olefile dependency: uv pip install olefile")
+
+
+def _safe_filename(raw_name: str, default: str) -> str:
+    """Extract a non-empty, non-traversal filename component from a quarantine header."""
+    name = path_get_filename(raw_name.split("\0", 1)[0])
+    return default if name in ("", ".", "..") else name
 
 
 def bytearray_xor(data: bytearray, key: int) -> bytearray:
@@ -134,8 +140,8 @@ def sep_unquarantine(f: str) -> Optional[bytes]:
         return None
 
     # Space exists in the header for up to 384 characters of the original ASCII filename
-    origname = str(bytes(data[4:388])).rstrip("\0")
-    origname = os.path.basename(origname)
+    origname = bytes(data[4:388]).split(b"\0", 1)[0].decode(errors="replace")
+    origname = _safe_filename(origname, "SEPDequarantineFile")
 
     data = bytearray_xor(data, 0x5A)
 
@@ -538,11 +544,10 @@ def kav_unquarantine(file: str) -> Optional[bytes]:
         for i in range(length):
             data[curoffset + 4 + i] ^= key[i % len(key)]
         idlen = struct.unpack("<I", data[curoffset + 4 : curoffset + 8])[0]
-        idname = str(data[curoffset + 8 : curoffset + 8 + idlen]).rstrip("\0")
+        idname = data[curoffset + 8 : curoffset + 8 + idlen].decode(errors="ignore").split("\0", 1)[0]
         if idname == "cNP_QB_FULLNAME":
-            origname = (
-                str(data[curoffset + 8 + idlen : curoffset + 4 + length]).encode("utf-16").decode(errors="ignore").rstrip("\0")
-            )
+            raw_name = data[curoffset + 8 + idlen : curoffset + 4 + length].decode("utf-16-le", errors="ignore")
+            origname = _safe_filename(raw_name, origname)
         curoffset += 4 + length
         if curoffset >= metaoffset + metalen:
             break
@@ -585,7 +590,7 @@ def trend_unquarantine(f: str) -> Optional[bytes]:
     for _ in range(numtags):
         code, tagdata = read_trend_tag(data, offset)
         if code == 2:  # original filename
-            origname = str(tagdata).encode("utf16").decode(errors="ignore").rstrip("\0")
+            origname = _safe_filename(tagdata.decode("utf-16-le", errors="ignore"), origname)
         elif code == 6:  # base key
             basekey = struct.unpack("<I", tagdata)[0]
         elif code == 7:  # encryption method: 1 == xor FF, 2 = CRC method
@@ -641,37 +646,35 @@ def mcafee_unquarantine(f: str) -> Optional[bytes]:
 
     qdata = Path(f).read_bytes()
 
-    oledata = olefile.OleFileIO(qdata)
-    olefiles = oledata.listdir()
-    quarfiles = []
-    for item in olefiles:
-        if "Details" in item:
-            details = bytearray_xor(bytearray(oledata.openstream("Details").read()), 0x6A)
-        else:
-            # Parse for quarantine files
-            quarfiles.extend(fileobj for fileobj in item if "File_" in fileobj)
-            decoded = {}
-            # Try and decode quarantine files (sometimes there are none)
-            for item in quarfiles:
-                with contextlib.suppress(Exception):
-                    decoded[item] = bytearray_xor(bytearray(oledata.openstream(item).read()), 0x6A)
-            # Try and get original file name from details
-            if list(decoded.keys()):
-                config = details.splitlines()
-                malname = ""
-                for item, value in decoded.items():
-                    parseit = False
-                    for check in config:
-                        if check.startswith("[") and item in check:
-                            parseit = True
-                        if check == "":
-                            parseit = False
-                        if parseit and check.startswith("OriginalName="):
-                            malname = str(check.rsplit("\\", 1)[-1])
-                    if not malname:
-                        malname = "McAfeeDequarantineFile"
-                    # currently we're only returning the first found file in the quarantine file
-                    return store_temp_file(value, malname)
+    with olefile.OleFileIO(qdata) as oledata:
+        # Details is an ini file with one [File_x] section for each quarantined file
+        if not oledata.exists("Details"):
+            return None
+        details = bytearray_xor(bytearray(oledata.openstream("Details").read()), 0x6A).decode(errors="replace")
+        if "[Details]" not in details:
+            return None
+
+        for stream in oledata.listdir():
+            if len(stream) != 1 or not stream[0].startswith("File_"):
+                continue
+
+            malname = ""
+            section = ""
+            for line in details.splitlines():
+                line = line.strip()
+                if line.startswith("["):
+                    section = line
+                elif section == f"[{stream[0]}]" and line.startswith("OriginalName="):
+                    malname = line.split("=", 1)[1]
+            try:
+                raw_value = oledata.openstream(stream).read()
+            except Exception:
+                continue
+            # currently we're only returning the first found file in the quarantine file
+            value = bytearray_xor(bytearray(raw_value), 0x6A)
+            return store_temp_file(value, _safe_filename(malname, "McAfeeDequarantineFile"))
+
+    return None
 
 
 def xorff_unquarantine(f: str) -> Optional[bytes]:

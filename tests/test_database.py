@@ -421,6 +421,13 @@ class TestDatabaseEngine:
                 detected_platform
             }
 
+    @pytest.mark.parametrize("runtime", ("nodejs", "bun", "deno"))
+    def test_identify_submission_package_js_runtimes(self, db: _Database, monkeypatch, runtime):
+        monkeypatch.setattr(tasking.SflockFile, "from_path", lambda _path: None)
+        monkeypatch.setattr(tasking, "sflock_identify", lambda _file, check_shellcode=True: runtime)
+
+        assert db.identify_submission_package(b"sample.js") == (runtime, runtime, False)
+
     def test_error_exists(self, db: _Database):
         err_msg = "A" * 1024
         with db.session.begin():

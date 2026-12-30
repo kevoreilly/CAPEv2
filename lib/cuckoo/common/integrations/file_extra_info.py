@@ -469,13 +469,26 @@ def _extracted_files_metadata(
         files - file names relative to 'folder'
     """
     metadata = []
+    real_folder = os.path.realpath(folder)
     filelog = os.path.join(os.path.dirname(destination_folder), "files.json")
     with open(filelog, "a") as f:
         for file in files:
             full_path = os.path.join(folder, file)
-            if not path_is_file(full_path):
+            if os.path.islink(full_path):
+                log.warning("_extracted_files_metadata: skipping symlink in extraction dir: %s", file)
+                continue
+            real_full = os.path.realpath(full_path)
+            try:
+                if os.path.commonpath([real_folder, real_full]) != real_folder or real_full == real_folder:
+                    log.warning("_extracted_files_metadata: skipping path outside extraction dir: %s", file)
+                    continue
+            except ValueError:
+                log.warning("_extracted_files_metadata: skipping invalid path outside extraction dir: %s", file)
+                continue
+            if not path_is_file(real_full):
                 # ToDo walk subfolders
                 continue
+            full_path = real_full
 
             size_mb = int(path_get_size(full_path) / (1024 * 1024))
             if size_mb > int(processing_conf.CAPE.max_file_size):

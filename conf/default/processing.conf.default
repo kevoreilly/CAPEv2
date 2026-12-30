@@ -83,6 +83,7 @@ yara = yes
 suricata = yes
 virustotal = no
 clamav = no
+threatintelligence = no
 
 # ... but this mechanism may still be switched on
 [procmemory]
@@ -216,10 +217,11 @@ cache_cape = no
 cache_procdump = no
 urlscrub = (^http:\/\/serw\.clicksor\.com\/redir\.php\?url=|&InjectedParam=.+$)
 
-# Since Suricata 8, socket mode is deprecated.
+# Runmode "socket" uses a persistent Suricata --unix-socket daemon (Suricata 7/8)
+# so rules are loaded once instead of spawning Suricata per PCAP; "cli" runs per task.
 [suricata]
 enabled = no
-runmode = cli
+runmode = socket
 # Which capture to analyze when decryptpcap produced additional outputs:
 # auto | original | mixed | decrypted
 pcapsrc = auto
@@ -246,8 +248,10 @@ zippass = infected
 bin = /usr/bin/suricata
 conf = /etc/suricata/suricata.yaml
 
-# Runmode "socket" Options. Deprecated since Suricata 8.
-socket_file = /tmp/suricata-command.socket
+# Runmode "socket" options
+socket_file = /run/suricata/suricata-command.socket
+socket_timeout = 120
+socket_poll_interval = 0.5
 
 # Community
 [cif]
@@ -310,7 +314,7 @@ hashmethod = ahash
 # Mac - brew install graphviz
 # Ubuntu - sudo apt-get install graphviz
 # Arch - sudo pacman -S graphviz+
-# sudo -u cape uv pip install networkx>=2.1 graphviz>=0.8.4 pydot>=1.2.4
+# sudo -u cape uv sync --locked --no-install-project --inexact --extra vba2graph
 enabled = yes
 on_demand = yes
 
@@ -339,7 +343,7 @@ model_path = /opt/cuckoo/data/mmbot/model
 
 # Community
 [xlsdeobf]
-# uv pip install git+https://github.com/DissectMalware/XLMMacroDeobfuscator.git
+# sudo -u cape uv sync --locked --no-install-project --inexact --extra deobf
 enabled = no
 on_demand = no
 
@@ -384,6 +388,22 @@ key =
 # Community
 [script_log_processing]
 enabled = yes
+
+# Report section js_log from the js_console auxiliary module.
+[js_log_processing]
+enabled = no
+# Events kept, earliest first, across all Node.js/Bun/Deno processes.
+max_entries = 5000
+# Bytes of events kept, so the section stays well within MongoDB's 16 MB document limit.
+max_size = 4194304
+# Once the caps are hit, also keep up to this many of the last events (within a quarter of
+# max_size, taken from it). 0 keeps only the earliest. Counts per event type are always kept.
+tail_entries = 500
+# Add the DNS lookups, HTTP(S) requests (without bodies) and TCP connections the scripts logged,
+# when not already there from the PCAP, to the network section, marked source js_log. HTTPS
+# requests made with fetch/https are otherwise only seen encrypted. The log is written in the
+# guest, so a sample can forge these entries.
+merge_network = no
 
 [html_scraper]
 enabled = no

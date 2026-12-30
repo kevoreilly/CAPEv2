@@ -760,16 +760,15 @@ EOL
 
 function install_suricata() {
     echo '[+] Installing Suricata'
-    # Suricata 8 has many breaking changes. We don't have time to make it compatible
-    # sudo add-apt-repository -y ppa:oisf/suricata-stable
-    sudo add-apt-repository -y ppa:oisf/suricata-7.0
+    # Suricata 8 supports --unix-socket pcap-file mode via CAPE's systemd drop-in
+    sudo add-apt-repository -y ppa:oisf/suricata-stable
     sudo apt-get -o Dpkg::Options::="--force-confold" -o Dpkg::Options::="--force-overwrite" install -y suricata
     touch /etc/suricata/threshold.config
 
     # Download etupdate to update Emerging Threats Open IDS rules:
     mkdir -p "/etc/suricata/rules"
-    if ! crontab -l | grep -q -F '15 * * * * /usr/bin/suricata-update'; then
-        crontab -l | { cat; echo "15 * * * * /usr/bin/suricata-update --suricata /usr/bin/suricata --suricata-conf /etc/suricata/suricata.yaml -o /etc/suricata/rules/ &>/dev/null"; } | crontab -
+    if ! crontab -l 2>/dev/null | grep -q -F '15 * * * * /usr/bin/suricata-update'; then
+        (crontab -l 2>/dev/null || true; echo "15 * * * * /usr/bin/suricata-update --suricata /usr/bin/suricata --suricata-conf /etc/suricata/suricata.yaml -o /etc/suricata/rules/ && /usr/bin/suricatasc -c reload-rules /run/suricata/suricata-command.socket &>/dev/null") | crontab -
     fi
     if [ -d /usr/share/suricata/rules/ ]; then
         # copy files if rules folder contains files
@@ -808,14 +807,39 @@ outputs.1.eve-log.enabled: yes
 file-store.enabled: yes
 EOF
 
-    sed -i '$a include:\n  - cape.yaml\n' /etc/suricata/suricata.yaml
+    chown root:suricata /etc/suricata/cape.yaml
+    chmod 0640 /etc/suricata/cape.yaml
+    if ! grep -q "cape.yaml" /etc/suricata/suricata.yaml; then
+        printf "\ninclude:\n  - cape.yaml\n" >> /etc/suricata/suricata.yaml
+    fi
     getent group pcap || groupadd --system pcap
     getent group suricata || groupadd --system suricata
     usermod -aG pcap suricata
     usermod -aG suricata "${USER}"
+    # Install a systemd drop-in so apt upgrades to /lib/systemd/system/suricata.service
+    # do not revert Suricata back to --af-packet mode.
+    mkdir -p /etc/systemd/system/suricata.service.d
+    cat > /etc/systemd/system/suricata.service.d/override.conf <<EOF
+[Service]
+Type=simple
+User=${USER}
+Group=suricata
+RuntimeDirectory=suricata
+RuntimeDirectoryMode=0750
+PIDFile=/run/suricata/suricata.pid
+ExecStartPre=
+ExecStart=
+ExecStart=/usr/bin/suricata --unix-socket=/run/suricata/suricata-command.socket -c /etc/suricata/suricata.yaml --pidfile /run/suricata/suricata.pid
+ExecReload=
+ExecReload=/usr/bin/suricatasc -c reload-rules /run/suricata/suricata-command.socket
+ExecStop=
+ExecStop=/usr/bin/suricatasc -c shutdown /run/suricata/suricata-command.socket
+EOF
     # sudo chmod -R g+w /var/log/suricata/
     # sudo chmod -R g+w /var/run/suricata/
     # sudo chmod -R g+w /etc/suricata
+    systemctl daemon-reload
+    systemctl enable --now suricata
     systemctl restart suricata
 
     # How to verify config options
@@ -1424,22 +1448,83 @@ ${USER} ALL=(ALL) NOPASSWD: /usr/bin/chmod o+x ${CAPE_ROOT}
 ${USER} ALL=(ALL) NOPASSWD: /usr/bin/chmod o+x ${CAPE_ROOT}/web
 ${USER} ALL=(ALL) NOPASSWD: /usr/bin/chmod -R o+rX ${CAPE_ROOT}/web/static_collected/
 EOF
+    chmod 0440 /etc/sudoers.d/cape
 fi
-if [ ! -f /etc/sudoers.d/ip_netns ]; then
-    cat >> /etc/sudoers.d/ip_netns << EOF
-${USER} ALL=NOPASSWD: /usr/sbin/ip netns exec * /usr/bin/sudo -u cape *
+install_mitmdump_netns_helper
+}
+
+function install_mitmdump_netns_helper() {
+    local sudoers_dir="${SUDOERS_DIR:-/etc/sudoers.d}"
+    local sbin_dir="${SBIN_DIR:-/usr/local/sbin}"
+    local mitmproxy_dir="${MITMPROXY_DIR:-/opt/mitmproxy}"
+    local helper_path="${sbin_dir}/cape-mitmdump-netns"
+    local wrapper_path="${mitmproxy_dir}/mitmdump_wrapper.sh"
+    local sudoers_file="${sudoers_dir}/ip_netns"
+
+    mkdir -p "$sbin_dir" "$sudoers_dir"
+    {
+        echo '#!/bin/bash'
+        echo 'set -euo pipefail'
+        printf 'readonly CAPE_USER=%q\n' "${USER}"
+        printf 'readonly WRAPPER=%q\n' "${wrapper_path}"
+        cat << 'EOF'
+
+if [ "$#" -ne 4 ]; then
+    echo "Usage: $0 <netns> <port> <mitmdump_bin> <hardump_path>" >&2
+    exit 2
+fi
+
+netns="$1"
+port="$2"
+mitmdump_bin="$3"
+hardump_path="$4"
+
+if [[ ! "$netns" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+    echo "Invalid network namespace: $netns" >&2
+    exit 2
+fi
+if [[ ! "$port" =~ ^[1-9][0-9]*$ ]] || [ "$port" -gt 65535 ]; then
+    echo "Invalid port: $port" >&2
+    exit 2
+fi
+if [[ "$mitmdump_bin" != /* ]] || [[ "$hardump_path" != /* ]]; then
+    echo "mitmdump_bin and hardump_path must be absolute paths" >&2
+    exit 2
+fi
+
+exec /usr/sbin/ip netns exec "$netns" \
+    /usr/sbin/runuser -u "$CAPE_USER" -- \
+    "$WRAPPER" "$mitmdump_bin" -q --listen-host 0.0.0.0 -p "$port" --set "hardump=${hardump_path}"
 EOF
-fi
-if [ ! -f /opt/mitmproxy/mitmdump_wrapper.sh ]; then
-    mkdir -p /opt/mitmproxy/
-    cat >> /opt/mitmproxy/mitmdump_wrapper.sh << EOF
+    } > "${helper_path}.tmp"
+    if [ "$(id -u)" -eq 0 ]; then
+        chown root:root "${helper_path}.tmp"
+    fi
+    chmod 0755 "${helper_path}.tmp"
+    mv -f "${helper_path}.tmp" "$helper_path"
+
+    # Replace the legacy wildcard rule (rejected by sudo-rs on Ubuntu 26.04) or install fresh.
+    if [ ! -f "$sudoers_file" ] || grep -qF '/usr/sbin/ip netns exec *' "$sudoers_file"; then
+        cat > "${sudoers_file}.tmp" << EOF
+${USER} ALL=(root) NOPASSWD: ${helper_path}
+EOF
+        if [ "$(id -u)" -eq 0 ]; then
+            chown root:root "${sudoers_file}.tmp"
+        fi
+        chmod 0440 "${sudoers_file}.tmp"
+        mv -f "${sudoers_file}.tmp" "$sudoers_file"
+    fi
+
+    if [ ! -f "$wrapper_path" ]; then
+        mkdir -p "$mitmproxy_dir"
+        cat > "$wrapper_path" << 'EOF'
 #!/bin/bash
 echo $$ > mitmdump.pid
 # exec full args
-exec $@
+exec "$@"
 EOF
-    chmod +x /opt/mitmproxy/mitmdump_wrapper.sh
-fi
+        chmod +x "$wrapper_path"
+    fi
 }
 
 function install_systemd() {
@@ -1448,7 +1533,24 @@ function install_systemd() {
     cp $CAPE_ROOT/systemd/cape-processor.service /lib/systemd/system/cape-processor.service
     cp $CAPE_ROOT/systemd/cape-web.service /lib/systemd/system/cape-web.service
     cp $CAPE_ROOT/systemd/cape-rooter.service /lib/systemd/system/cape-rooter.service
-    cp $CAPE_ROOT/systemd/suricata.service /lib/systemd/system/suricata.service
+    # Use a drop-in override so apt upgrades to suricata do not clobber --unix-socket mode
+    mkdir -p /etc/systemd/system/suricata.service.d
+    cat > /etc/systemd/system/suricata.service.d/override.conf <<EOF
+[Service]
+Type=simple
+User=${USER}
+Group=suricata
+RuntimeDirectory=suricata
+RuntimeDirectoryMode=0750
+PIDFile=/run/suricata/suricata.pid
+ExecStartPre=
+ExecStart=
+ExecStart=/usr/bin/suricata --unix-socket=/run/suricata/suricata-command.socket -c /etc/suricata/suricata.yaml --pidfile /run/suricata/suricata.pid
+ExecReload=
+ExecReload=/usr/bin/suricatasc -c reload-rules /run/suricata/suricata-command.socket
+ExecStop=
+ExecStop=/usr/bin/suricatasc -c shutdown /run/suricata/suricata-command.socket
+EOF
 
     mkdir -p /etc/systemd/network
     cp $CAPE_ROOT/systemd/00-ignore-vnet.network /etc/systemd/network/00-ignore-vnet.network
@@ -1496,6 +1598,7 @@ Cmnd_Alias CAPE_FSTAB_SVC = /usr/bin/systemctl stop cape-fstab, /usr/bin/systemc
 
 %cape ALL=CAPE_FSTAB_SVC
 EOF
+        chmod 0440 /etc/sudoers.d/cape
     fi
 }
 
@@ -1864,7 +1967,6 @@ function migrate_to_uv() {
     local extra_args=""
     local had_volatility3=0
     local had_libvirt=0
-    local had_batch_deobfuscator=0
     local poetry_bin=""
     if [ -x /etc/poetry/bin/poetry ]; then
         poetry_bin="/etc/poetry/bin/poetry"
@@ -1882,10 +1984,17 @@ function migrate_to_uv() {
         grep -qi '^azure-storage-blob==' "$freeze_file" && extra_args="$extra_args --extra azure" || true
         grep -qi '^plyara==' "$freeze_file" && extra_args="$extra_args --extra yara" || true
         grep -qi '^fastmcp==' "$freeze_file" && extra_args="$extra_args --extra mcp" || true
+        grep -qi '^ImageHash==' "$freeze_file" && extra_args="$extra_args --extra dedup" || true
+        grep -qi '^pyclamd==' "$freeze_file" && extra_args="$extra_args --extra clamav" || true
+        grep -qi '^graphviz==' "$freeze_file" && extra_args="$extra_args --extra vba2graph" || true
+        grep -qiE '^(deepdiff|scp)==' "$freeze_file" && extra_args="$extra_args --extra admin" || true
+        grep -qiE '^pyattck([= @]|$)' "$freeze_file" && extra_args="$extra_args --extra mitre" || true
+        grep -qiE '^socks5man([= @]|$)' "$freeze_file" && extra_args="$extra_args --extra socks5" || true
+        grep -qiE '^(XLMMacroDeobfuscator|batch[-_]deobfuscator)([= @]|$)' "$freeze_file" && extra_args="$extra_args --extra deobf" || true
+        grep -qiE '^pdfminer([._]six)?==' "$freeze_file" && extra_args="$extra_args --extra pdf" || true
         grep -qi '^fastapi==' "$freeze_file" && extra_args="$extra_args --group dist" || true
         grep -qiE '^volatility3([= @]|$)' "$freeze_file" && had_volatility3=1 || true
         grep -qi '^libvirt-python==' "$freeze_file" && had_libvirt=1 || true
-        grep -qiE '^batch[-_]deobfuscator([= @]|$)' "$freeze_file" && had_batch_deobfuscator=1 || true
     fi
 
     install_uv_and_python || {
@@ -1914,13 +2023,6 @@ function migrate_to_uv() {
             echo "[!] Failed to install libvirt-python into ${CAPE_ROOT}/.venv."
             echo "    Ensure libvirt-dev and pkg-config are installed, then re-run: sudo bash ${CAPE_ROOT}/installer/cape2.sh libvirt"
         fi
-    fi
-
-    if [ "$had_batch_deobfuscator" -eq 1 ]; then
-        echo "[+] Reinstalling batch_deobfuscator into ${CAPE_ROOT}/.venv"
-        sudo -Hu "${USER}" env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_DIR" \
-            "$PYTHON_MGR" "$PYTHON_MGR_PIP" install --python "$CAPE_ROOT/.venv/bin/python" -U git+https://github.com/DissectMalware/batch_deobfuscator \
-            || echo "[!] Failed to reinstall batch_deobfuscator"
     fi
 
     if [ "$had_volatility3" -eq 1 ]; then

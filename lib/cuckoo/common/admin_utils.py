@@ -22,7 +22,7 @@ try:
     HAVE_DEEPDIFF = True
 except ImportError:
     HAVE_DEEPDIFF = False
-    print("uv pip install mmh3 deepdiff")
+    print("uv sync --locked --no-install-project --inexact --extra admin")
 
 try:
     from paramiko import AutoAddPolicy, ProxyCommand, SSHClient, SSHConfig
@@ -40,7 +40,7 @@ try:
 
     HAVE_PARAMIKO = True
 except ImportError:
-    print("uv pip install -U paramiko scp")
+    print("uv sync --locked --no-install-project --inexact --extra admin")
     HAVE_PARAMIKO = False
 
 

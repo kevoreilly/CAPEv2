@@ -36,10 +36,28 @@ The following is a list of the existing packages in alphabetical order:
             * ``function``: specify the function to be executed. If none is specified, CAPE will try to run the entry at ordinal 1.
             * ``password``: specify the password of the archive. If none is specified, CAPE will try to extract the archive without password or use the password "*infected*".
 
+    * ``bun``: used to run and analyze **JavaScript and TypeScript files** (``.js``, ``.mjs``, ``.cjs``, ``.ts``, ``.mts``, ``.cts``) via ``bun.exe``.
+
+        *NB*: Uses an installed Bun, or a portable one from ``bun-windows-x64.zip`` stored as ``analyzer/windows/extras/bun.zip``.
+        See ``nodejs`` for the ``js_console`` auxiliary module.
+
+        **Options**:
+            * ``arguments``: specify arguments to pass to the script.
+            * ``runtime_args``: specify flags for ``bun.exe``, placed before the script.
+
     * ``chm``: used to run and analyze **Microsoft Compiled HTML Help files** via ``hh.exe``.
     * ``chrome``: used to open **the given URL** via ``chrome.exe``.
     * ``chromium``: used to open **the given URL** via the Chromium version of ``chrome.exe``.
     * ``cpl``: used to run and analyze **Control Panel Applets** via ``control.exe``.
+    * ``deno``: used to run and analyze **JavaScript and TypeScript files** (``.js``, ``.mjs``, ``.cjs``, ``.ts``, ``.mts``, ``.cts``) via ``deno.exe run``.
+
+        *NB*: Uses an installed Deno, or a portable one from ``deno-x86_64-pc-windows-msvc.zip`` stored as ``analyzer/windows/extras/deno.zip``.
+        The ``js_console`` interceptor (see ``nodejs``) is loaded with ``--preload``, which needs Deno 2.4 or later.
+
+        **Options**:
+            * ``arguments``: specify arguments to pass to the script.
+            * ``runtime_args``: specify flags for ``deno run``, placed before the script. Default: ``-A`` (all permissions, so the sample isn't stopped at a permission prompt). The ``js_console`` interceptor only logs a Deno process that has read, write and env permission, so keep ``-A`` (or those three) in custom flags.
+
     * ``dll``: used to run and analyze **Dynamically Linked Libraries** via ``rundll32.exe``.
 
         **Options**:
@@ -101,6 +119,36 @@ The following is a list of the existing packages in alphabetical order:
     * ``msbuild``: used to run and analyze **Microsoft Build Engine files** via ``msbuild.exe``.
     * ``msg``: used to run and analyze **Outlook Message Item files** via ``outlook.exe``.
     * ``msi``: used to run and analyze **Windows Installer Package files** via ``msiexec.exe``.
+    * ``nodejs``: used to run and analyze **JavaScript files** (``.js``, ``.mjs``, ``.cjs``) via ``node.exe``.
+
+        *NB*: Uses an installed Node.js, or a portable one from a Windows zip of Node.js stored as ``analyzer/windows/extras/nodejs.zip``.
+        See :doc:`../installation/guest/requirements` for preparing the guest (runtimes and the npm packages samples expect).
+
+        With ``js_console = yes`` in ``auxiliary.conf`` and ``[js_log_processing]`` enabled in ``processing.conf``, every Node.js,
+        Bun and Deno process in the analysis loads an interceptor that logs HTTP requests and responses (``http``, ``https``,
+        ``fetch``, ``axios``, ``request``), DNS lookups, TCP and TLS connections and payloads (including ``Bun.connect`` and
+        ``Deno.connect``), WebSocket and ``socket.io`` traffic, child processes (``child_process``, ``Bun.spawn``,
+        ``Deno.Command``, ``Deno.run``), file writes and console output. Worker threads (Deno: not ones given a relative path) and
+        ``deno run``/``deno eval`` children started by a script are covered as well (a Deno child only if it has all
+        permissions, e.g. ``-A``; a restricted one is left alone so it isn't stopped at a permission prompt). The report shows them in the JS Log panel of the overview, the
+        ``js_*`` signatures of the community repository (``modules/signatures/windows/js_log.py``) read them, and large or binary
+        payloads are saved as dropped files. Past the ``max_entries``/``max_size`` caps in ``[js_log_processing]``, the
+        report keeps the first events, the last ``tail_entries`` and a count per event type. With ``merge_network = yes``
+        there, the DNS lookups, HTTP(S) requests and TCP connections the scripts made are added to the network section
+        (marked ``js``) when the PCAP doesn't already have them. ``/apiv2/tasks/get/jslog/<task_id>/`` returns the section,
+        once ``[taskjslog]`` is enabled in ``api.conf``. The interceptor removes ``NODE_OPTIONS`` and ``BUN_OPTIONS`` from the script's
+        environment and adds them back for every child process it sees started. Task options for the ``js_console`` module:
+
+            * ``js_timer_max_ms``: cut ``setTimeout``/``setInterval`` delays longer than this many milliseconds, to get past sleeps. ``0`` leaves timers alone. Default: ``1000``.
+            * ``js_eval_hook``: *[yes/no]* log the code passed to ``eval()`` and save the full source of code built at run time as dropped files: ``new Function``, ``vm`` run and compile calls, CommonJS modules with no file on disk, ``import()`` of ``data:`` URLs (Node.js only) and worker code. This makes every ``eval()`` indirect, so evaluated code can't see local variables. ``AsyncFunction`` and ``GeneratorFunction`` constructors and ``import()`` of ``data:`` URLs under Bun and Deno aren't covered. Default: ``no``.
+            * ``js_tcp_capture``: *[yes/no]* log TCP and TLS payloads. Default: ``yes``.
+            * ``js_body_max_chars``: longest body or console message kept in one event. Default: ``4096``.
+            * ``js_log_max_mb``: log size per process, in MB. Default: ``16``.
+            * ``js_buffer_max_mb``: TCP payload and captured script bytes saved per process, in MB. Default: ``64``.
+
+        **Options**:
+            * ``arguments``: specify arguments to pass to the script.
+
     * ``nsis``: used to run and analyze **Nullsoft Scriptable Install System files** via ``cmd.exe``.
     * ``ollydbg``: used to run and analyze **generic samples** via ``ollydbg.exe``.
 

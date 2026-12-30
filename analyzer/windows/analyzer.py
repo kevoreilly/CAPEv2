@@ -25,7 +25,7 @@ from shutil import copy
 from threading import Lock, Thread
 from typing import Union
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from lib.api.process import Process
 from lib.common.abstracts import Auxiliary, Package
@@ -636,6 +636,7 @@ class Analyzer:
                 source_path = os.path.join(source_dir, source_name)
             else:
                 source_path = os.path.join(source_dir, default_name)
+            log.info("Analyzer: %s sha256 %s (staged as %s)", os.path.basename(source_path), hash_file(hashlib.sha256, source_path), dest_name)
             copy(source_path, dest_name)
 
         si = subprocess.STARTUPINFO()
@@ -772,7 +773,7 @@ class Analyzer:
             # let it go, not every package is configurable
             log.debug("package %s does not support configure, ignoring", self.package_name)
         except Exception as e:
-            raise CuckooPackageError("error configuring package %s: %s", self.package_name, e) from e
+            raise CuckooPackageError(f"error configuring package {self.package_name}: {e}") from e
 
         # Do any package configuration stored in "data/packages/<self.package_name>"
         try:
@@ -784,7 +785,7 @@ class Analyzer:
             # let it go but emit a warning; assume a dependency is missing
             log.warning("configuration error for package %s: %s", self.package_name, ie)
         except Exception as e:
-            raise CuckooPackageError("error configuring package %s: %s", self.package_name, e) from e
+            raise CuckooPackageError(f"error configuring package {self.package_name}: {e}") from e
 
         if self.options.get("manual", False):
             self.pid_check = True
@@ -1786,6 +1787,14 @@ class CommandPipeHandler:
         return response
 
 
+def post_status(data, config):
+    """Report the analysis status to the agent, with the task token the host put in analysis.conf."""
+    token = getattr(config, "token", None)
+    headers = {"X-CAPE-Auth-Token": token} if token else {}
+    with urlopen(Request("http://127.0.0.1:8000/status", urlencode(data).encode(), headers=headers)) as response:
+        response.read()
+
+
 if __name__ == "__main__":
     success = False
     error = ""
@@ -1811,8 +1820,7 @@ if __name__ == "__main__":
         data["status"] = "exception"
         data["description"] = str(e)
         try:
-            with urlopen("http://127.0.0.1:8000/status", urlencode(data).encode()) as response:
-                response.read()
+            post_status(data, getattr(analyzer, "config", None))
         except Exception as err:
             print(err)
         sys.exit()
@@ -1852,7 +1860,6 @@ if __name__ == "__main__":
             else:
                 data["description"] = complete_excp
         try:
-            with urlopen("http://127.0.0.1:8000/status", urlencode(data).encode()) as response:
-                response.read()
+            post_status(data, getattr(analyzer, "config", None))
         except Exception as e:
             print(e)

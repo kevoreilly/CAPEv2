@@ -1,0 +1,42 @@
+{% load analysis_tags %}
+    <div id="info-js-log" class="collapse mb-3">
+        <div class="card card-body bg-dark text-white border-secondary">
+            <h6 class="card-title text-white-50">JS Log</h6>
+            <div class="mb-2 small">
+                {% for proc in analysis.js_log.processes %}
+                <div>
+                    {% if proc.log %}<a href="{% url 'file' 'js_log' analysis.info.id proc.log %}" class="text-info" title="Download this process's full log"><i class="fas fa-download me-1"></i>pid {{proc.pid}}</a>{% else %}pid {{proc.pid}}{% endif %}
+                    <span class="text-white-50">{{proc.runtime}} {{proc.runtime_version}}{% if proc.ppid %}, parent {{proc.ppid}}{% endif %}{% if proc.timers_shortened %}, timers shortened{% endif %}{% if proc.eval_hook %}, eval hooked{% endif %}</span>
+                    <span class="text-break">{{proc.argv|join:" "}}</span>
+                </div>
+                {% endfor %}
+            </div>
+            {% if analysis.js_log.buffers %}
+            <div class="mb-2 small">
+                <span class="text-white-50">TCP payloads:</span>
+                {% for buf in analysis.js_log.buffers %}
+                <a href="{% url 'file' 'dropped' analysis.info.id buf.sha256 %}" class="badge bg-secondary text-decoration-none me-1" title="{{buf.stream}}">{{buf.sha256|slice:":12"}} ({{buf.bytes}} B)</a>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% if analysis.js_log.event_counts %}
+            <div class="mb-2 small">
+                {% for c in analysis.js_log.event_counts %}<span class="badge bg-secondary me-1">{{c.event}}: {{c.count}}</span>{% endfor %}
+            </div>
+            {% endif %}
+            <div class="text-white-50 small mb-1">
+                {% with shown=analysis.js_log.events|slice:":500"|length %}
+                Showing {{shown}} of {{analysis.js_log.total_events}} events{% if analysis.js_log.truncated %} (the report keeps the first {{analysis.js_log.events|length}} and the last {{analysis.js_log.last_events|length}}; download the logs for the rest){% endif %}.
+                {% endwith %}
+            </div>
+            <pre class="mb-0 small" style="max-height: 600px; overflow-y: auto;">{% for event in analysis.js_log.events|slice:":500" %}{{event|format_js_event}}{% if not forloop.last %}
+
+{% endif %}{% endfor %}</pre>
+            {% if analysis.js_log.last_events %}
+            <div class="text-white-50 small mt-2 mb-1">Last events{% if analysis.js_log.last_events|length > 500 %} (showing the final 500){% endif %}:</div>
+            <pre class="mb-0 small" style="max-height: 600px; overflow-y: auto;">{% for event in analysis.js_log.last_events|slice:"-500:" %}{{event|format_js_event}}{% if not forloop.last %}
+
+{% endif %}{% endfor %}</pre>
+            {% endif %}
+        </div>
+    </div>

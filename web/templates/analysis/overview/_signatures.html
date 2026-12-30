@@ -28,8 +28,8 @@
                     <a href="#signature_collapse_{{signature.name}}" class="list-group-item list-group-item-action py-1 text-dark
                         {% if signature.severity >= 3 %}list-group-item-danger{% elif signature.severity == 2 %}list-group-item-warning{% elif signature.severity == 1 %}list-group-item-success{% else %}list-group-item-info{% endif %}"
                         data-bs-toggle="collapse" aria-expanded="false" aria-controls="signature_collapse_{{signature.name}}">
-                                        <div class="d-flex w-50 justify-content-between">
-                                            <div class="mb-1 text-dark">
+                                        <div class="d-flex w-100">
+                                            <div class="mb-1 text-dark w-100">
                                                 {% if signature.severity <= 1 %}
                                                     <i class="fas fa-info-circle me-2 text-dark"></i>
                                                 {% elif signature.severity == 2 %}
@@ -39,7 +39,6 @@
                                                 {% endif %}
                                                 {{signature.description}}
                                             </div>
-                                            <small class="text-dark"><i class="fas fa-chevron-down float-end text-white-50 ms-1"></i></small>
                                         </div>
                                     </a>
                                     <div class="collapse" id="signature_collapse_{{signature.name}}">
@@ -94,22 +93,33 @@
                                                 {% with data_id="signature-calls-data_"|add:signature.name %}
                                                     {{ signature.calls | json_script:data_id }}
                                                     <script type="text/javascript">
-                                                        $(document).ready(function(){
-                                                            $("#signature_collapse_{{signature.name}}").one("show.bs.collapse", function() {
-                                                                $.ajax(
-                                                                    "{% url "signature-calls" task_id=analysis.info.id %}",
-                                                                    {
-                                                                        contentType: "application/json",
-                                                                        data: document.getElementById("{{data_id}}").textContent,
-                                                                        dataType: "html",
-                                                                        method: "POST",
-                                                                        success: function(responseText) {
-                                                                            $("#signature-calls_{{signature.name}}").html(responseText);
+                                                        (function() {
+                                                            var collapseEl = document.getElementById("signature_collapse_{{signature.name}}");
+                                                            if (!collapseEl) return;
+                                                            collapseEl.addEventListener("show.bs.collapse", function() {
+                                                                fetch("{% url "signature-calls" task_id=analysis.info.id %}", {
+                                                                    method: "POST",
+                                                                    headers: {
+                                                                        "Content-Type": "application/json",
+                                                                        "X-Requested-With": "XMLHttpRequest"
+                                                                    },
+                                                                    body: document.getElementById("{{data_id}}").textContent
+                                                                })
+                                                                    .then(function(response) {
+                                                                        if (!response.ok) {
+                                                                            throw new Error("HTTP " + response.status);
                                                                         }
-                                                                    }
-                                                                );
-                                                            });
-                                                        });
+                                                                        return response.text();
+                                                                    })
+                                                                    .then(function(responseText) {
+                                                                        var target = document.getElementById("signature-calls_{{signature.name}}");
+                                                                        if (target) {
+                                                                            target.innerHTML = responseText;
+                                                                        }
+                                                                    })
+                                                                    .catch(function() {});
+                                                            }, { once: true });
+                                                        })();
                                                     </script>
                                                 {% endwith %}
                                             {% endif %}

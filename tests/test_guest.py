@@ -1,6 +1,7 @@
 """Exercise retries at the guest HTTP transport boundary."""
 
 from collections import Counter
+import datetime
 from email import message_from_bytes
 from email.policy import default as email_policy
 import errno
@@ -9,6 +10,7 @@ import logging
 import socket
 from threading import Event, Lock, Thread
 import time
+from unittest import mock
 
 import pytest
 import requests
@@ -389,3 +391,157 @@ def test_raise_guest_http_error_detects_connection_refused_without_locale_string
 
     assert exc_info.value.__cause__ is wrapped
     assert "agent.py (>= 0.10)" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("tz_name", "clock_value", "expected"),
+    [
+        ("utc", datetime.datetime(2026, 12, 11, 14, 30, 0), "20261211T14:30:00"),
+        ("Europe/Paris", datetime.datetime(2026, 12, 11, 15, 30, 0), "20261211T14:30:00"),
+        ("Europe/Paris", datetime.datetime(2026, 7, 11, 16, 30, 0), "20260711T14:30:00"),
+        (
+            "Europe/Paris",
+            datetime.datetime(2026, 12, 11, 9, 30, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))),
+            "20261211T14:30:00",
+        ),
+    ],
+)
+def test_add_config_normalizes_clock_to_utc(monkeypatch, tz_name, clock_value, expected):
+    from lib.cuckoo.core.data import db_common
+
+    monkeypatch.setattr(db_common, "tz_name", tz_name)
+    gm = GuestManager("vm0", "127.0.0.1", "windows", 42, None)
+    gm.analyzer_path = "C:\\analyzer"
+
+    captured = {}
+
+    def fake_post(method, files=None, data=None, **_kwargs):
+        captured["method"] = method
+        captured["file"] = files["file"]
+        captured["data"] = data
+
+    monkeypatch.setattr(gm, "post", fake_post)
+    gm.add_config({"clock": clock_value, "timeout": 120})
+
+    assert captured["method"] == "/store"
+    assert f"clock = {expected}" in captured["file"].splitlines()
+    assert "timeout = 120" in captured["file"].splitlines()
+
+
+def test_guest_manager_e2e_with_external_agent(monkeypatch, tmp_path):
+    """Run full GuestManager start_analysis -> wait_for_completion against an external agent binary."""
+    import json
+    import os
+    import socket
+    import subprocess
+    import sys
+    import time
+    from io import BytesIO
+    from zipfile import ZIP_STORED, ZipFile
+
+    agent_bin = os.environ.get("CAPE_AGENT_BIN")
+    if not agent_bin:
+        pytest.skip("CAPE_AGENT_BIN not set")
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    proc = subprocess.Popen([agent_bin, "-python", sys.executable, "127.0.0.1", str(port)])
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError(f"agent exited with {proc.returncode}")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise TimeoutError("agent did not start in time")
+
+        marker_path = tmp_path / "analyzer_result.json"
+        # Minimal analyzer verifying analysis.conf, subdir_upload, direct-child PPID,
+        # and loopback POST /status post-pinning.
+        stub_analyzer = (
+            "import json, os, pathlib\n"
+            "from urllib.parse import urlencode\n"
+            "from urllib.request import urlopen\n"
+            "conf = pathlib.Path('analysis.conf').read_text(encoding='utf-8')\n"
+            f"pathlib.Path({str(marker_path)!r}).write_text(json.dumps({{'ppid': os.getppid(), 'conf': conf}}), encoding='utf-8')\n"
+            f"with urlopen('http://127.0.0.1:{port}/status', urlencode({{'status': 'complete', 'description': 'ok'}}).encode()) as r:\n"
+            "    r.read()\n"
+        )
+        zip_buf = BytesIO()
+        with ZipFile(zip_buf, "w", ZIP_STORED) as zf:
+            zf.writestr("/analyzer.py", stub_analyzer)
+
+        sample_file = tmp_path / "sample.bin"
+        sample_file.write_bytes(b"MZ" + b"\x00" * 2048)
+
+        guest_root = tmp_path / "guest_root"
+        guest_temp = tmp_path / "guest_temp"
+        guest_root.mkdir()
+        guest_temp.mkdir()
+
+        db_state = {"status": "starting"}
+        gm = GuestManager("vm-go", "127.0.0.1", "linux", 77, None)
+        gm.port = port
+
+        monkeypatch.setattr(guest_mod, "analyzer_zipfile", lambda _plat: zip_buf.getvalue())
+        monkeypatch.setattr(gm, "get_status_from_db", lambda: db_state["status"])
+        monkeypatch.setattr(gm, "set_status_in_db", lambda st: db_state.__setitem__("status", st))
+        monkeypatch.setattr(gm, "determine_system_drive", lambda: str(guest_root) + os.sep)
+        monkeypatch.setattr(gm, "determine_temp_path", lambda: str(guest_temp))
+        monkeypatch.setattr(gm, "upload_scripts", lambda: None)
+
+        options = {
+            "id": 77,
+            "category": "file",
+            "target": str(sample_file),
+            "file_name": "sample.bin",
+            "options": "",
+            "timeout": 30,
+        }
+        gm.start_analysis(options)
+        assert options["file_name"] == "77/sample.bin"
+        assert (guest_temp / "77" / "sample.bin").read_bytes() == sample_file.read_bytes()
+
+        db_state["status"] = "running"
+        gm.wait_for_completion()
+        assert db_state["status"] == "complete"
+
+        result = json.loads(marker_path.read_text(encoding="utf-8"))
+        assert result["ppid"] == proc.pid
+        assert "file_name = 77/sample.bin" in result["conf"]
+    finally:
+        try:
+            requests.get(f"http://127.0.0.1:{port}/kill", timeout=2)
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+
+
+@pytest.mark.parametrize("token", [None, "a" * 64])
+def test_pinning_sends_task_token(monkeypatch, token):
+    """The per-task token (only present when agent_auth is on) goes to the agent at pinning."""
+    gm = GuestManager("vm0", "127.0.0.1", "windows", 10, None)
+    root = mock.Mock(status_code=200)
+    root.json.return_value = {"version": "0.28", "features": ["pinning"]}
+    get = mock.Mock(return_value=root)
+    monkeypatch.setattr(gm, "wait_available", lambda: None)
+    monkeypatch.setattr(gm, "get_status_from_db", lambda: "starting")
+    monkeypatch.setattr(gm, "get", get)
+    # Stop right after pinning.
+    monkeypatch.setattr(gm, "query_environ", mock.Mock(side_effect=RuntimeError("stop")))
+    options = {"timeout": 10}
+    if token:
+        options["token"] = token
+    with pytest.raises(RuntimeError, match="stop"):
+        gm.start_analysis(options)
+    get.assert_called_with("/pinning", headers={"X-CAPE-Auth-Token": token} if token else None)

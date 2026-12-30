@@ -80,6 +80,15 @@ class TestAnalyzerInternals(unittest.TestCase):
         test = analyzer.Analyzer()
         test.prepare()
 
+    @patch("analyzer.urlopen")
+    def test_post_status_token(self, urlopen):
+        """The task token from analysis.conf goes to the agent with the status, when there is one."""
+        analyzer.post_status({"status": "complete"}, MagicMock(token="a" * 64))
+        self.assertEqual(urlopen.call_args[0][0].get_header("X-cape-auth-token"), "a" * 64)
+
+        analyzer.post_status({"status": "complete"}, None)
+        self.assertIsNone(urlopen.call_args[0][0].get_header("X-cape-auth-token"))
+
 
 class TestAnalyzerChoosePackage(unittest.TestCase):
     def setUp(self):

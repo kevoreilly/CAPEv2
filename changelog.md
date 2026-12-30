@@ -1,3 +1,8 @@
+### [14.12.2026]
+* Monitor updates:
+    * Monitor & loader versions and sha256 hashes output to analysis log
+    * Various enhancements & fixes (see capemon repo for details)
+
 ### [20.11.2026]
 * Host Python runtime migration from Poetry to `uv` + managed Python 3.14 (`#3457`, `docs/book/src/installation/uv_migration.rst`):
     * **Why we are moving to `uv` and Python 3.14**:

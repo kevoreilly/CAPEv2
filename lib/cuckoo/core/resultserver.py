@@ -73,6 +73,7 @@ RESULT_UPLOADABLE = (
     b"CAPE",
     b"aux",
     b"aux/amsi_etw",
+    b"aux/js_console",
     b"aux/sslkeylogfile",
     b"browser",
     b"curtain",
@@ -93,6 +94,7 @@ RESULT_DIRECTORIES = RESULT_UPLOADABLE + (b"reports", b"logs")
 REPLACEABLE_RESULT_UPLOADS = (
     b"tlsdump/",
     b"aux/dns_etw.json",
+    b"aux/js_console/",
     b"aux/network_etw.json",
     b"aux/wmi_etw.json",
     b"aux/sslkeylogfile/sslkeys.log",

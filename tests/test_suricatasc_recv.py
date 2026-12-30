@@ -55,3 +55,24 @@ def test_json_recv_complete_line_parses():
 def test_json_recv_chunked_line_parses():
     # reply split across recv() calls, terminated by newline
     assert _sc([b'{"ret', b'urn": "OK"}\n']).json_recv() == {"return": "OK"}
+
+
+def test_context_manager_closes_socket_and_is_idempotent():
+    closed = []
+
+    class _TrackClose(_FakeSock):
+        def close(self):
+            closed.append(True)
+
+    sc = SuricataSC("/tmp/suricatasc-test-nonexistent.sock")
+    sc.socket.close()
+    sc.socket = _TrackClose([])
+    assert "pcap-current" in sc.basic_commands
+
+    with sc as entered:
+        assert entered is sc
+    assert sc.socket is None
+    assert len(closed) == 1
+    # Calling close() again after __exit__ must not raise.
+    sc.close()
+    assert len(closed) == 1

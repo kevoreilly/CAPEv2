@@ -389,18 +389,23 @@
                     }
 
                     pane.html('<div class="text-center p-3"><i class="fas fa-spinner fa-spin"></i> Loading EVTX events...</div>');
-                    $.ajax({
-                        url: "{% url 'load_evtx_channel' id %}",
-                        data: {member: member, page: page, search: search},
-                        headers: {"X-Requested-With": "XMLHttpRequest"},
-                        success: function(html) {
+                    var params = new URLSearchParams({member: member, page: page, search: search});
+                    fetch("{% url 'load_evtx_channel' id %}?" + params.toString(), {
+                        headers: {"X-Requested-With": "XMLHttpRequest"}
+                    })
+                        .then(function(response) {
+                            if (!response.ok) {
+                                throw new Error("HTTP " + response.status);
+                            }
+                            return response.text();
+                        })
+                        .then(function(html) {
                             pageCache[cacheKey] = html;
                             pane.html(html);
-                        },
-                        error: function() {
+                        })
+                        .catch(function() {
                             pane.html('<div class="alert alert-danger">Failed to load EVTX channel page.</div>');
-                        }
-                    });
+                        });
                 }
 
                 function loadChannelCount(member, badge) {
@@ -411,22 +416,27 @@
                         return;
                     }
 
-                    $.ajax({
-                        url: "{% url 'load_evtx_channel_count' id %}",
-                        data: {member: member},
-                        headers: {"X-Requested-With": "XMLHttpRequest"},
-                        success: function(resp) {
+                    var params = new URLSearchParams({member: member});
+                    fetch("{% url 'load_evtx_channel_count' id %}?" + params.toString(), {
+                        headers: {"X-Requested-With": "XMLHttpRequest"}
+                    })
+                        .then(function(response) {
+                            if (!response.ok) {
+                                throw new Error("HTTP " + response.status);
+                            }
+                            return response.json();
+                        })
+                        .then(function(resp) {
                             if (resp && resp.ok) {
                                 countCache[member] = resp.count;
                                 badge.text(resp.count);
                             } else {
                                 badge.text("?");
                             }
-                        },
-                        error: function() {
+                        })
+                        .catch(function() {
                             badge.text("?");
-                        }
-                    });
+                        });
                 }
 
                 var listHtml = '<div class="row g-3">';

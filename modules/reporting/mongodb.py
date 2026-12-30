@@ -40,6 +40,8 @@ DEFAULT_CHUNKABLE_NON_QUERY_FIELDS = (
     "behavior.processtree",
     "behavior.processes",
     "behavior.summary",
+    "behavior.enhanced",
+    "debug",
     "procdump",
     "static",
     "dropped",
@@ -242,8 +244,12 @@ class MongoDB(Report):
 
     def _store_chunked_section(self, report, task_id, dotted_path, value):
         pointer = self._build_chunk_pointer(task_id=task_id, dotted_path=dotted_path, value=value)
-        self._set_path(report, dotted_path, with_search_copy(dotted_path, value, pointer))
-        self._cleanup_chunk_orphans(task_id=task_id, dotted_path=dotted_path, keep_part_ids=pointer["parts"])
+        try:
+            self._set_path(report, dotted_path, with_search_copy(dotted_path, value, pointer))
+            self._cleanup_chunk_orphans(task_id=task_id, dotted_path=dotted_path, keep_part_ids=pointer["parts"])
+        except Exception:
+            self._delete_chunk_part_ids(pointer["parts"])
+            raise
         return pointer
 
     def _set_analysis_field_with_chunk_fallback(self, obj_id, task_id, field_path, value, info=None):
@@ -282,6 +288,7 @@ class MongoDB(Report):
         candidates = list(CHUNKABLE_NON_QUERY_FIELDS)
 
         created = []
+        replaced = []
         try:
             current_size = self._bson_size(report)
             while current_size > target_size:
@@ -312,6 +319,7 @@ class MongoDB(Report):
 
                 before_ids = set(created)
                 pointer = self._store_chunked_section(report, task_id, path, value)
+                replaced.append((path, value))
                 created.extend(pointer.get("parts", []))
                 if set(created) == before_ids:
                     log.error("Failed to chunk section '%s' for task %s, it seems to have produced no parts.", path, task_id)
@@ -321,6 +329,8 @@ class MongoDB(Report):
             mongo_insert_one("analysis", report)
             return True
         except Exception:
+            for orig_path, orig_value in reversed(replaced):
+                self._set_path(report, orig_path, orig_value)
             if created:
                 mongo_delete_many(ANALYSIS_CHUNKS_COLL, {"_id": {"$in": created}})
             raise
@@ -441,22 +451,48 @@ class MongoDB(Report):
                 if isinstance(report, list):
                     report = report[0]
                 try:
+                    deleted_any = False
                     if isinstance(report[parent_key], list):
                         if parent_key == "strings":
                             del report["strings"]
-                            parent_key, psize = self.debug_dict_size(report)[0]
-                            continue
+                            deleted_any = True
                         else:
+                            max_child_size = 0
                             for j, parent_dict in enumerate(report[parent_key]):
+                                if not isinstance(parent_dict, dict) or not parent_dict:
+                                    continue
                                 child_key, csize = self.debug_dict_size(parent_dict)[0]
+                                if csize > max_child_size:
+                                    max_child_size = csize
                                 if csize > size_filter:
                                     log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
                                     del report[parent_key][j][child_key]
+                                    deleted_any = True
+                            if not deleted_any:
+                                if max_child_size > 0 and max_child_size <= size_filter:
+                                    size_filter = max_child_size - 1
+                                    continue
+                                if parent_key == "info":
+                                    break
+                                log.warning("results['%s'] deleted due to size", parent_key)
+                                del report[parent_key]
+                                deleted_any = True
                     else:
-                        child_key, csize = self.debug_dict_size(report[parent_key])[0]
-                        if csize > size_filter:
-                            log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
-                            del report[parent_key][child_key]
+                        if isinstance(report[parent_key], dict) and report[parent_key]:
+                            child_key, csize = self.debug_dict_size(report[parent_key])[0]
+                            if csize > size_filter:
+                                log.warning("results['%s']['%s'] deleted due to size: %s", parent_key, child_key, csize)
+                                del report[parent_key][child_key]
+                                deleted_any = True
+                            elif csize > 0:
+                                size_filter = csize - 1
+                                continue
+                        if not deleted_any:
+                            if parent_key == "info":
+                                break
+                            log.warning("results['%s'] deleted due to size", parent_key)
+                            del report[parent_key]
+                            deleted_any = True
                     try:
                         mongo_insert_one("analysis", report)
                         error_saved = False
@@ -471,7 +507,7 @@ class MongoDB(Report):
                         parent_key, psize = self.debug_dict_size(report)[0]
                         log.error(str(retry_err))
                         log.warning("Largest parent key: %s (%d MB)", parent_key, int(psize) // MEGABYTE)
-                        size_filter -= MEGABYTE
+                        size_filter = max(0, size_filter - MEGABYTE)
                 except Exception as trim_err:
                     log.error("Failed to delete child key: %s", trim_err)
                     break

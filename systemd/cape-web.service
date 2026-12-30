@@ -1,8 +1,8 @@
 [Unit]
 Description=CAPE Web UI (Granian WSGI)
 Documentation=https://github.com/kevoreilly/CAPEv2
-Wants=cape-rooter.service
-After=cape-rooter.service
+Wants=network-online.target cape-rooter.service
+After=network-online.target postgresql.service pgbouncer.service cape-rooter.service
 
 [Service]
 Type=exec

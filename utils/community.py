@@ -199,22 +199,24 @@ def install(
     else:
         print(f"Downloading modules from {url}")
         http = _http_client(proxy)
-        headers = None
-        if access_token is not None:
+        headers = {"User-Agent": "CAPEv2_sandbox"} if "github" in url else {}
+        if access_token:
             if "github" in url:
-                headers = {"Authorization": f"token {access_token}", "User-Agent": "CAPEv2_sandbox"}
+                headers["Authorization"] = f"token {access_token}"
             else:
-                headers = {"PRIVATE-TOKEN": access_token}
+                headers["PRIVATE-TOKEN"] = access_token
 
         t = None
         last_err = None
         for attempt in range(3):
             try:
-                resp = http.request("GET", url, headers=headers)
+                resp = http.request("GET", url, headers=headers or None)
                 data = resp.data
                 if b"Not Found" == data or resp.status == 404:
                     print("You don't have permissions to access this repo")
                     return
+                if resp.status != 200:
+                    raise RuntimeError(f"HTTP {resp.status}")
                 t = tarfile.TarFile.open(fileobj=BytesIO(data), mode="r:gz")
                 break
             except Exception as e:
@@ -481,7 +483,7 @@ def main():
         args.file,
         args.token,
         args.proxy,
-        args.url or f"https://github.com/kevoreilly/community/archive/{args.branch}.tar.gz",
+        args.url or f"https://github.com/CAPESandbox/community/archive/{args.branch}.tar.gz",
         args.shadow_core,
     )
 

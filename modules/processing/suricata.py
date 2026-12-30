@@ -121,7 +121,9 @@ class Suricata(Processing):
         FILES_ZIP_PASS = self.options.get("zippass")
 
         # Socket
-        SURICATA_SOCKET_PATH = self.options.get("socket_file")
+        SURICATA_SOCKET_PATH = self.options.get("socket_file") or "/run/suricata/suricata-command.socket"
+        SURICATA_SOCKET_TIMEOUT = float(self.options.get("socket_timeout", 120))
+        SURICATA_SOCKET_POLL_INTERVAL = float(self.options.get("socket_poll_interval", 0.5))
 
         # Command Line
         SURICATA_BIN = self.options.get("bin")
@@ -210,47 +212,67 @@ class Suricata(Processing):
                 log.warning("Failed to import suricatasc lib: %s", e)
                 return suricata
 
+            loopsleep = SURICATA_SOCKET_POLL_INTERVAL if SURICATA_SOCKET_POLL_INTERVAL > 0 else 0.5
+            maxloops = max(1, int(SURICATA_SOCKET_TIMEOUT / loopsleep))
             loopcnt = 0
-            maxloops = 24
-            loopsleep = 5
+            current_pcap = None
 
+            # Suricata --unix-socket requires absolute paths for pcap-file
+            pcap_path = os.path.abspath(self.pcap_path)
+            output_dir = os.path.abspath(self.logs_path)
             args = {
-                "filename": self.pcap_path,
-                "output-dir": self.logs_path,
+                "filename": pcap_path,
+                "output-dir": output_dir,
             }
 
-            suris = SuricataSC(SURICATA_SOCKET_PATH)
-            try:
-                suris.connect()
-                suris.send_command("pcap-file", args)
-            except Exception as e:
-                log.warning("Failed to connect to socket and send command %s: %s", SURICATA_SOCKET_PATH, e)
-                return suricata
-            while loopcnt < maxloops:
+            with SuricataSC(SURICATA_SOCKET_PATH) as suris:
                 try:
-                    pcap_flist = suris.send_command("pcap-file-list")
-                    current_pcap = suris.send_command("pcap-current")
-                    log.debug("pcapfile list: %s current pcap: %s", pcap_flist, current_pcap)
-
-                    if self.pcap_path not in pcap_flist["message"]["files"] and current_pcap["message"] != self.pcap_path:
-                        log.debug("Pcap not in list and not current pcap lets assume it's processed")
-                        break
-                    else:
-                        loopcnt += 1
-                        time.sleep(loopsleep)
+                    suris.connect()
+                    ret = suris.send_command("pcap-file", args)
+                    if not isinstance(ret, dict) or ret.get("return") != "OK":
+                        log.warning(
+                            "Suricata rejected pcap-file for %s on %s: %s",
+                            pcap_path,
+                            SURICATA_SOCKET_PATH,
+                            ret.get("message") if isinstance(ret, dict) else ret,
+                        )
+                        return suricata
                 except Exception as e:
-                    log.warning("Failed to get pcap status breaking out of loop: %s", e)
-                    break
+                    log.warning("Failed to connect to socket and send command %s: %s", SURICATA_SOCKET_PATH, e)
+                    return suricata
+                while loopcnt < maxloops:
+                    try:
+                        # Query pcap-file-list before pcap-current so a file popped from
+                        # the queue into active processing between the two calls is still seen.
+                        pcap_flist = suris.send_command("pcap-file-list")
+                        current_pcap = suris.send_command("pcap-current")
+                        log.debug("pcapfile list: %s current pcap: %s", pcap_flist, current_pcap)
 
-            if loopcnt == maxloops:
-                log.warning(
-                    "Loop timeout of %d sec occurred waiting for file %s to finish processing", maxloops * loopsleep, current_pcap
-                )
-                return suricata
+                        flist_msg = pcap_flist.get("message") if isinstance(pcap_flist, dict) else None
+                        queued_files = flist_msg.get("files", []) if isinstance(flist_msg, dict) else []
+                        active_pcap = current_pcap.get("message") if isinstance(current_pcap, dict) else None
+
+                        if pcap_path not in queued_files and active_pcap != pcap_path:
+                            log.debug("Pcap not in list and not current pcap lets assume it's processed")
+                            break
+                        else:
+                            loopcnt += 1
+                            time.sleep(loopsleep)
+                    except Exception as e:
+                        log.warning("Failed to get pcap status breaking out of loop: %s", e)
+                        break
+
+                if loopcnt == maxloops:
+                    log.warning(
+                        "Loop timeout of %d sec occurred waiting for file %s to finish processing",
+                        int(maxloops * loopsleep),
+                        current_pcap,
+                    )
+                    return suricata
         elif SURICATA_RUNMODE == "cli":
             if not path_exists(SURICATA_BIN):
-                log.warning("Unable to Run Suricata: Bin File %s does not exist", SURICATA_CONF)
-                return suricata["alerts"]
+                log.warning("Unable to Run Suricata: Bin File %s does not exist", SURICATA_BIN)
+                return suricata
             cmd = [SURICATA_BIN, "-c", SURICATA_CONF, "-k", "none", "-l", self.logs_path, "-r", self.pcap_path]
             ret, _, stderr = self.cmd_wrapper(cmd)
             if ret != 0:
@@ -303,6 +325,11 @@ class Suricata(Processing):
                         if event_key in ("alert", "fileinfo"):
                             filter_key = "http"
                         search_value = parsed.get(event_key, {}).get(filter_event_types[filter_key], "")
+                        # Suricata 8 defaults to DNS EVE v3 where queried domains live under dns.queries[].rrname
+                        if not search_value and filter_key == "dns":
+                            queries = parsed.get("dns", {}).get("queries")
+                            if isinstance(queries, list) and queries and isinstance(queries[0], dict):
+                                search_value = queries[0].get("rrname", "")
                         # HTTP/2: hostname is in request_headers as :authority
                         if not search_value and filter_key == "http" and parsed.get("http", {}).get("version") == "2":
                             for h in parsed.get("http", {}).get("request_headers", []):

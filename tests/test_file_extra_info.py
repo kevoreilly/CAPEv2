@@ -1264,3 +1264,88 @@ def test_shared_extractor_pool_recovery_preserves_task_budgets_and_cache(tmp_pat
     assert process_timeout.get_cached_task_result("flare_capa", "abc123") == (False, None)
 
 
+def test_msi_extract_ignores_injected_paths_in_stdout(tmp_path, monkeypatch):
+    import os
+    from lib.cuckoo.common.integrations.file_extra_info_modules import msi_extract as msi_mod
+
+    outside_marker = tmp_path / "outside-secret.conf"
+    outside_marker.write_text("CAPE-SECRET-MARKER\n", encoding="utf-8")
+
+    traversal_marker = tmp_path / "traversal-secret.conf"
+    traversal_marker.write_text("CAPE-TRAVERSAL-MARKER\n", encoding="utf-8")
+
+    dummy_msi = tmp_path / "sample.msi"
+    dummy_msi.write_bytes(b"dummy")
+
+    def fake_run_tool(cmd, **kwargs):
+        tempdir = cmd[cmd.index("--directory") + 1]
+        (pathlib.Path(tempdir) / "legit.txt").write_text("legit payload\n", encoding="utf-8")
+        rel_traversal = os.path.relpath(str(traversal_marker), tempdir)
+        return f"legit.txt\n{outside_marker}\n{rel_traversal}\n"
+
+    monkeypatch.setattr(msi_mod, "run_tool", fake_run_tool)
+
+    result = msi_mod.extract_details(str(dummy_msi), filetype="Composite Document File V2 Document, MSI Installer")
+    extracted = result["result"]["extracted_files"]
+    assert extracted == ["legit.txt"]
+    assert outside_marker.exists()
+    assert traversal_marker.exists()
+
+
+def test_collect_extracted_filenames_skips_symlinks(tmp_path):
+    from lib.cuckoo.common.integrations.file_extra_info_modules import collect_extracted_filenames
+
+    outside_secret = tmp_path / "secret.txt"
+    outside_secret.write_text("TOP-SECRET\n", encoding="utf-8")
+
+    extract_dir = tmp_path / "extracted"
+    extract_dir.mkdir()
+    (extract_dir / "legit.txt").write_text("ok\n", encoding="utf-8")
+    (extract_dir / "evil_link.txt").symlink_to(outside_secret)
+
+    collected = collect_extracted_filenames(str(extract_dir))
+    assert collected == ["legit.txt"]
+    assert outside_secret.exists()
+
+
+def test_extracted_files_metadata_skips_paths_outside_folder_and_symlinks(tmp_path, monkeypatch):
+    import os
+    from lib.cuckoo.common import utils as cuckoo_utils
+
+    monkeypatch.setattr(cuckoo_utils, "CUCKOO_ROOT", str(tmp_path))
+    monkeypatch.setattr(file_extra_info.processing_conf.trid, "enabled", False)
+    monkeypatch.setattr(file_extra_info.processing_conf.die, "enabled", False)
+
+    outside_abs = tmp_path / "outside_abs.conf"
+    outside_abs.write_text("ABS-SECRET\n", encoding="utf-8")
+
+    outside_rel = tmp_path / "outside_rel.conf"
+    outside_rel.write_text("REL-SECRET\n", encoding="utf-8")
+
+    outside_sym = tmp_path / "outside_sym.conf"
+    outside_sym.write_text("SYM-SECRET\n", encoding="utf-8")
+
+    tempdir = tmp_path / "msidump"
+    tempdir.mkdir()
+    (tempdir / "legit.txt").write_text("LEGIT-CONTENT\n", encoding="utf-8")
+    (tempdir / "link.conf").symlink_to(outside_sym)
+
+    dest_folder = tmp_path / "analysis" / "selfextracted"
+    dest_folder.mkdir(parents=True)
+
+    rel_escape = os.path.relpath(str(outside_rel), str(tempdir))
+    results = {}
+    metadata = file_extra_info._extracted_files_metadata(
+        str(tempdir),
+        str(dest_folder),
+        files=[str(outside_abs), rel_escape, "link.conf", "legit.txt"],
+        results=results,
+    )
+
+    assert len(metadata) == 1
+    assert metadata[0]["guest_paths"] == ["legit.txt"]
+    assert outside_abs.exists()
+    assert outside_rel.exists()
+    assert outside_sym.exists()
+
+

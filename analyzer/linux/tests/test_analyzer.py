@@ -287,3 +287,23 @@ class TestAnalyzer(unittest.TestCase):
         finally:
             sys.modules.pop("lib.api.screenshot", None)
 
+    def test_prepare_sets_guest_clock_in_utc(self):
+        """Analyzer.prepare sets the Linux guest clock using UTC (date -u -s)."""
+        fake_cfg = MagicMock()
+        fake_cfg.get_options.return_value = {}
+        fake_cfg.get.side_effect = lambda key, default=None: "20261211T14:30:45" if key == "clock" else default
+        fake_cfg.clock = "20261211T14:30:45"
+        fake_cfg.category = "url"
+        fake_cfg.target = "http://example.invalid"
+
+        inst = analyzer.Analyzer()
+        with (
+            patch.object(analyzer, "init_logging"),
+            patch.object(analyzer, "create_folders"),
+            patch.object(analyzer, "Config", return_value=fake_cfg),
+            patch.object(analyzer.subprocess, "run") as mock_run,
+        ):
+            inst.prepare()
+
+        mock_run.assert_called_once_with(["date", "-u", "-s", "2026-12-11 14:30:45"], check=True)
+

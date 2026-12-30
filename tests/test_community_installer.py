@@ -405,7 +405,29 @@ def test_install_retries_transient_non_gzip_download(monkeypatch, tmp_path):
     monkeypatch.setattr(community, "_http_client", lambda proxy=None: _FakeHTTP())
     monkeypatch.setattr(community.time, "sleep", lambda _: None)
 
-    community.install(["mitre"], force=True, rewrite=True, url="https://github.com/kevoreilly/community/archive/master.tar.gz")
+    community.install(["mitre"], force=True, rewrite=True, url="https://github.com/CAPESandbox/community/archive/master.tar.gz")
     assert (root / "data" / "mitre" / "TTPs.json").read_bytes() == b"{}"
     assert responses == []
 
+
+def test_install_reports_http_status_and_sets_github_user_agent(monkeypatch, tmp_path, capsys):
+    seen_headers = []
+
+    class _FakeHTTP:
+        def request(self, method, url, headers=None):
+            seen_headers.append(headers)
+            return type("_Resp", (), {"status": 403, "data": b"<html>rate limit</html>"})()
+
+    monkeypatch.setattr(community, "CUCKOO_ROOT", str(tmp_path / "root"))
+    monkeypatch.setattr(community, "_http_client", lambda proxy=None: _FakeHTTP())
+    monkeypatch.setattr(community.time, "sleep", lambda _: None)
+
+    community.install(
+        ["mitre"],
+        force=True,
+        rewrite=True,
+        url="https://github.com/CAPESandbox/community/archive/master.tar.gz",
+    )
+    out = capsys.readouterr().out
+    assert "ERROR: Unable to download archive: HTTP 403" in out
+    assert seen_headers == [{"User-Agent": "CAPEv2_sandbox"}] * 3

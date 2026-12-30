@@ -30,7 +30,7 @@ dependencies = [
     "orjson>=3.9.15",
     # "maec==4.1.0.17",
     # "regex==2021.7.6",
-    "SFlock2[linux,shellcode]>=0.3.84",
+    "SFlock2[linux,shellcode]>=0.3.91",
     # "volatility3==2.11.0",
     # "XLMMacroDeobfuscator==0.2.7",
     "pyzipper>=0.4.0",
@@ -87,12 +87,11 @@ dependencies = [
     "granian[pname]>=2.8.0",
     "channels>=4.0.0",
     "setproctitle>=1.3.2",
-    "CAPE-parsers>=0.1.36",
+    "CAPE-parsers>=0.1.76",
     "maco==1.1.8",
 ]
 
 [project.optional-dependencies]
-maco = ["maco"]
 gcp = ["google-cloud-storage", "google-cloud-pubsub"]
 s3 = ["boto3"]
 yara = ["plyara"]
@@ -106,6 +105,17 @@ azure = [
     "azure-mgmt-storage",
     "azure-storage-blob",
 ]
+dedup = ["ImageHash"]
+clamav = ["pyclamd"]
+vba2graph = ["graphviz>=0.8.4", "networkx>=2.1", "pydot>=1.2.4", "regex"]
+admin = ["deepdiff", "scp"]
+mitre = ["pyattck @ git+https://github.com/CAPESandbox/pyattck/"]
+socks5 = ["socks5man @ git+https://github.com/CAPESandbox/socks5man"]
+deobf = [
+    "XLMMacroDeobfuscator @ git+https://github.com/DissectMalware/XLMMacroDeobfuscator.git",
+    "batch_deobfuscator @ git+https://github.com/DissectMalware/batch_deobfuscator",
+]
+pdf = ["pdfminer.six"]
 
 [dependency-groups]
 dist = [

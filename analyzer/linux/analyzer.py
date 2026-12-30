@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from lib.api.process import Process
 from lib.common.abstracts import Auxiliary
@@ -183,10 +183,10 @@ class Analyzer:
         self.options = self.config.get_options()
 
         if self.config.get("clock"):
-            # Set virtual machine clock.
+            # Set virtual machine clock (UTC).
             clock = datetime.datetime.strptime(self.config.clock, "%Y%m%dT%H:%M:%S")
             # Setting date and time.
-            subprocess.run(["date", "-s", clock.strftime("%y-%m-%d %H:%M:%S")], check=True)
+            subprocess.run(["date", "-u", "-s", clock.strftime("%Y-%m-%d %H:%M:%S")], check=True)
 
         # We update the target according to its category. If it's a file, then
         # we store the path.
@@ -477,10 +477,19 @@ class Analyzer:
         return True
 
 
+def post_status(data, config):
+    """Report the analysis status to the agent, with the task token the host put in analysis.conf."""
+    token = getattr(config, "token", None)
+    headers = {"X-CAPE-Auth-Token": token} if token else {}
+    with urlopen(Request("http://127.0.0.1:8000/status", urlencode(data).encode(), headers=headers)) as response:
+        response.read()
+
+
 if __name__ == "__main__":
     success = False
     error = ""
     data = {}
+    analyzer = None
 
     try:
         # Initialize the main analyzer class.
@@ -515,7 +524,6 @@ if __name__ == "__main__":
                 "status": "complete",
                 "description": success,
             }
-            with urlopen("http://127.0.0.1:8000/status", urlencode(data).encode()) as response:
-                response.read()
+            post_status(data, getattr(analyzer, "config", None))
         except Exception as e:
             print(e)

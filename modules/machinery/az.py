@@ -291,7 +291,7 @@ class Azure(Machinery):
                     operation=self.compute_client.gallery_images.get,
                 )
             except CuckooMachineError:
-                raise CuckooCriticalError("Gallery image '%s' does not exist", scale_set_values.gallery_image_name)
+                raise CuckooCriticalError(f"Gallery image '{scale_set_values.gallery_image_name}' does not exist")
 
             # Map the Image Reference to the VMSS
             self.required_vmsss[scale_set_id]["platform"] = scale_set_values.platform.capitalize()
@@ -302,13 +302,13 @@ class Azure(Machinery):
         # All required VMSSs must have an image reference, tag and os
         for required_vmss_name, required_vmss_values in self.required_vmsss.items():
             if required_vmss_values["image"] is None:
-                raise CuckooCriticalError("The VMSS '5s' does not have an image reference.", required_vmss_name)
+                raise CuckooCriticalError(f"The VMSS '{required_vmss_name}' does not have an image reference.")
             elif required_vmss_values["tag"] is None:
-                raise CuckooCriticalError("The VMSS '%s' does not have an tag.", required_vmss_name)
+                raise CuckooCriticalError(f"The VMSS '{required_vmss_name}' does not have a tag.")
             elif required_vmss_values["platform"] is None:
-                raise CuckooCriticalError("The VMSS '%s' does not have an OS value.", required_vmss_name)
+                raise CuckooCriticalError(f"The VMSS '{required_vmss_name}' does not have an OS value.")
             elif required_vmss_values["initial_pool_size"] is None:
-                raise CuckooCriticalError("The VMSS '%s' does not have an initial pool size.", required_vmss_name)
+                raise CuckooCriticalError(f"The VMSS '{required_vmss_name}' does not have an initial pool size.")
 
         self._process_pre_existing_vmsss()
         self._check_cpu_cores()
@@ -547,7 +547,7 @@ class Azure(Machinery):
         # Something bad happened, we are starting a task on a machine that needs to be deleted
         with vms_currently_being_deleted_lock:
             if label in vms_currently_being_deleted:
-                raise CuckooMachineError("Attempting to start a task with machine %s while it is scheduled for deletion.", label)
+                raise CuckooMachineError(f"Attempting to start a task with machine {label} while it is scheduled for deletion.")
 
     def stop(self, label=None):
         """
@@ -918,7 +918,7 @@ class Azure(Machinery):
             if (timeit.default_timer() - start) >= timeout:
                 # We didn't do it :(
                 raise CuckooGuestCriticalTimeout(
-                    "Machine %s: the guest initialization hit the critical timeout, analysis aborted.", machine_name
+                    f"Machine {machine_name}: the guest initialization hit the critical timeout, analysis aborted."
                 )
             time.sleep(10)
         log.debug("Machine %s was created and available in %d s", machine_name, round(timeit.default_timer() - start))
@@ -981,7 +981,7 @@ class Azure(Machinery):
                 ).id  # note the id attribute here
             except CuckooMachineError:
                 raise CuckooCriticalError(
-                    "Subnet '%s' does not exist in Virtual Network '%s'", self.options.az.subnet, self.options.az.vnet
+                    f"Subnet '{self.options.az.subnet}' does not exist in Virtual Network '{self.options.az.vnet}'"
                 )
 
             vmss_managed_disk = models.VirtualMachineScaleSetManagedDiskParameters(
@@ -1369,7 +1369,7 @@ class Azure(Machinery):
             raise CuckooMachineError(repr(e))
         time_taken = timeit.default_timer() - start_time
         if time_taken >= AZURE_TIMEOUT:
-            raise CuckooMachineError("The task took %ds to complete! Bad Azure!", round(time_taken))
+            raise CuckooMachineError(f"The task took {round(time_taken)}s to complete! Bad Azure!")
         else:
             return lro_poller_result
 

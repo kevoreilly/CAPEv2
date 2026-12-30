@@ -293,6 +293,7 @@ class TestAnalysisManager:
         task: Task,
         machine: Machine,
         machinery_manager: MachineryManager,
+        monkeypatch,
     ):
         with db.session.begin():
             task = db.session.merge(task)
@@ -303,6 +304,7 @@ class TestAnalysisManager:
             task.timeout = 10
 
         analysis_man = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        monkeypatch.setattr(analysis_man.cfg.agent_security, "agent_auth", False)
         opts = analysis_man.build_options()
 
         expected_opts = {
@@ -329,6 +331,17 @@ class TestAnalysisManager:
 
         assert opts == expected_opts
 
+    def test_build_options_agent_token(self, task: Task, machine: Machine, machinery_manager: MachineryManager, monkeypatch):
+        analysis_man = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        monkeypatch.setattr(analysis_man.cfg.agent_security, "agent_auth", False)
+        assert "token" not in analysis_man.build_options()
+
+        monkeypatch.setattr(analysis_man.cfg.agent_security, "agent_auth", True)
+        token = analysis_man.build_options()["token"]
+        assert len(token) == 64
+        # Every task (and every run) gets a fresh one.
+        assert analysis_man.build_options()["token"] != token
+
     def test_build_options_pe(
         self,
         db: _Database,
@@ -336,6 +349,7 @@ class TestAnalysisManager:
         task: Task,
         machine: Machine,
         machinery_manager: MachineryManager,
+        monkeypatch,
     ):
         sample_location = get_test_object_path(
             pathlib.Path("data/core/5dd87d3d6b9d8b4016e3c36b189234772661e690c21371f1eb8e018f0f0dec2b")
@@ -349,6 +363,7 @@ class TestAnalysisManager:
             task.target = str(sample_location)
 
         analysis_man = AnalysisManager(task=task, machine=machine, machinery_manager=machinery_manager)
+        monkeypatch.setattr(analysis_man.cfg.agent_security, "agent_auth", False)
         opts = analysis_man.build_options()
 
         expected_opts = {

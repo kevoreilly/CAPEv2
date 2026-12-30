@@ -62,8 +62,10 @@ def collect_extracted_filenames(tempdir):
                 except OSError:
                     pass
         for file in files:
-            clean_file = _sanitize_surrogate_str(file)
             full_path = os.path.join(root, file)
+            if os.path.islink(full_path):
+                continue
+            clean_file = _sanitize_surrogate_str(file)
             if clean_file != file:
                 clean_full_path = _collision_safe_destination(full_path, os.path.join(root, clean_file))
                 try:
@@ -72,7 +74,7 @@ def collect_extracted_filenames(tempdir):
                 except OSError:
                     pass
             path = path_object(full_path)
-            if path.is_file():
+            if not path.is_symlink() and path.is_file():
                 extracted_files.append(_sanitize_surrogate_str(str(path.relative_to(tempdir))))
     return extracted_files
 

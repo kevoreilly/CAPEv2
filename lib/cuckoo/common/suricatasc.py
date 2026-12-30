@@ -92,6 +92,7 @@ class SuricataSC:
             "pcap-file-list",
             "pcap-last-processed",
             "pcap-interrupt",
+            "pcap-current",
             "iface-list",
         ]
         self.fn_commands = [
@@ -190,8 +191,16 @@ class SuricataSC:
             self.cmd_list.append("quit")
 
     def close(self):
-        self.socket.close()
-        self.socket = None
+        if self.socket is not None:
+            self.socket.close()
+            self.socket = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False
 
     def execute(self, command):
         full_cmd = command.split()

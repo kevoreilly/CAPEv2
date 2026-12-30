@@ -34,16 +34,26 @@ class Base(DeclarativeBase):
 cfg = Config("cuckoo")
 tz_name = cfg.cuckoo.get("timezone", "utc")
 
+def get_configured_timezone():
+    """Returns the configured cuckoo timezone (defaults to UTC)."""
+    if not tz_name or tz_name.strip().lower() == "utc":
+        return timezone.utc
+    try:
+        return ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, KeyError):
+        return timezone.utc
+
+
 def _utcnow_naive():
     """Returns the current time in the configured timezone as a naive datetime object."""
-    if not tz_name or tz_name.strip().lower() == "utc":
-        tz = timezone.utc
-    else:
-        try:
-            tz = ZoneInfo(tz_name)
-        except (ZoneInfoNotFoundError, KeyError):
-            tz = timezone.utc
-    return datetime.now(tz).replace(tzinfo=None)
+    return datetime.now(get_configured_timezone()).replace(tzinfo=None)
+
+
+def to_utc_naive(dt: datetime) -> datetime:
+    """Convert a naive datetime in the configured cuckoo timezone (or aware datetime) to naive UTC."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=get_configured_timezone())
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
 # Secondary table used in association Machine - Tag.
 machines_tags = Table(

@@ -24,6 +24,45 @@ logger = logging.getLogger("guac-session")
 # DB helpers. These views can be served by guac-web without DBTransactionMiddleware and
 # also run in background threads, so every DB touch opens its own short (re-entrant)
 # transaction; none is held across libvirt or guest-agent calls.
+def _build_clock_sync_script(platform: str, now_utc) -> str:
+    """Build the guest Python script that sets the VM clock to the given UTC datetime."""
+    if platform == "windows":
+        return f"""import ctypes
+import sys
+
+class SYSTEMTIME(ctypes.Structure):
+    _fields_ = [
+        ("wYear", ctypes.c_ushort),
+        ("wMonth", ctypes.c_ushort),
+        ("wDayOfWeek", ctypes.c_ushort),
+        ("wDay", ctypes.c_ushort),
+        ("wHour", ctypes.c_ushort),
+        ("wMinute", ctypes.c_ushort),
+        ("wSecond", ctypes.c_ushort),
+        ("wMilliseconds", ctypes.c_ushort),
+    ]
+
+st = SYSTEMTIME()
+st.wYear = {now_utc.year}
+st.wMonth = {now_utc.month}
+st.wDay = {now_utc.day}
+st.wHour = {now_utc.hour}
+st.wMinute = {now_utc.minute}
+st.wSecond = {now_utc.second}
+st.wMilliseconds = 0
+
+if not ctypes.windll.kernel32.SetSystemTime(ctypes.byref(st)):
+    sys.exit(1)
+"""
+    date_str = now_utc.strftime("%Y-%m-%d %H:%M:%S")
+    return f"""import subprocess
+import sys
+
+res = subprocess.run(["date", "-u", "-s", "{date_str}"])
+sys.exit(res.returncode)
+"""
+
+
 def _view_vm_machine(vm_name):
     with Database().transaction():
         db_ = Database()
@@ -549,7 +588,6 @@ def bg_revert_and_start(machinery_dsn, vm_name, start_mode, snapshot_name):
                     import requests
                     import datetime
                     import io
-                    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
                     ip = machine.ip
                     port = 8000
@@ -592,58 +630,12 @@ def bg_revert_and_start(machinery_dsn, vm_name, start_mode, snapshot_name):
                         session.trust_env = False
                         session.proxies = None
 
-                        # Timezone conversion to EST (America/New_York)
-                        try:
-                            tz = ZoneInfo("America/New_York")
-                            now_est = datetime.datetime.now(tz)
-                        except (ZoneInfoNotFoundError, KeyError):
-                            now_utc = datetime.datetime.now(datetime.timezone.utc)
-                            if 3 < now_utc.month < 11:
-                                offset = datetime.timedelta(hours=-4)
-                            else:
-                                offset = datetime.timedelta(hours=-5)
-                            tz = datetime.timezone(offset)
-                            now_est = datetime.datetime.now(tz)
-
-                        date_str = now_est.strftime("%Y-%m-%d %H:%M:%S")
+                        now_utc = datetime.datetime.now(datetime.timezone.utc)
+                        date_str = now_utc.strftime("%Y-%m-%d %H:%M:%S")
                         platform = (machine.platform or "windows").lower()
 
-                        # Construct guest clock update script
-                        if platform == "windows":
-                            script_content = f"""import ctypes
-import sys
-
-class SYSTEMTIME(ctypes.Structure):
-    _fields_ = [
-        ("wYear", ctypes.c_ushort),
-        ("wMonth", ctypes.c_ushort),
-        ("wDayOfWeek", ctypes.c_ushort),
-        ("wDay", ctypes.c_ushort),
-        ("wHour", ctypes.c_ushort),
-        ("wMinute", ctypes.c_ushort),
-        ("wSecond", ctypes.c_ushort),
-        ("wMilliseconds", ctypes.c_ushort),
-    ]
-
-st = SYSTEMTIME()
-st.wYear = {now_est.year}
-st.wMonth = {now_est.month}
-st.wDay = {now_est.day}
-st.wHour = {now_est.hour}
-st.wMinute = {now_est.minute}
-st.wSecond = {now_est.second}
-st.wMilliseconds = 0
-
-if not ctypes.windll.kernel32.SetLocalTime(ctypes.byref(st)):
-    sys.exit(1)
-"""
-                        else:
-                            script_content = f"""import subprocess
-import sys
-
-res = subprocess.run(["date", "-s", "{date_str}"])
-sys.exit(res.returncode)
-"""
+                        # Construct guest clock update script (UTC)
+                        script_content = _build_clock_sync_script(platform, now_utc)
 
                         # Determine temp path on guest
                         temp_path = "C:\\Windows\\Temp" if platform == "windows" else "/tmp"
@@ -666,7 +658,7 @@ sys.exit(res.returncode)
                         if store_res.status_code == 200:
                             exec_res = session.post(f"http://{ip}:{port}/execpy", data={"filepath": remote_script_path}, timeout=10.0)
                             if exec_res.status_code == 200 and exec_res.json().get("status") == "success":
-                                logger.info("Successfully updated guest clock for VM '%s' via /execpy to %s EST", vm_name, date_str)
+                                logger.info("Successfully updated guest clock for VM '%s' via /execpy to %s UTC", vm_name, date_str)
                             else:
                                 logger.error("Execpy clock sync failed on VM '%s': %s", vm_name, exec_res.text)
 

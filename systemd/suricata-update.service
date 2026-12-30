@@ -6,6 +6,7 @@ User=root
 Group=root
 Type=oneshot
 ExecStart=suricata-update --suricata /usr/bin/suricata --suricata-conf /etc/suricata/suricata.yaml -o /etc/suricata/rules/
+ExecStartPost=-/usr/bin/suricatasc -c reload-rules /run/suricata/suricata-command.socket
 
 [Install]
 WantedBy=multi-user.target

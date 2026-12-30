@@ -34,6 +34,9 @@ dns_etw = no
 amsi_etw = no
 network_etw = no
 watchdownloads = no
+# Logs what Node.js, Bun and Deno scripts do (HTTP, fetch, DNS, TCP, child processes, file writes, console).
+# Tune it per task with the js_* options listed in analyzer/windows/modules/auxiliary/js_console.py.
+js_console = no
 # html_scraper Setup: install Firefox 115+ and Selenium (pip install selenium) in the Windows guest ; add geckodriver.exe 0.37 to analyzer/windows/bin; install urlextract (uv pip install urlextract) on CAPE host; enable [html_scraper] in processing.conf.
 html_scraper = no
 

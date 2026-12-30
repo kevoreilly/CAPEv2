@@ -74,6 +74,8 @@ sandbox_packages = (
     "ps1",
     "msg",
     "nodejs",
+    "bun",
+    "deno",
     "eml",
     "js",
     "html",

@@ -809,6 +809,31 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
             </td>
           </tr>
 
+          <!-- JS Log -->
+          <tr>
+            <td class="font-weight-bold">JS Log</td>
+            <td class="text-center">
+                {% if config.taskjslog.enabled %}
+                <span class="badge bg-success">Yes</span>
+                {% else %}
+                <span class="badge bg-danger">No</span>
+                {% endif %}
+            </td>
+            <td>
+              <ul class="list-unstyled mb-0 small text-white-50">
+                <li>RPS: <span class="text-light">{{ config.taskjslog.rps }}</span></li>
+                <li>RPM: <span class="text-light">{{ config.taskjslog.rpm }}</span></li>
+              </ul>
+            </td>
+            <td>View the Node.js, Bun and Deno activity (js_log section) of a task by ID; <code>?event=[name]</code> keeps only events of that type. Return object will be JSON.</td>
+            <td class="text-center"><button class="btn btn-sm btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#taskjslog">View <i class="fas fa-chevron-down ms-1"></i></button></td>
+          </tr>
+          <tr class="collapse bg-dark" id="taskjslog">
+            <td colspan="5" class="p-3">
+              <pre class="mb-0 text-white bg-dark p-3 rounded border border-secondary">curl {{ config.api.url }}/apiv2/tasks/get/jslog/[task_id]/?event=http_request</pre>
+            </td>
+          </tr>
+
           <!-- CAPE Payload Files -->
           <tr>
             <td class="font-weight-bold">CAPE Payload Files</td>

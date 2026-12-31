@@ -166,10 +166,16 @@ class Archive(Package):
             self._free_mode_iter_succeeded = False
 
     def _try_get_app(self, application: str):
+        cache = getattr(self, "_app_path_cache", None)
+        if cache is not None and application in cache:
+            return cache[application]
         try:
-            return self.get_path_app_in_path(application)
+            resolved = self.get_path_app_in_path(application)
         except CuckooPackageError:
-            return None
+            resolved = None
+        if cache is not None:
+            cache[application] = resolved
+        return resolved
 
     def _run_single_extractor(self, backend: str, archive_path: str, dest_dir: str, password: str, try_multiple: bool):
         if backend == "7z":
@@ -233,7 +239,7 @@ class Archive(Package):
 
         # 1. Python stdlib zipfile first for ZIP-magic archives (handles concatenated ZIPs
         #    where 7z extracts only the decoy prefix and exits 0; falls back to 7z for AES/unsupported ZIPs)
-        if has_zip_magic(archive_path) and is_zip_file(archive_path):
+        if has_zip_magic(archive_path):
             attempted = True
             zip_attempted = True
             try:
@@ -510,6 +516,7 @@ class Archive(Package):
         return None, None, moved_any
 
     def start(self, path):
+        self._app_path_cache = {}
         extractor = (self.options.get(OPT_EXTRACTOR) or "auto").strip().lower()
         if extractor not in _SUPPORTED_EXTRACTORS:
             raise CuckooPackageError(
@@ -586,7 +593,11 @@ class Archive(Package):
                                 self._extract_with_backend(
                                     p, output_dir, password, try_multiple_passwords, extractor
                                 )
-                                extracted_archives.add(p)
+                                if os.listdir(output_dir):
+                                    extracted_archives.add(p)
+                                else:
+                                    nested_dirs.discard(output_dir)
+                                    shutil.rmtree(output_dir, ignore_errors=True)
                             except Exception as e:
                                 nested_dirs.discard(output_dir)
                                 shutil.rmtree(output_dir, ignore_errors=True)

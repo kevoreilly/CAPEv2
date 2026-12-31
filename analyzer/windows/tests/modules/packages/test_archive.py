@@ -306,6 +306,8 @@ def test_zip_utils_winrar_rarfile_and_zip_edge_cases(tmp_path, monkeypatch):
         "C:\\WinRAR.exe", str(winrar_out), str(tmp_path / "enc.rar"), "bad:good", try_multiple_passwords=True
     )
     assert seen_cmds[0][-1].endswith(os.sep)
+    assert "--" in seen_cmds[0]
+    assert seen_cmds[0][seen_cmds[0].index("--") + 1] == str(tmp_path / "enc.rar")
     assert "ok.exe" in extracted
     assert not (winrar_out / "empty_subdir").exists()
 
@@ -565,12 +567,16 @@ def test_is_probable_archive_excludes_zip_backed_documents_regardless_of_extensi
         {"AndroidManifest.xml": b"\x03\x00\x08\x00", "classes.dex": b"dex\n035\x00"},
     )
     real_zip_bin = make_zip(tmp_path / "payload.bin", {"drop.exe": b"MZ-DROP"})
+    traversal_decoy = make_zip(tmp_path / "traversal.bin", {"../[Content_Types].xml": b"<Types/>", "drop.exe": b"MZ-DROP"})
+    dot_slash_ooxml = make_zip(tmp_path / "dotslash.bin", {"./[Content_Types].xml": b"<Types/>", "word/document.xml": b"<w/>"})
 
     assert zip_utils.is_probable_archive(str(spoofed_ooxml)) is False
     assert zip_utils.is_probable_archive(str(unlisted_ooxml)) is False
     assert zip_utils.is_probable_archive(str(spoofed_odf)) is False
     assert zip_utils.is_probable_archive(str(spoofed_jar)) is False
     assert zip_utils.is_probable_archive(str(spoofed_apk)) is False
+    assert zip_utils.is_probable_archive(str(dot_slash_ooxml)) is False
+    assert zip_utils.is_probable_archive(str(traversal_decoy)) is True
     assert zip_utils.is_probable_archive(str(real_zip_bin)) is True
 
     # Single-member auto-unwrap must not unwrap a spoofed OOXML .doc into raw XML parts

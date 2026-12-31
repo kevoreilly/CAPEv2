@@ -173,17 +173,19 @@ def is_zip_file(file_path) -> bool:
         return False
 
 
-def is_non_recursive_zip_container(file_path) -> bool:
+def is_non_recursive_zip_container(file_path, check_magic: bool = True) -> bool:
     """Return True when a ZIP file is a ZIP-backed document/package (OOXML, ODF/EPUB, JAR, APK)."""
-    if not has_zip_magic(file_path):
+    if check_magic and not has_zip_magic(file_path):
         return False
     try:
         with ZipFile(file_path, "r") as archive:
             for idx, name in enumerate(archive.namelist()):
                 if idx >= _MAX_ZIP_INSPECT_MEMBERS:
                     break
-                normalized = name.replace("\\", "/").lstrip("./").lower()
-                if normalized in _NON_RECURSIVE_ZIP_MARKERS:
+                normalized = name.replace("\\", "/")
+                while normalized.startswith("./"):
+                    normalized = normalized[2:]
+                if normalized.lower() in _NON_RECURSIVE_ZIP_MARKERS:
                     return True
     except (BadZipfile, OSError, ValueError, RuntimeError):
         return False
@@ -211,15 +213,15 @@ def is_probable_archive(file_path) -> bool:
     if lower.endswith(NON_RECURSIVE_CONTAINER_EXTENSIONS):
         return False
 
-    prefix = _read_magic_prefix(file_path, 64)
-    if prefix.startswith(_ZIP_MAGICS):
-        return not is_non_recursive_zip_container(file_path)
-    if any(prefix.startswith(magic) for magic in _ARCHIVE_MAGICS):
-        return True
-
     try:
-        size = os.path.getsize(file_path)
         with open(file_path, "rb") as f:
+            prefix = f.read(64)
+            if prefix.startswith(_ZIP_MAGICS):
+                return not is_non_recursive_zip_container(file_path, check_magic=False)
+            if any(prefix.startswith(magic) for magic in _ARCHIVE_MAGICS):
+                return True
+
+            size = os.fstat(f.fileno()).st_size
             if size >= 265:
                 f.seek(257)
                 if f.read(5) == b"ustar":
@@ -288,9 +290,10 @@ def extract_archive(seven_zip_path, archive_path, extract_path, password="infect
     passwords = _password_candidates(password, try_multiple_passwords)
 
     for candidate in passwords:
-        log.debug([seven_zip_path, "x", f"-p{candidate}", "-y", f"-o{extract_path}", archive_path])
+        cmd = [seven_zip_path, "x", f"-p{candidate}", "-y", f"-o{extract_path}", "--", archive_path]
+        log.debug(cmd)
         result = subprocess.run(
-            [seven_zip_path, "x", f"-p{candidate}", "-y", f"-o{extract_path}", archive_path],
+            cmd,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
@@ -327,7 +330,7 @@ def get_file_names(seven_zip_path, archive_path, password="infected", try_multip
     passwords = _password_candidates(password, try_multiple_passwords)
 
     for candidate in passwords:
-        cmd = [seven_zip_path, "l", "-y", f"-p{candidate}", "-sccUTF-8", archive_path]
+        cmd = [seven_zip_path, "l", "-y", f"-p{candidate}", "-sccUTF-8", "--", archive_path]
         log.debug(cmd)
         p = subprocess.run(
             cmd,
@@ -712,7 +715,7 @@ def winrar_extractor(winrar_binary, extract_path, archive_path, password="infect
     last_error = ""
 
     for candidate in passwords:
-        cmd = [winrar_binary, "x", "-ibck", "-y", f"-p{candidate}", archive_path, dest_arg]
+        cmd = [winrar_binary, "x", "-ibck", "-y", f"-p{candidate}", "--", archive_path, dest_arg]
         log.debug(cmd)
         p = subprocess.run(
             cmd,

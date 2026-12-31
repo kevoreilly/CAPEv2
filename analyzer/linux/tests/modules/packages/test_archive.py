@@ -568,6 +568,8 @@ def test_linux_zip_utils_unrar_wrong_password_and_zip_edge_cases(monkeypatch, tm
         "/usr/bin/unrar", str(out_dir), str(tmp_path / "enc.rar"), "bad:good", try_multiple_passwords=True
     )
     assert seen_cmds[0][-1].endswith(os.sep)
+    assert "--" in seen_cmds[0]
+    assert seen_cmds[0][seen_cmds[0].index("--") + 1] == str(tmp_path / "enc.rar")
     assert "run.sh" in entries
     assert not (out_dir / "partial_dir").exists()
 
@@ -743,11 +745,15 @@ def test_linux_is_probable_archive_excludes_zip_backed_documents(monkeypatch, tm
         {"AndroidManifest.xml": b"\x03\x00\x08\x00", "classes.dex": b"dex\n035\x00"},
     )
     real_zip_bin = make_zip(tmp_path / "payload.bin", {"run.sh": b"echo ok\n"})
+    traversal_decoy = make_zip(tmp_path / "traversal.bin", {"../[Content_Types].xml": b"<Types/>", "run.sh": b"echo ok\n"})
+    dot_slash_ooxml = make_zip(tmp_path / "dotslash.bin", {"./[Content_Types].xml": b"<Types/>", "word/document.xml": b"<w/>"})
 
     assert zip_utils.is_probable_archive(str(spoofed_ooxml)) is False
     assert zip_utils.is_probable_archive(str(spoofed_odf)) is False
     assert zip_utils.is_probable_archive(str(spoofed_jar)) is False
     assert zip_utils.is_probable_archive(str(spoofed_apk)) is False
+    assert zip_utils.is_probable_archive(str(dot_slash_ooxml)) is False
+    assert zip_utils.is_probable_archive(str(traversal_decoy)) is True
     assert zip_utils.is_probable_archive(str(real_zip_bin)) is True
 
     # Single-member auto-unwrap and recursion_depth=1 must not unwrap spoofed OOXML
@@ -768,5 +774,16 @@ def test_linux_is_probable_archive_excludes_zip_backed_documents(monkeypatch, tm
         assert upload.call_args.args[1] == ["invoice.doc"]
     finally:
         pkg.finish()
+
+
+def test_linux_discover_extracted_files_skips_broken_symlinks(monkeypatch, tmp_path):
+    monkeypatch.setattr(abstracts, "NetlogFile", Mock)
+    root = tmp_path / "extract"
+    root.mkdir()
+    (root / "real.sh").write_text("echo ok\n")
+    os.symlink(str(root / "missing.sh"), root / "broken_link")
+
+    pkg = archive.Archive(options={})
+    assert pkg._discover_extracted_files(str(root), set()) == ["real.sh"]
 
 

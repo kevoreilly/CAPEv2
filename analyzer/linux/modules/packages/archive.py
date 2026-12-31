@@ -1,6 +1,7 @@
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -75,10 +76,16 @@ class Archive(Package):
     option_names = sorted(set(ARCHIVE_OPTIONS + (OPT_ARGUMENTS, OPT_MULTI_PASSWORD)))
 
     def _try_get_app(self, application: str):
+        cache = getattr(self, "_app_path_cache", None)
+        if cache is not None and application in cache:
+            return cache[application]
         try:
-            return self.get_path_app_in_path(application)
+            resolved = self.get_path_app_in_path(application)
         except CuckooPackageError:
-            return None
+            resolved = None
+        if cache is not None:
+            cache[application] = resolved
+        return resolved
 
     def _find_seven_zip(self):
         return self._try_get_app("7z") or self._try_get_app("7zz")
@@ -141,7 +148,7 @@ class Archive(Package):
 
         # 1. Python stdlib zipfile first for ZIP-magic archives (handles concatenated ZIPs
         #    where 7z extracts only the decoy prefix and exits 0; falls back to 7z for AES/unsupported ZIPs)
-        if has_zip_magic(archive_path) and is_zip_file(archive_path):
+        if has_zip_magic(archive_path):
             attempted = True
             zip_attempted = True
             try:
@@ -256,12 +263,19 @@ class Archive(Package):
 
     def _discover_extracted_files(self, root: str, extracted_archives: set) -> list:
         resolved_root = os.path.realpath(root)
-        return [
-            os.path.relpath(p, root)
-            for r, _, files in os.walk(root)
-            for f in files
-            if (p := os.path.join(r, f)) not in extracted_archives and is_within_root(resolved_root, p)
-        ]
+        discovered = []
+        for r, _, files in os.walk(root):
+            for f in files:
+                p = os.path.join(r, f)
+                if p in extracted_archives or not is_within_root(resolved_root, p):
+                    continue
+                try:
+                    if not stat.S_ISREG(os.stat(p).st_mode):
+                        continue
+                except OSError:
+                    continue
+                discovered.append(os.path.relpath(p, root))
+        return discovered
 
     def _resolve_target_member(self, root: str, file_name: str, file_names: list) -> str:
         """Resolve OPT_FILE directly in root or inside nested-* extracted subdirectories."""
@@ -302,6 +316,7 @@ class Archive(Package):
                 self._extraction_dir.cleanup()
 
     def _start(self, path, root):
+        self._app_path_cache = {}
         extractor = (self.options.get(OPT_EXTRACTOR) or "auto").strip().lower()
         if extractor not in _SUPPORTED_EXTRACTORS:
             raise CuckooPackageError(
@@ -344,7 +359,10 @@ class Archive(Package):
                         try:
                             try_multiple_passwords = attempt_multiple_passwords(self.options, password)
                             self._extract_with_backend(p, output_dir, password, try_multiple_passwords, extractor)
-                            extracted_archives.add(p)
+                            if os.listdir(output_dir):
+                                extracted_archives.add(p)
+                            else:
+                                shutil.rmtree(output_dir, ignore_errors=True)
                         except Exception as e:
                             shutil.rmtree(output_dir, ignore_errors=True)
                             log.warning("Extraction failed for %s: %s", p, e)

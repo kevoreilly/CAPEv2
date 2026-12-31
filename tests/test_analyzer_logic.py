@@ -457,6 +457,39 @@ def test_windows_abstracts_execute_interesting_file_sets_subfolder_curdir(window
     assert "OPT_CURDIR" not in pkg.options
 
 
+@pytest.mark.parametrize(
+    "filename,expected_kind",
+    [
+        ("Technical Drawing & Rev2.bat", "start"),
+        ("Technical Drawing & Rev2.js", "wscript"),
+        ("Technical Drawing & Rev2.xyz", "start"),
+    ],
+)
+def test_windows_abstracts_execute_interesting_file_cmd_quoting(windows_abstracts_mod, tmp_path, filename, expected_kind):
+    from unittest.mock import MagicMock
+
+    root = tmp_path / "extracted"
+    sub = root / "Docs & Specs"
+    sub.mkdir(parents=True)
+    sample = sub / filename
+    sample.write_text("echo test\n")
+
+    pkg = windows_abstracts_mod.Package(options={})
+    cmd_exe = "C:\\Windows\\System32\\cmd.exe"
+    wscript_exe = "C:\\Windows\\System32\\wscript.exe"
+    pkg.get_path = MagicMock(return_value=cmd_exe)
+    pkg.get_path_app_in_path = MagicMock(return_value=wscript_exe)
+    pkg.execute = MagicMock(return_value=4321)
+
+    pid = pkg.execute_interesting_file(str(root), sample.name, str(sample))
+    assert pid == 4321
+    if expected_kind == "wscript":
+        expected_args = f'/c "cd /d "{sub}" && "{wscript_exe}" "{sample}""'
+    else:
+        expected_args = f'/c "cd /d "{sub}" && start /wait "" "{sample}""'
+    pkg.execute.assert_called_once_with(cmd_exe, expected_args, str(sample))
+
+
 def test_windows_zip_utils_extract_archive_and_upload_containment(monkeypatch, tmp_path):
     import importlib.util
     import sys

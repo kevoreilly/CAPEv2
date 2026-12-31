@@ -152,6 +152,33 @@ class TestSanitizePathname:
         assert utils.sanitize_pathname("\nabc") == "\\x0aabc"
 
 
+class TestTruncateFilename:
+    def test_short_name_unchanged(self):
+        assert utils.truncate_filename("report.txt") == "report.txt"
+
+    def test_no_extension_is_truncated(self):
+        out = utils.truncate_filename("a" * 60)
+        assert out == "a" * utils.sanitize_to_len
+        assert len(out) == utils.sanitize_to_len
+
+    def test_long_extension_is_bounded(self):
+        # Regression test: a long extension used to bypass the length cap and
+        # silently mangle the base name via negative-index slicing.
+        out = utils.truncate_filename("payload." + "x" * 60)
+        assert len(out) <= utils.sanitize_to_len
+        # The extension (what malware typically inspects) is preserved/capped,
+        # not corrupted, and the name is never kept from its tail.
+        assert out.endswith("x" * (len(out) - out.index(".") - 1))
+        assert "." in out
+
+    def test_long_name_and_extension_bounded(self):
+        out = utils.truncate_filename("important_document." + "evil" * 20)
+        assert len(out) <= utils.sanitize_to_len
+
+    def test_trailing_dot_preserved(self):
+        assert utils.truncate_filename("file.") == "file."
+
+
 class TestPrettyPrintRetval:
     def test_pretty_print_retval_no_lookup(self):
         assert utils.pretty_print_retval(status=False, retval="0") is None

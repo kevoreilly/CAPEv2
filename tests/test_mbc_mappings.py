@@ -9,20 +9,30 @@ from modules.reporting.mitre import MITRE_TTPS
 
 def test_mbc_only_rows_follow_mapped_signatures(monkeypatch):
     monkeypatch.setitem(ttpDict, "T1033", "T1033")
-    monkeypatch.delitem(ttpDict, "T9999", raising=False)
+    monkeypatch.delitem(ttpDict, "U1225", raising=False)
+    monkeypatch.delitem(ttpDict, "INVALID", raising=False)
     rows = mapTTP(
         [
-            {"signature": "unknown", "ttp": "T9999"},
+            {"signature": "unknown", "ttp": "INVALID"},
             {"signature": "mapped", "ttp": "T1033"},
             {"signature": "subtechnique", "ttp": "T1071.001"},
+            {"signature": "unprotect", "ttp": "U1225"},
         ],
-        {"only": ["C0002"], "empty": [], "subtechnique": ["C0003"], "mapped": ["C0004"], "unknown": ["C0005"]},
+        {
+            "only": ["C0002"],
+            "empty": [],
+            "subtechnique": ["C0003"],
+            "mapped": ["C0004"],
+            "unknown": ["C0005"],
+            "unprotect": ["C0006"],
+        },
     )
     assert rows == [
         {"signature": "mapped", "ttps": ["T1033"], "mbcs": ["C0004"]},
+        {"signature": "subtechnique", "ttps": ["T1071.001"], "mbcs": ["C0003"]},
         {"signature": "only", "ttps": [], "mbcs": ["C0002"]},
-        {"signature": "subtechnique", "ttps": [], "mbcs": ["C0003"]},
         {"signature": "unknown", "ttps": [], "mbcs": ["C0005"]},
+        {"signature": "unprotect", "ttps": [], "mbcs": ["C0006"]},
     ]
 
 

@@ -572,3 +572,41 @@ def test_windows_long_filename_matches_uploaded_config(tmp_path, monkeypatch, ca
     config = next(call.kwargs["files"]["file"] for call in gm.post.call_args_list if call.args[0] == "/store")
     assert f"file_name = {relative}" in config.splitlines()
     gm._store_file.assert_called_once_with(str(sample), "C:\\Temp\\" + relative, filename="sample.bin")
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+def test_analyzer_zipfile_includes_shared_and_skips_tests_and_bytecode(tmp_path, platform):
+    import subprocess
+    import sys
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    raw = guest_mod.analyzer_zipfile(platform)
+    with ZipFile(BytesIO(raw), "r") as zf:
+        names = set(zf.namelist())
+        assert "analyzer.py" in names
+        assert "shared/__init__.py" in names
+        assert "shared/archive_utils.py" in names
+        assert "shared/exceptions.py" in names
+        assert "shared/hashing.py" in names
+        assert "shared/rand.py" in names
+        assert not any("__pycache__" in n or n.endswith((".pyc", ".pyo")) for n in names)
+        assert not any(n == "tests" or n.startswith("tests/") for n in names)
+
+        extract_dir = tmp_path / platform
+        zf.extractall(extract_dir)
+
+    # Verify extracted guest tree imports shared modules standalone (no repo root on sys.path)
+    code = (
+        "import sys; "
+        f"sys.path = [{str(extract_dir)!r}] + [p for p in sys.path if 'CAPEv2' not in p]; "
+        "from lib.common.exceptions import CuckooPackageError; "
+        "from lib.common.hashing import hash_file, sha256_file; "
+        "from lib.common.rand import random_string, random_integer; "
+        "from shared.exceptions import CuckooPackageError as SharedErr; "
+        "assert CuckooPackageError is SharedErr; "
+        "assert len(random_string(6)) == 6; "
+        "assert 100 <= random_integer(3) <= 999"
+    )
+    proc = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr

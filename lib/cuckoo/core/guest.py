@@ -39,6 +39,25 @@ db = Database()
 cfg = Config()
 
 
+_ANALYZER_ZIP_SKIP_DIRS = frozenset(("__pycache__", "tests"))
+
+
+def _write_dir_to_zip(zip_file: ZipFile, base_dir: str, zip_prefix: str = ""):
+    """Walk base_dir and add its runtime files to zip_file under optional zip_prefix."""
+    base_abs = os.path.abspath(base_dir)
+    base_len = len(base_abs)
+    for cur_root, dirs, files in os.walk(base_dir):
+        dirs[:] = [d for d in dirs if d not in _ANALYZER_ZIP_SKIP_DIRS]
+        rel_dir = os.path.abspath(cur_root)[base_len:].lstrip(os.sep)
+        for name in files:
+            if name.endswith((".pyc", ".pyo")):
+                continue
+            path = os.path.join(cur_root, name)
+            parts = [p for p in (zip_prefix, rel_dir, name) if p]
+            archive_name = "/".join(p.replace("\\", "/") for p in parts)
+            zip_file.write(path, archive_name)
+
+
 def analyzer_zipfile(platform):
     """Create the zip file that is sent to the Guest."""
     t = timeit.default_timer()
@@ -49,20 +68,18 @@ def analyzer_zipfile(platform):
     # Select the proper analyzer's folder according to the operating
     # system associated with the current machine.
     root = os.path.join(CUCKOO_ROOT, "analyzer", platform)
-    root_len = len(os.path.abspath(root))
 
     if not path_exists(root):
         log.error("No valid analyzer found at path: %s", root)
         raise CuckooGuestError(f"No valid analyzer found for {platform} platform!")
 
     # Walk through everything inside the analyzer's folder and write
-    # them to the zip archive.
-    for root, dirs, files in os.walk(root):
-        archive_root = os.path.abspath(root)[root_len:]
-        for name in files:
-            path = os.path.join(root, name)
-            archive_name = os.path.join(archive_root, name)
-            zip_file.write(path, archive_name)
+    # them to the zip archive, alongside shared cross-platform modules.
+    _write_dir_to_zip(zip_file, root)
+
+    shared_root = os.path.join(CUCKOO_ROOT, "analyzer", "shared")
+    if path_exists(shared_root):
+        _write_dir_to_zip(zip_file, shared_root, zip_prefix="shared")
 
     zip_file.close()
     data = zip_data.getvalue()

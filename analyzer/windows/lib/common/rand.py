@@ -1,19 +1,6 @@
-import random
-import string
+try:
+    from shared.rand import random_integer, random_string
+except ImportError:
+    from analyzer.shared.rand import random_integer, random_string
 
-
-def random_string(minimum, maximum=None, charset=None):
-    if maximum is None:
-        maximum = minimum
-
-    count = random.randint(minimum, maximum)
-    if not charset:
-        return "".join(random.choice(string.ascii_letters) for _ in range(count))
-
-    return "".join(random.choice(charset) for _ in range(count))
-
-
-def random_integer(digits):
-    start = 10 ** (digits - 1)
-    end = (10**digits) - 1
-    return random.randint(start, end)
+__all__ = ["random_integer", "random_string"]

@@ -545,3 +545,30 @@ def test_pinning_sends_task_token(monkeypatch, token):
     with pytest.raises(RuntimeError, match="stop"):
         gm.start_analysis(options)
     get.assert_called_with("/pinning", headers={"X-CAPE-Auth-Token": token} if token else None)
+
+
+@pytest.mark.parametrize("category", ["file", "archive"])
+@pytest.mark.parametrize("subdir", [False, True])
+def test_windows_long_filename_matches_uploaded_config(tmp_path, monkeypatch, category, subdir):
+    gm = GuestManager("vm", "127.0.0.1", "windows", 77, None)
+    gm.analyzer_path = r"C:\analyzer"
+    sample = tmp_path / ("a" * 64 + ".vbs")
+    sample.write_bytes(b"test")
+    monkeypatch.setattr("lib.cuckoo.common.utils.sanitize_len", 32)
+    monkeypatch.setattr("lib.cuckoo.common.utils.sanitize_to_len", 24)
+    name = guest_mod.sanitize_filename(sample.name)
+    assert name != sample.name
+    relative = "77\\" + name if subdir else name
+    response = mock.Mock(status_code=200)
+    response.json.return_value = {"version": "0.22", "features": ["subdir_upload"] if subdir else []}
+    monkeypatch.delenv("CAPE_DBG", raising=False)
+    for method in ("wait_available", "query_environ", "upload_analyzer", "upload_scripts", "post", "_store_file"):
+        monkeypatch.setattr(gm, method, mock.Mock())
+    monkeypatch.setattr(gm, "get", mock.Mock(return_value=response))
+    monkeypatch.setattr(gm, "get_status_from_db", lambda: "starting")
+    monkeypatch.setattr(gm, "determine_temp_path", lambda: r"C:\Temp")
+    gm.start_analysis({"id": 77, "category": category, "target": str(sample), "file_name": sample.name, "timeout": 30, "options": ""})
+
+    config = next(call.kwargs["files"]["file"] for call in gm.post.call_args_list if call.args[0] == "/store")
+    assert f"file_name = {relative}" in config.splitlines()
+    gm._store_file.assert_called_once_with(str(sample), "C:\\Temp\\" + relative, filename="sample.bin")

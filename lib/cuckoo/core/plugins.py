@@ -564,7 +564,7 @@ class RunSignatures:
         if signature.name in overlay:
             attrs = overlay[signature.name]
             for attr, value in attrs.items():
-                if attr in ("ttps", "mbcs"):
+                if isinstance(value, (list, dict, tuple, set)):
                     value = deepcopy(value)
                 setattr(signature, attr, value)
 

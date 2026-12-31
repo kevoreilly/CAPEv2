@@ -1150,7 +1150,18 @@ class Signature:
 
     def __init__(self, results=None):
         # Rules extend class defaults in place, including lists inside MBC mappings.
-        for attr in ("mbcs", "ttps"):
+        for attr in (
+            "categories",
+            "families",
+            "authors",
+            "references",
+            "mbcs",
+            "ttps",
+            "filter_processnames",
+            "filter_apinames",
+            "filter_categories",
+            "filter_analysistypes",
+        ):
             # Avoid evaluating computed properties before results are available.
             default = getattr_static(self, attr)
             if isinstance(default, (list, dict, tuple, set)):

@@ -16,13 +16,13 @@ if os.path.exists(ttps_map_file):
 
 
 # Read the config file
-def mapTTP(oldTTPs: list, mbcs: list):
+def mapTTP(oldTTPs: list, mbcs: dict):
     """
     Maps old TTPs (Tactics, Techniques, and Procedures) to a new format and groups them by signature.
 
     Args:
         oldTTPs (list): A list of dictionaries containing old TTPs. Each dictionary should have a "ttp" key.
-        mbcs (list): A list of MBCs (Malware Behavior Catalog) mapped by signature.
+        mbcs (dict): Malware Behavior Catalog codes keyed by signature.
 
     Returns:
         list: A list of dictionaries where each dictionary contains:
@@ -42,6 +42,12 @@ def mapTTP(oldTTPs: list, mbcs: list):
             grouped_ttps[signature].append(mapped)
         elif ATTCK_TECHNIQUE_ID.fullmatch(ttp):
             grouped_ttps[signature].append(ttp)
+
+    # Keep ATT&CK rows in their existing order, then append MBC-only signatures
+    # in match order, including rules whose techniques were filtered above.
+    for signature, codes in mbcs.items():
+        if codes and signature not in grouped_ttps:
+            grouped_ttps[signature] = []
 
     return [
         {"signature": signature, "ttps": list(dict.fromkeys(ttps)), "mbcs": mbcs.get(signature, [])}

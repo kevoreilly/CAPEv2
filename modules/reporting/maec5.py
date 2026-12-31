@@ -718,22 +718,32 @@ class MaecReport(Report):
         if not results.get("ttps") or not hasattr(self, "mitre"):
             return
 
+        # Accept grouped rows and legacy single-technique rows. An MBC-only
+        # signature has no ATT&CK entry. Keep the first signature per technique.
+        owners = {}
+        for row in results["ttps"]:
+            for tid in row.get("ttps") or (row.get("ttp"),):
+                if tid:
+                    owners.setdefault(tid, row["signature"])
+        if not owners:
+            return
+
         maec_attcks = []
         for tactic in self.mitre.enterprise.tactics:
             for technique in tactic.techniques:
-                if results["ttps"]:
-                    list_of_ttps = [dictionary["ttp"] for dictionary in results["ttps"]]
-                    if technique.id in list_of_ttps:
-                        maec_attck = {
-                            tactic.name: {
-                                "technique_id": technique.id,
-                                "ttp_name": technique.name,
-                                "description": technique.description,
-                                "signature": results["ttps"][list_of_ttps.index(technique.id)]["signature"],
-                            }
+                tid = getattr(technique, "technique_id", None)
+                if tid not in owners:
+                    tid = getattr(technique, "id", None)
+                if tid in owners:
+                    maec_attck = {
+                        tactic.name: {
+                            "technique_id": tid,
+                            "ttp_name": technique.name,
+                            "description": technique.description,
+                            "signature": owners[tid],
                         }
-
-                        maec_attcks.append(maec_attck)
+                    }
+                    maec_attcks.append(maec_attck)
 
         if maec_attcks:
             self.primaryInstance["mitre_attck"] = maec_attcks

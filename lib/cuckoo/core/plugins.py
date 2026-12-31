@@ -12,6 +12,7 @@ import sys
 import timeit
 from collections import defaultdict
 from contextlib import suppress
+from copy import deepcopy
 
 from packaging.version import Version
 
@@ -563,6 +564,8 @@ class RunSignatures:
         if signature.name in overlay:
             attrs = overlay[signature.name]
             for attr, value in attrs.items():
+                if attr in ("ttps", "mbcs"):
+                    value = deepcopy(value)
                 setattr(signature, attr, value)
 
     def _check_signature_version(self, current):

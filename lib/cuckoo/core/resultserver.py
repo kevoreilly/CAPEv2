@@ -1269,7 +1269,7 @@ class ResultServer(metaclass=Singleton):
             if worker.is_alive() and worker.set_task(task.id, main_task_id=main_task_id):
                 log.debug("Task #%d: Registered with worker for %s", task.id, machine.ip)
                 return
-            log.warning("Replacing unresponsive ResultServer worker for %s (pid %d)", machine.ip, worker.pid)
+            log.warning("Replacing unresponsive ResultServer worker for %s (pid %s)", machine.ip, worker.pid)
             self._discard_worker(machine.ip, worker)
 
         # One fresh attempt only, even when the replacement also fails.

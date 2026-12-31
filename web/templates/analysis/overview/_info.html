@@ -117,7 +117,7 @@
                     </tr>
                     {% if reports_exist %}
                         <tr>
-                            {% if config.jsondump and reports_exist.json or config.reporthtml and reports_exist.html or config.reporthtmlsummary and reports_exist.htmlsummary or config.reportpdf and reports_exist.pdf or config.maec41 and reports_exist.maec or config.maec5 and reports_exist.maec5 or config.mmdef and reports_exist.metadata or config.misp and reports_exist.misp or config.litereport and reports_exist.litereport or config.cents and reports_exist.cents %}
+                            {% if config.jsondump and reports_exist.json or config.reporthtml and reports_exist.html or config.reporthtmlsummary and reports_exist.htmlsummary or config.reportpdf and reports_exist.pdf or config.maec41 and reports_exist.maec or config.maec5 and reports_exist.maec5 or config.mmdef and reports_exist.metadata or config.misp and reports_exist.misp or config.litereport and reports_exist.litereport or config.navigator and reports_exist.navigator or config.cents and reports_exist.cents %}
                             <th class="align-middle">Reports</th>
                             <td colspan="10">
                                 {% if config.jsondump and reports_exist.json %}
@@ -146,6 +146,9 @@
                                 {% endif %}
                                 {% if config.litereport and reports_exist.litereport %}
                                 <a href="{% url "filereport" analysis.info.id "litereport" %}" class="btn btn-sm btn-outline-light m-1">Lite</a>
+                                {% endif %}
+                                {% if config.navigator and reports_exist.navigator %}
+                                <a href="{% url "filereport" analysis.info.id "navigator" %}" class="btn btn-sm btn-outline-light m-1">ATT&amp;CK Navigator</a>
                                 {% endif %}
                                 {% if config.cents and reports_exist.cents %}
                                 <a href="{% url "filereport" analysis.info.id "cents" %}" class="btn btn-sm btn-outline-light m-1">CENTS</a>

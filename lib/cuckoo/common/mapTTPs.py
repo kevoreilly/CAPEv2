@@ -3,6 +3,7 @@ import os
 from collections import defaultdict
 
 from lib.cuckoo.common.abstracts import CUCKOO_ROOT
+from lib.cuckoo.common.integrations.mitre import ATTCK_TECHNIQUE_ID
 
 ttpDict = {}
 ttps_map_file = os.path.join(CUCKOO_ROOT, "data", "mitre", "TTPs.json")
@@ -29,19 +30,18 @@ def mapTTP(oldTTPs: list, mbcs: list):
             - "ttps" (list): A list of unique TTPs associated with the signature.
             - "mbcs" (list): A list of MBCs associated with the signature.
     """
-    ttpsList = []
     grouped_ttps = defaultdict(list)
 
     for ttpObj in oldTTPs:
-        if "." in ttpObj["ttp"]:
+        ttp = ttpObj.get("ttp")
+        signature = ttpObj.get("signature")
+        if not isinstance(ttp, str) or not signature:
             continue
-        elif ttpDict.get(ttpObj["ttp"]):
-            ttpObj["ttp"] = ttpDict.get(ttpObj["ttp"])
-            ttpsList.append(ttpObj)
-            continue
-
-    for item in ttpsList:
-        grouped_ttps[item["signature"]].append(item["ttp"])
+        mapped = ttpDict.get(ttp)
+        if mapped:
+            grouped_ttps[signature].append(mapped)
+        elif ATTCK_TECHNIQUE_ID.fullmatch(ttp):
+            grouped_ttps[signature].append(ttp)
 
     return [
         {"signature": signature, "ttps": list(dict.fromkeys(ttps)), "mbcs": mbcs.get(signature, [])}

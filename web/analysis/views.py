@@ -3128,6 +3128,8 @@ def report(request, task_id):
                 reports_exist["misp"] = True
             elif f == "lite.json":
                 reports_exist["litereport"] = True
+            elif f == "navigator.json":
+                reports_exist["navigator"] = True
             elif f == "cents.json":
                 reports_exist["cents"] = True
 
@@ -3792,6 +3794,7 @@ def filereport(request, task_id, category):
         "metadata": "report.metadata.xml",
         "misp": "misp.json",
         "litereport": "lite.json",
+        "navigator": "navigator.json",
         "cents": "cents.rules",
         "parti": "report.parti",
     }

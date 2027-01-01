@@ -3,32 +3,28 @@
 <!-- Threat Intelligence -->
 {% if analysis.threatintelligence.families or analysis.threatintelligence.actors %}
     <section id="threat-intel" class="mb-4">
-        <div class="card bg-dark border-secondary">
-            <div class="card-header border-secondary">
-                <h5 class="mb-0 text-white"><i class="fas fa-project-diagram me-2 text-danger"></i> Threat Intelligence</h5>
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-project-diagram me-2 text-danger"></i>Threat Intelligence</h5>
             </div>
-            <div class="card-body p-0">
+            <div class="card-body p-3">
                 {% if analysis.threatintelligence.families %}
                 <div class="accordion" id="threatIntelAccordion">
                 {% regroup analysis.threatintelligence.families by family_id as ti_groups %}
                 {% for grp in ti_groups %}
                     {% with first=grp.list.0 %}
-                    <div class="card bg-dark border-bottom border-secondary m-3">
+                    <div class="card mb-2">
                         <div class="card-header p-0" id="ti-heading-{{forloop.counter}}">
-                            <h2 class="mb-0">
-                                <button class="btn btn-block text-start p-3 d-flex align-items-center justify-content-between text-decoration-none shadow-none collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#ti-collapse-{{forloop.counter}}" aria-expanded="false" aria-controls="ti-collapse-{{forloop.counter}}">
-                                    <span class="text-white font-weight-bold">
-                                        <i class="fas fa-bug me-2" style="color: #39ff14;"></i> {{ first.common_name }}
-                                    </span>
-                                    <i class="fas fa-chevron-down m-1i"></i>
-                                </button>
-                            </h2>
+                            <button class="cape-collapse-trigger collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#ti-collapse-{{forloop.counter}}" aria-expanded="false" aria-controls="ti-collapse-{{forloop.counter}}">
+                                <span><i class="fas fa-bug me-2 text-success"></i>{{ first.common_name }}</span>
+                                <i class="fas fa-chevron-down cape-chevron"></i>
+                            </button>
                         </div>
                         <div id="ti-collapse-{{forloop.counter}}" class="collapse" aria-labelledby="ti-heading-{{forloop.counter}}" data-bs-parent="#threatIntelAccordion">
-                            <div class="card-body bg-dark text-white">
+                            <div class="card-body">
                                 {% if first.provenance %}
-                                    <p class="small mb-3"><span class="text-muted">Detection sources:</span>
-                                        {% for p in first.provenance %}<span class="badge bg-dark border border-secondary me-1 text-monospace">{{ p }}</span>{% endfor %}
+                                    <p class="small mb-3"><span class="text-body-secondary">Detection sources:</span>
+                                        {% for p in first.provenance %}<span class="badge bg-dark me-1 font-monospace">{{ p }}</span>{% endfor %}
                                     </p>
                                 {% endif %}
                                 {% for card in grp.list %}
@@ -104,25 +100,23 @@
                 {% regroup analysis.threatintelligence.actors by actor_id as ta_groups %}
                 {% for grp in ta_groups %}
                     {% with first=grp.list.0 %}
-                    <div class="card bg-dark border-bottom border-secondary m-3">
+                    <div class="card mb-2">
                         <div class="card-header p-0" id="ta-heading-{{forloop.counter}}">
-                            <h2 class="mb-0">
-                                <button class="btn btn-block text-start p-3 d-flex align-items-center justify-content-between text-decoration-none shadow-none collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#ta-collapse-{{forloop.counter}}" aria-expanded="false" aria-controls="ta-collapse-{{forloop.counter}}">
-                                    <span class="text-white font-weight-bold d-flex align-items-center">
-                                        <svg viewBox="0 0 512 512" style="width:18px;height:18px;border-radius:50%;box-shadow:0 0 6px rgba(255,0,0,0.8);" class="me-2 flex-shrink-0"><use href="#ti-actor-icon"/></svg>
-                                        {{ first.common_name }}
-                                        {% if first.actor_id %}<span class="badge bg-secondary ms-2 text-monospace">{{ first.actor_id }}</span>{% endif %}
-                                        {% if first.country %}<span class="badge bg-dark border border-secondary ms-1">{{ first.country }}</span>{% endif %}
-                                    </span>
-                                    <i class="fas fa-chevron-down m-1i"></i>
-                                </button>
-                            </h2>
+                            <button class="cape-collapse-trigger collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#ta-collapse-{{forloop.counter}}" aria-expanded="false" aria-controls="ta-collapse-{{forloop.counter}}">
+                                <span class="d-flex align-items-center">
+                                    <svg viewBox="0 0 512 512" style="width:18px;height:18px;border-radius:50%;box-shadow:0 0 6px rgba(255,0,0,0.8);" class="me-2 flex-shrink-0"><use href="#ti-actor-icon"/></svg>
+                                    {{ first.common_name }}
+                                    {% if first.actor_id %}<span class="badge bg-secondary ms-2 font-monospace">{{ first.actor_id }}</span>{% endif %}
+                                    {% if first.country %}<span class="badge bg-dark ms-1">{{ first.country }}</span>{% endif %}
+                                </span>
+                                <i class="fas fa-chevron-down cape-chevron"></i>
+                            </button>
                         </div>
                         <div id="ta-collapse-{{forloop.counter}}" class="collapse" aria-labelledby="ta-heading-{{forloop.counter}}" data-bs-parent="#threatActorAccordion">
-                            <div class="card-body bg-dark text-white">
+                            <div class="card-body">
                                 {% if first.provenance %}
-                                    <p class="small mb-3"><span class="text-muted">Attribution sources:</span>
-                                        {% for p in first.provenance %}<span class="badge bg-dark border border-secondary me-1 text-monospace">{{ p }}</span>{% endfor %}
+                                    <p class="small mb-3"><span class="text-body-secondary">Attribution sources:</span>
+                                        {% for p in first.provenance %}<span class="badge bg-dark me-1 font-monospace">{{ p }}</span>{% endfor %}
                                     </p>
                                 {% endif %}
                                 {% for card in grp.list %}

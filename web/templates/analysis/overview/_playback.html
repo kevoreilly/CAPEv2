@@ -3,14 +3,12 @@
 <script src="{{ STATIC_URL }}js/guac-playback.js"></script>
 <script src="{{ STATIC_URL }}js/guacamole-1.6.0-all.min.js"></script>
 
-<div class="card bg-dark border-secondary mb-3">
-    <div class="card-header border-secondary" id="headingPlayback">
-        <h5 class="mb-0">
-            <button class="btn btn-link btn-block text-start text-white text-decoration-none collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#playback" aria-expanded="false" aria-controls="playback" onclick="playit()">
-                <i class="fas fa-video me-2 text-success"></i> Session Playback
-                <i class="fas fa-chevron-down float-end mt-1"></i>
-            </button>
-        </h5>
+<div class="card mb-3">
+    <div class="card-header p-0" id="headingPlayback">
+        <button class="cape-collapse-trigger collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#playback" aria-expanded="false" aria-controls="playback" onclick="playit()">
+            <span><i class="fas fa-video me-2 text-success"></i>Session Playback</span>
+            <i class="fas fa-chevron-down cape-chevron"></i>
+        </button>
     </div>
     <div id="playback" class="collapse" aria-labelledby="headingPlayback">
         <div class="card-body bg-black p-0">

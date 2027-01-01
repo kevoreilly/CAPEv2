@@ -1,20 +1,20 @@
 {% load key_tags %}
 {% load analysis_tags %}
 
-<div id="file-info-{{file.sha256}}" class="card bg-dark border-secondary mb-3">
-    <div class="card-header border-secondary d-flex justify-content-between align-items-center">
-        <h5 class="mb-0 text-white"><i class="fas fa-file-alt me-2 text-info"></i> File Information</h5>
+<div id="file-info-{{file.sha256}}" class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0"><i class="fas fa-file-alt me-2 text-info"></i>File Information</h5>
         <div class="d-flex align-items-center">
             <i id="indicator-{{file.sha256}}" class="fas fa-spinner fa-spin htmx-indicator me-2 text-warning" style="display: none;"></i>
             {% if file.dropdir %}
-                <a href="{% url "file" tab_name id file.dropdir %}" class="btn btn-sm btn-outline-light"><i class="fas fa-download"></i> Download</a>
+                <a href="{% url "file" tab_name id file.dropdir %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-download me-1"></i>Download</a>
             {% else %}
                 <div class="btn-group btn-group-sm">
                     {% if not config.zipped_download %}
-                        <a href="{% url "file" tab_name id file.sha256 %}" class="btn btn-outline-light" data-bs-toggle="tooltip" title="Download file"><i class="fas fa-download"></i></a>
+                        <a href="{% url "file" tab_name id file.sha256 %}" class="btn btn-outline-secondary" data-bs-toggle="tooltip" title="Download file"><i class="fas fa-download"></i></a>
                     {% endif %}
-                    <a href="{% url "file" tab_name|add:"zip" id file.sha256 %}" class="btn btn-outline-light" data-bs-toggle="tooltip" title="Download password-protected archive"><i class="fas fa-file-archive"></i></a>
-                    <a href="/submit/resubmit/{{id}}/{{file.sha256}}/" class="btn btn-outline-light" data-bs-toggle="tooltip" title="Resubmit"><i class="fas fa-sync"></i></a>
+                    <a href="{% url "file" tab_name|add:"zip" id file.sha256 %}" class="btn btn-outline-secondary" data-bs-toggle="tooltip" title="Download password-protected archive"><i class="fas fa-file-archive"></i></a>
+                    <a href="/submit/resubmit/{{id}}/{{file.sha256}}/" class="btn btn-outline-secondary" data-bs-toggle="tooltip" title="Resubmit"><i class="fas fa-sync"></i></a>
                     {% if config.vtupload and analysis.info.tlp != "Red" %}
                         <a href="{% url "vtupload" tab_name id file.name file.sha256 %}" class="btn btn-outline-danger" data-bs-toggle="tooltip" title="Upload to VirusTotal"><i class="fas fa-cloud-upload-alt"></i> VT</a>
                     {% endif %}
@@ -24,30 +24,30 @@
     </div>
 
     <div class="table-responsive">
-        <table class="table table-dark table-striped mb-0" style="table-layout: fixed;">
+        <table class="table table-striped cape-kv-table mb-0">
             {% if source_url %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Downloaded From</th>
+                <th>Downloaded From</th>
                 <td class="text-break">{{source_url|escape}}</td>
             </tr>
             {% endif %}
 
             {% if file.note %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Note</th>
+                <th>Note</th>
                 <td class="text-break"><strong>{{file.note}}</strong></td>
             </tr>
             {% endif %}
 
             {% if file.cape_type %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Type</th>
+                <th>Type</th>
                 <td><strong>{{file.cape_type}}</strong></td>
             </tr>
             {% endif %}
 
             <tr>
-                <th class="text-end text-info" style="width: 15%;">File Name</th>
+                <th>File Name</th>
                 <td class="text-break">
                     {% for name in file.name|str2list %}
                         <div><strong>{{name}}</strong></div>
@@ -57,14 +57,14 @@
 
             {% if file.type %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">File Type</th>
+                <th>File Type</th>
                 <td>{{file.type}}</td>
             </tr>
             {% endif %}
 
             {% if file.guest_paths and tab_name == "dropped" %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Associated Filenames</th>
+                <th>Associated Filenames</th>
                 <td class="text-break">
                     {% for path in file.guest_paths|str2list %}
                         <div>{{path}}</div>
@@ -74,20 +74,23 @@
             {% endif %}
 
             <tr>
-                <th class="text-end text-info" style="width: 15%;">File Size</th>
+                <th>File Size</th>
                 <td>{{file.size}} bytes</td>
             </tr>
 
             {% if file.extracted_from %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Extracted From</th>
-                <td class="font-monospace text-break">{% if tab_name == "CAPE" %}<a href="#file-info-{{file.extracted_from}}" class="text-info text-decoration-none">{{file.extracted_from}}</a>{% else %}{{file.extracted_from}}{% endif %}</td>
+                <th>Extracted From</th>
+                <td class="font-monospace text-break">
+                    {% if tab_name == "CAPE" %}<a href="#file-info-{{file.extracted_from}}" class="text-info text-decoration-none">{{file.extracted_from}}</a>{% else %}{{file.extracted_from}}{% endif %}
+                    <button type="button" class="cape-copy-btn" data-copy="{{file.extracted_from}}" data-copy-label="Hash copied" title="Copy hash" aria-label="Copy hash"><i class="far fa-copy"></i></button>
+                </td>
             </tr>
             {% endif %}
 
             {% if file.module_path and file.process_path != file.module_path %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Module Path</th>
+                <th>Module Path</th>
                 <td class="text-break">{{file.module_path}}</td>
             </tr>
             {% endif %}
@@ -95,49 +98,49 @@
             <!-- Advanced Process Info -->
             {% if file.cape_type_code == 8 or file.cape_type_code == 9 %}
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Virtual Address</th>
+                    <th>Virtual Address</th>
                     <td>{{file.virtual_address}}</td>
                 </tr>
             {% endif %}
             {% if file.dump_trigger %}
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Dump Trigger</th>
+                    <th>Dump Trigger</th>
                     <td><code>{{file.dump_trigger}}</code></td>
                 </tr>
             {% endif %}
             {% if file.cape_type_code == 5 %}
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Section Handle</th>
+                    <th>Section Handle</th>
                     <td>{{file.section_handle}}</td>
                 </tr>
             {% endif %}
             {% if file.cape_type_code == 3 or file.cape_type_code == 4 %}
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Target Process</th>
+                    <th>Target Process</th>
                     <td>{{file.target_process}} (PID: {{file.target_pid}})</td>
                 </tr>
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Target Path</th>
+                    <th>Target Path</th>
                     <td class="text-break">{{file.target_path}}</td>
                 </tr>
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Injecting Process</th>
+                    <th>Injecting Process</th>
                     <td>{{file.process_name}} (PID: {{file.pid}})</td>
                 </tr>
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Path</th>
+                    <th>Path</th>
                     <td class="text-break">{{file.process_path}}</td>
                 </tr>
             {% else %}
                 {% if file.process_name %}
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Process</th>
+                    <th>Process</th>
                     <td>{{file.process_name}} {% if file.pid %}(PID: {{file.pid}}){% endif %}</td>
                 </tr>
                 {% endif %}
                 {% if file.process_path %}
                 <tr>
-                    <th class="text-end text-info" style="width: 15%;">Path</th>
+                    <th>Path</th>
                     <td class="text-break">{{file.process_path}}</td>
                 </tr>
                 {% endif %}
@@ -145,17 +148,24 @@
 
             <!-- Hashes -->
             <tr>
-                <th class="text-end text-info" style="width: 15%;">MD5</th>
-                <td class="text-monospace">{{file.md5}}</td>
+                <th>MD5</th>
+                <td class="font-monospace">
+                    <span>{{file.md5}}</span>
+                    {% if file.md5 %}<button type="button" class="cape-copy-btn" data-copy="{{file.md5}}" data-copy-label="MD5 copied" title="Copy MD5" aria-label="Copy MD5"><i class="far fa-copy"></i></button>{% endif %}
+                </td>
             </tr>
             <tr>
-                <th class="text-end text-info" style="width: 15%;">SHA1</th>
-                <td class="text-monospace">{{file.sha1}}</td>
+                <th>SHA1</th>
+                <td class="font-monospace">
+                    <span>{{file.sha1}}</span>
+                    {% if file.sha1 %}<button type="button" class="cape-copy-btn" data-copy="{{file.sha1}}" data-copy-label="SHA1 copied" title="Copy SHA1" aria-label="Copy SHA1"><i class="far fa-copy"></i></button>{% endif %}
+                </td>
             </tr>
             <tr>
-                <th class="text-end text-info" style="width: 15%;">SHA256</th>
-                <td class="text-monospace">
-                    {{file.sha256}}
+                <th>SHA256</th>
+                <td class="font-monospace">
+                    <span>{{file.sha256}}</span>
+                    {% if file.sha256 %}<button type="button" class="cape-copy-btn" data-copy="{{file.sha256}}" data-copy-label="SHA256 copied" title="Copy SHA256" aria-label="Copy SHA256"><i class="far fa-copy"></i></button>{% endif %}
                     <span class="ms-2">
                         {% ext_lookup "vt" file.sha256 "file" label="VT" %}
                         {% ext_lookup "mwdb" file.sha256 label="MWDB" %}
@@ -165,35 +175,50 @@
             </tr>
             {% if file.sha3_384 %}
             <tr>
-                <th class="text-end text-info">SHA3-384</th>
-                <td class="text-monospace text-break">{{file.sha3_384}}</td>
+                <th>SHA3-384</th>
+                <td class="font-monospace text-break">
+                    <span>{{file.sha3_384}}</span>
+                    <button type="button" class="cape-copy-btn" data-copy="{{file.sha3_384}}" data-copy-label="SHA3-384 copied" title="Copy SHA3-384" aria-label="Copy SHA3-384"><i class="far fa-copy"></i></button>
+                </td>
             </tr>
             {% endif %}
             {% if file.rh_hash %}
             <tr>
-                <th class="text-end text-info">RichHeader Hash</th>
-                <td class="text-monospace">{{file.rh_hash}}</td>
+                <th>RichHeader Hash</th>
+                <td class="font-monospace">
+                    <span>{{file.rh_hash}}</span>
+                    <button type="button" class="cape-copy-btn" data-copy="{{file.rh_hash}}" data-copy-label="RichHeader hash copied" title="Copy RichHeader hash" aria-label="Copy RichHeader hash"><i class="far fa-copy"></i></button>
+                </td>
             </tr>
             {% endif %}
             <tr>
-                <th class="text-end text-info">CRC32</th>
-                <td class="text-monospace">{{file.crc32}}</td>
+                <th>CRC32</th>
+                <td class="font-monospace">
+                    <span>{{file.crc32}}</span>
+                    {% if file.crc32 %}<button type="button" class="cape-copy-btn" data-copy="{{file.crc32}}" data-copy-label="CRC32 copied" title="Copy CRC32" aria-label="Copy CRC32"><i class="far fa-copy"></i></button>{% endif %}
+                </td>
             </tr>
             {% if file.tlsh %}
             <tr>
-                <th class="text-end text-info">TLSH</th>
-                <td class="text-monospace text-break">{{file.tlsh}}</td>
+                <th>TLSH</th>
+                <td class="font-monospace text-break">
+                    <span>{{file.tlsh}}</span>
+                    <button type="button" class="cape-copy-btn" data-copy="{{file.tlsh}}" data-copy-label="TLSH copied" title="Copy TLSH" aria-label="Copy TLSH"><i class="far fa-copy"></i></button>
+                </td>
             </tr>
             {% endif %}
             <tr>
-                <th class="text-end text-info">Ssdeep</th>
-                <td class="text-monospace text-break">{{file.ssdeep}}</td>
+                <th>Ssdeep</th>
+                <td class="font-monospace text-break">
+                    <span>{{file.ssdeep}}</span>
+                    {% if file.ssdeep %}<button type="button" class="cape-copy-btn" data-copy="{{file.ssdeep}}" data-copy-label="Ssdeep copied" title="Copy Ssdeep" aria-label="Copy Ssdeep"><i class="far fa-copy"></i></button>{% endif %}
+                </td>
             </tr>
 
             <!-- External Tools -->
             {% if file.clamav %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">ClamAV</th>
+                <th>ClamAV</th>
                 <td>
                     <ul class="list-unstyled mb-0">
                     {% for sign in file.clamav %}
@@ -206,7 +231,7 @@
 
             {% if file.yara %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">
+                <th>
                     {% if config.yara_detail %}
                         <a class="btn btn-sm btn-outline-light" data-bs-toggle="collapse" href="#yara_{{file.sha256}}" role="button"><i class="fas fa-file-code"></i> Yara</a>
                     {% else %}
@@ -229,7 +254,7 @@
 
             {% if file.cape_yara %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">
+                <th>
                     {% if config.yara_detail %}
                         <a class="btn btn-sm btn-outline-light" data-bs-toggle="collapse" href="#capeyara_{{file.sha256}}" role="button"><i class="fas fa-file-signature"></i> CAPE Yara</a>
                     {% else %}
@@ -252,7 +277,7 @@
             {# similarity-inline-rows-v4 BEGIN #}
             {% if file.code_similarity_matches or file.kesakode.msg %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Code Similarity</th>
+                <th>Code Similarity</th>
                 <td>
                     {% if file.code_similarity_matches %}
                     <ul class="list-unstyled mb-0">
@@ -280,7 +305,7 @@
             {# similarity-inline-rows-v4 END #}
             {% if file.trid %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">TriD</th>
+                <th>TriD</th>
                 <td>
                     <ul class="list-unstyled mb-0">
                         {% for str in file.trid %}<li>{{str}}</li>{% endfor %}
@@ -291,7 +316,7 @@
 
             {% if file.die %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Detect It Easy</th>
+                <th>Detect It Easy</th>
                 <td>
                     <ul class="list-unstyled mb-0">
                         {% for str in file.die %}<li>{{str}}</li>{% endfor %}
@@ -302,7 +327,7 @@
 
             {% if file.magika %}
             <tr>
-                <th class="text-end text-info" style="width: 15%;">Magika File Type</th>
+                <th>Magika File Type</th>
                 <td class="text-break">
                     {{file.magika.description|default:file.magika.label}}
                     <a href="/analysis/search/magika:{{file.magika.label}}" class="badge bg-secondary ms-1 text-decoration-none">{{file.magika.label}}</a>
@@ -322,7 +347,7 @@
             {% if file.static_shellcode_check %}
             {% with sc=file.static_shellcode_check %}
             <tr>
-                <th class="text-end text-info">Shellcode Check</th>
+                <th>Shellcode Check</th>
                 <td>
                     {% if sc.verdict == "shellcode" %}<span class="badge bg-danger">Confirmed shellcode</span>
                     {% elif sc.verdict == "likely" %}<span class="badge bg-warning text-dark">Likely shellcode</span>

@@ -1,13 +1,11 @@
 {% if analysis.capa_summary %}
     {% load analysis_tags %}
-    <div class="card bg-dark border-secondary mb-3">
-        <div class="card-header border-secondary" id="headingCapa">
-            <h5 class="mb-0">
-                <button class="btn btn-link btn-block text-start text-white text-decoration-none collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#capa_summary" aria-expanded="false" aria-controls="capa_summary">
-                    <i class="fas fa-rectangle-list me-2 text-info"></i> CAPA Analysis Summary
-                    <i class="fas fa-chevron-down float-end mt-1"></i>
-                </button>
-            </h5>
+    <div class="card mb-3">
+        <div class="card-header p-0" id="headingCapa">
+            <button class="cape-collapse-trigger collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#capa_summary" aria-expanded="false" aria-controls="capa_summary">
+                <span><i class="fas fa-rectangle-list me-2 text-info"></i>CAPA Analysis Summary</span>
+                <i class="fas fa-chevron-down cape-chevron"></i>
+            </button>
         </div>
         <div id="capa_summary" class="collapse" aria-labelledby="headingCapa">
             <div class="card-body">

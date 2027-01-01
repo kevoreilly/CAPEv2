@@ -1000,6 +1000,377 @@ kbd {
     color: #0f172a;
 }
 
+/* ---------- Phase 2: Report Context Bar, Scrollable Tabs, Signatures & Metadata ---------- */
+.cape-tlp-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.32rem 0.75rem;
+    margin-bottom: 0.75rem;
+    border-radius: var(--cape-radius-sm);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    user-select: none;
+}
+
+.cape-tlp-red {
+    background-color: var(--cape-danger-subtle);
+    border: 1px solid rgba(248, 81, 73, 0.45);
+    color: var(--cape-danger);
+}
+
+.cape-tlp-amber {
+    background-color: var(--cape-warning-subtle);
+    border: 1px solid rgba(227, 179, 65, 0.45);
+    color: var(--cape-warning);
+}
+
+.cape-tlp-green {
+    background-color: var(--cape-success-subtle);
+    border: 1px solid rgba(63, 185, 80, 0.45);
+    color: var(--cape-success);
+}
+
+.cape-report-shell-sticky {
+    position: sticky;
+    top: var(--cape-navbar-height);
+    z-index: 1015;
+    background-color: var(--cape-navbar-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--cape-border);
+    margin: -1.25rem calc(-1 * var(--bs-gutter-x, 0.75rem)) 1.25rem;
+    padding: 0.65rem var(--bs-gutter-x, 0.75rem) 0;
+}
+
+@media (max-width: 767.98px) {
+    .cape-report-shell-sticky {
+        position: static;
+    }
+}
+
+.cape-report-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+    padding-bottom: 0.6rem;
+}
+
+.cape-report-identity {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.cape-report-title {
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--cape-text-primary);
+    max-width: 420px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cape-hash-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.16rem 0.45rem;
+    border-radius: 5px;
+    background-color: var(--cape-bg-elevated);
+    border: 1px solid var(--cape-border);
+    color: var(--cape-text-secondary);
+    font-family: var(--bs-font-monospace);
+    font-size: 0.76rem;
+}
+
+.cape-report-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+/* Single-row horizontally scrollable underline report tabs */
+.cape-report-tabs {
+    display: flex;
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 0.15rem;
+    border-bottom: 0;
+    margin-bottom: -1px;
+    scrollbar-width: thin;
+}
+
+.cape-report-tabs .nav-item {
+    flex: 0 0 auto;
+}
+
+.cape-report-tabs .nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    padding: 0.55rem 0.8rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 6px 6px 0 0;
+    background: transparent;
+    color: var(--cape-text-muted);
+    font-size: 0.83rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.cape-report-tabs .nav-link i {
+    font-size: 0.78rem;
+    opacity: 0.8;
+}
+
+.cape-report-tabs .nav-link:hover {
+    color: var(--cape-text-primary);
+    background-color: var(--cape-nav-hover-bg);
+    border-bottom-color: var(--cape-border-strong);
+}
+
+.cape-report-tabs .nav-link.active {
+    color: var(--cape-accent);
+    border-bottom-color: var(--cape-accent);
+    background-color: transparent;
+    font-weight: 600;
+}
+
+.cape-report-tabs .nav-link.active i {
+    opacity: 1;
+}
+
+.cape-tab-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    padding: 0.06rem 0.38rem;
+    border-radius: 999px;
+    background-color: var(--cape-bg-elevated);
+    color: var(--cape-text-secondary);
+    font-size: 0.7rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.cape-report-tabs .nav-link.active .cape-tab-count {
+    background-color: var(--cape-accent-subtle);
+    color: var(--cape-accent);
+}
+
+/* Metadata ribbon grid (Analysis Details / Machine Info) */
+.cape-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0.75rem 1rem;
+}
+
+.cape-meta-item {
+    min-width: 0;
+}
+
+.cape-meta-label {
+    font-size: 0.69rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--cape-text-muted);
+    margin-bottom: 0.2rem;
+}
+
+.cape-meta-value {
+    font-size: 0.855rem;
+    color: var(--cape-text-primary);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+/* Collapsible card header trigger with smooth rotating chevron */
+.cape-collapse-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 0.75rem 1rem;
+    border: 0;
+    background: transparent;
+    color: var(--cape-text-primary);
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.14s ease;
+}
+
+.cape-collapse-trigger:hover {
+    background-color: var(--cape-bg-hover);
+}
+
+.cape-collapse-trigger .cape-chevron {
+    color: var(--cape-text-muted);
+    font-size: 0.78rem;
+    transition: transform 0.18s ease;
+}
+
+.cape-collapse-trigger[aria-expanded="true"] .cape-chevron {
+    transform: rotate(180deg);
+}
+
+/* Dark/Light-native Signatures List (replaces solid pastel rows) */
+.cape-sig-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.cape-sig-row,
+.cape-sig-list .signature-item {
+    border: 1px solid var(--cape-border);
+    border-left-width: 3px;
+    border-radius: var(--cape-radius-sm);
+    background-color: var(--cape-bg-subtle);
+    overflow: hidden;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.cape-sig-row[data-severity="3"],
+.cape-sig-list .signature-item[data-severity="3"] {
+    border-left-color: var(--cape-danger);
+}
+
+.cape-sig-row[data-severity="2"],
+.cape-sig-list .signature-item[data-severity="2"] {
+    border-left-color: var(--cape-warning);
+}
+
+.cape-sig-row[data-severity="1"],
+.cape-sig-list .signature-item[data-severity="1"] {
+    border-left-color: var(--cape-success);
+}
+
+.cape-sig-trigger {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    width: 100%;
+    padding: 0.58rem 0.85rem;
+    color: var(--cape-text-primary);
+    font-size: 0.86rem;
+    text-align: left;
+    transition: background-color 0.14s ease;
+}
+
+.cape-sig-trigger:hover {
+    background-color: var(--cape-bg-hover);
+    color: var(--cape-text-primary);
+}
+
+.cape-sig-trigger .cape-sig-chevron {
+    color: var(--cape-text-muted);
+    font-size: 0.72rem;
+    transition: transform 0.16s ease;
+    flex-shrink: 0;
+}
+
+.cape-sig-trigger[aria-expanded="true"] .cape-sig-chevron {
+    transform: rotate(90deg);
+}
+
+.cape-sig-body {
+    border-top: 1px solid var(--cape-border);
+    background-color: var(--cape-bg-canvas);
+    padding: 0.75rem 0.9rem;
+}
+
+/* Tinted semantic severity pills (reusable across Signatures, Sigma, ETW, MalScore) */
+.cape-pill-danger {
+    background-color: var(--cape-danger-subtle);
+    color: var(--cape-danger);
+    border: 1px solid rgba(248, 81, 73, 0.35);
+}
+
+.cape-pill-warning {
+    background-color: var(--cape-warning-subtle);
+    color: var(--cape-warning);
+    border: 1px solid rgba(227, 179, 65, 0.38);
+}
+
+.cape-pill-success {
+    background-color: var(--cape-success-subtle);
+    color: var(--cape-success);
+    border: 1px solid rgba(63, 185, 80, 0.35);
+}
+
+.cape-pill-info {
+    background-color: var(--cape-info-subtle);
+    color: var(--cape-info);
+    border: 1px solid var(--cape-accent-border);
+}
+
+/* Key-value file info table */
+.cape-kv-table > tbody > tr > th {
+    width: 175px;
+    text-align: right;
+    color: var(--cape-text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+    vertical-align: top;
+    padding-top: 0.58rem;
+}
+
+@media (max-width: 767.98px) {
+    .cape-kv-table > tbody > tr > th {
+        width: 120px;
+        text-align: left;
+        white-space: normal;
+    }
+}
+
+/* Screenshot gallery grid */
+.cape-shots-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 0.75rem;
+}
+
+.cape-shot-card {
+    display: block;
+    border-radius: var(--cape-radius-sm);
+    overflow: hidden;
+    border: 1px solid var(--cape-border);
+    background-color: var(--cape-bg-canvas);
+    transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.cape-shot-card:hover {
+    border-color: var(--cape-accent-border);
+    transform: translateY(-2px);
+    box-shadow: var(--cape-shadow-md);
+}
+
+.cape-shot-card img {
+    display: block;
+    width: 100%;
+    height: 148px;
+    object-fit: cover;
+}
+
 /* ---------- Temporary BS4 -> BS5 Compatibility Shims ----------
    Restores broken typography/layout on templates pending Phase 2-5 migration. */
 .font-weight-bold {

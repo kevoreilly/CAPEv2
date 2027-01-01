@@ -1,134 +1,158 @@
 {% load key_tags %}
+<div class="dynamic-layout-target layout-centered">
 {% if procmemory %}
     {% with sorted_procmemory=procmemory|sort_dumps %}
-    <div class="tabbable tabs">
-        <ul class="nav nav-tabs" style="margin-bottom: 0;">
-            {% for proc in sorted_procmemory %}
-                <li {%if forloop.first %}class="nav-item active"{% endif %}><a class="nav-link" href="#procmemory_{{proc.pid}}" data-bs-toggle="tab">{{proc.pid}}</a></li>
-            {% endfor %}
-        </ul>
-        <div class="tab-content">
-            {% for proc in sorted_procmemory %}
-                {% if forloop.first %}
-                <div class="tab-pane fade show active" id="procmemory_{{proc.pid}}">
-                {% else %}
-                <div class="tab-pane fade" id="procmemory_{{proc.pid}}">
-                {% endif %}
-                    <center><h4>Full Dump Information</h4></center>
-                    <table class="table table-striped table-bordered table-dark table-sm table-hover" style="table-layout: fixed; width: 50%;margin-left: auto;margin-right: auto;">
-                        <tr>
-                            <th width="15%">Process Name</th>
-                            <td>{{proc.name}}</td>
-                        </tr>
-                        <tr>
-                            <th>Executable Path</th>
-                            <td>{{proc.proc_path}}</td>
-                        </tr>
-                        {% if proc.yara %}
-                        <tr>
-                            <th>Yara</th>
-                            <td>
-                                {% for match in proc.yara %}
-                                    <li>Match: {{match.name}} - {{match.meta.description}}
-                                    {% if match.meta.author %}
-                                        - Author: {{match.meta.author}}
-                                    {% endif %}
-                                    </li>
-                                {% endfor %}
-                            </td>
-                        </tr>
-                        {% endif %}
-                        {% if proc.cape_yara %}
-                        <tr>
-                            <th>CAPE Yara</th>
-                            <td>
-                            {% for match in proc.cape_yara %}
-                                <li>
-                                Match: {{match.name}}
-                                {% if match.meta.cape_type %} - {{match.meta.cape_type}}
-                                {% elif match.meta.description %} - {{match.meta.description}}
-                                {% endif %}
-                                {% if match.meta.author %} - Author: {{match.meta.author}}{% endif %}
-                                </li>
-                            {% endfor %}
-                            </td>
-                        </tr>
-                        {% endif %}
-                        {% if proc.path %}
+    <ul class="nav nav-pills bg-dark rounded p-1 mb-3" role="tablist">
+        {% for proc in sorted_procmemory %}
+            <li class="nav-item">
+                <a class="nav-link{% if forloop.first %} active{% endif %}" href="#procmemory_{{proc.pid}}" data-bs-toggle="tab" role="tab">
+                    <i class="fas fa-memory me-1"></i>PID {{proc.pid}}
+                </a>
+            </li>
+        {% endfor %}
+    </ul>
+    <div class="tab-content mt-0">
+        {% for proc in sorted_procmemory %}
+            <div class="tab-pane fade{% if forloop.first %} show active{% endif %}" id="procmemory_{{proc.pid}}" role="tabpanel">
+                <div class="card mb-3">
+                    <div class="card-header">
+                        <h5 class="mb-0"><i class="fas fa-info-circle me-2 text-info"></i>Full Dump Information</h5>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-striped cape-kv-table mb-0">
+                            <tr>
+                                <th>Process Name</th>
+                                <td class="fw-semibold">{{ proc.name }}</td>
+                            </tr>
+                            <tr>
+                                <th>Executable Path</th>
+                                <td class="font-monospace text-break">{{ proc.proc_path }}</td>
+                            </tr>
+                            {% if proc.yara %}
+                            <tr>
+                                <th>Yara</th>
+                                <td>
+                                    <ul class="list-unstyled mb-0">
+                                    {% for match in proc.yara %}
+                                        <li><span class="fw-semibold text-warning">{{ match.name }}</span> - {{ match.meta.description }}{% if match.meta.author %} <small class="text-body-secondary">({{ match.meta.author }})</small>{% endif %}</li>
+                                    {% endfor %}
+                                    </ul>
+                                </td>
+                            </tr>
+                            {% endif %}
+                            {% if proc.cape_yara %}
+                            <tr>
+                                <th>CAPE Yara</th>
+                                <td>
+                                    <ul class="list-unstyled mb-0">
+                                    {% for match in proc.cape_yara %}
+                                        <li><span class="fw-semibold text-info">{{ match.name }}</span>{% if match.meta.cape_type %} - {{ match.meta.cape_type }}{% elif match.meta.description %} - {{ match.meta.description }}{% endif %}{% if match.meta.author %} <small class="text-body-secondary">({{ match.meta.author }})</small>{% endif %}</li>
+                                    {% endfor %}
+                                    </ul>
+                                </td>
+                            </tr>
+                            {% endif %}
+                            {% if proc.path %}
                             <tr>
                                 <th>Full Dump</th>
                                 <td>
-                                    <a class="btn btn-secondary btn-small" href="{% url "file" "memdump" id proc.pid %}" data-bs-toggle="tooltip" title="Download file"><span class="fas fa-download"></a>
-                                    <a class="btn btn-secondary btn-small" href="{% url "file" "memdumpzip" id proc.pid %}" data-bs-toggle="tooltip" title="Download password-protected archive"><span class="fas fa-file-archive"></span> <span class="fas fa-download"></span></a>
+                                    <div class="btn-group btn-group-sm">
+                                        <a class="btn btn-outline-secondary" href="{% url "file" "memdump" id proc.pid %}" data-bs-toggle="tooltip" title="Download file"><i class="fas fa-download"></i></a>
+                                        <a class="btn btn-outline-secondary" href="{% url "file" "memdumpzip" id proc.pid %}" data-bs-toggle="tooltip" title="Download password-protected archive"><i class="fas fa-file-archive"></i></a>
+                                    </div>
                                 </td>
                             </tr>
-                        {% endif %}
-                        {% if proc.strings_path %}
+                            {% endif %}
+                            {% if proc.strings_path %}
                             <tr>
                                 <th>Process Strings</th>
-                                <td><a class="btn btn-secondary btn-small" href="{% url "file" "memdumpstrings" id proc.pid %}" data-bs-toggle="tooltip" title="Download strings"><span class="fas fa-download"></a></td>
+                                <td><a class="btn btn-outline-secondary btn-sm" href="{% url "file" "memdumpstrings" id proc.pid %}" data-bs-toggle="tooltip" title="Download strings"><i class="fas fa-download me-1"></i>Strings</a></td>
                             </tr>
-                        {% endif %}
-                    </table>
-                    {% if proc.address_space %}
-                    <center><h4>Address Space</h4></center>
-                    <table class="table table-striped table-bordered table-dark table-sm table-hover" style="table-layout: fixed; width: 50%; text-align: center;margin-left: auto;margin-right: auto;">
-                            <tr>
-                                <th width="15%">Start</th>
-                                <th width="15%">End</th>
-                                <th width="15%">Size</th>
-                                <th width="10%">Protection</th>
-                                <th width="10%">PE</th>
-                                <th width="15%">Download</th>
-                            </tr>
+                            {% endif %}
+                        </table>
+                    </div>
+                </div>
+
+                {% if proc.address_space %}
+                <div class="card mb-3">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0"><i class="fas fa-layer-group me-2 text-info"></i>Address Space</h5>
+                        <span class="badge bg-dark">{{ proc.address_space|length }} regions</span>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-striped table-sm table-hover text-center mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Start</th>
+                                    <th>End</th>
+                                    <th>Size</th>
+                                    <th>Protection</th>
+                                    <th>PE</th>
+                                    <th>Download</th>
+                                </tr>
+                            </thead>
+                            <tbody>
                             {% for memmap in proc.address_space %}
                                 <tr>
-                                    {% if memmap.chunks|length >= 2 %}
-                                    <td><a class="accordion-toggle" data-bs-toggle="collapse" data-bs-parent="#accordion" href=".map_{{memmap.start}}">{{memmap.start}}</a></td>
-                                    {% else %}
-                                    <td>{{memmap.start}}</td>
-                                    {% endif %}
-                                    <td>{{memmap.end}}</td>
-                                    <td>{{memmap.size}}</td>
-                                    <td>{{memmap.prot}}</td>
-                                    {% if memmap.PE %}
-                                    <td><span class="badge bg-success">Yes</span></td>
-                                    {% else %}
-                                    <td><span class="badge bg-primary">No</span></td>
-                                    {% endif %}
-                                    {% if proc.path %}
-                                    <td>
-                                        <a class="btn btn-secondary btn-small" href="{% url "procdump" id proc.pid memmap.start memmap.end %}" data-bs-toggle="tooltip" title="Download file"><span class="fas fa-download"></a>
-                                        <a class="btn btn-secondary btn-small" href="{% url "procdump" id proc.pid  memmap.start memmap.end 1 %}" data-bs-toggle="tooltip" title="Download password-protected archive"><span class="fas fa-file-archive"></span> <span class="fas fa-download"></span></a>
+                                    <td class="font-monospace">
+                                        {% if memmap.chunks|length >= 2 %}
+                                            <a data-bs-toggle="collapse" href=".map_{{memmap.start}}">{{ memmap.start }}</a>
+                                        {% else %}
+                                            {{ memmap.start }}
+                                        {% endif %}
                                     </td>
-
-                                    {% endif %}
+                                    <td class="font-monospace">{{ memmap.end }}</td>
+                                    <td class="font-monospace">{{ memmap.size }}</td>
+                                    <td class="font-monospace">{{ memmap.prot }}</td>
+                                    <td>
+                                        {% if memmap.PE %}
+                                            <span class="badge cape-pill-success">Yes</span>
+                                        {% else %}
+                                            <span class="badge bg-dark">No</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if proc.path %}
+                                        <div class="btn-group btn-group-sm">
+                                            <a class="btn btn-outline-secondary" href="{% url "procdump" id proc.pid memmap.start memmap.end %}" data-bs-toggle="tooltip" title="Download file"><i class="fas fa-download"></i></a>
+                                            <a class="btn btn-outline-secondary" href="{% url "procdump" id proc.pid memmap.start memmap.end 1 %}" data-bs-toggle="tooltip" title="Download password-protected archive"><i class="fas fa-file-archive"></i></a>
+                                        </div>
+                                        {% endif %}
+                                    </td>
                                 </tr>
                                 {% if memmap.chunks|length >= 2 %}
                                 {% for chunk in memmap.chunks %}
                                     <tr class="collapse map_{{memmap.start}}">
-                                        <td>{{chunk.start}}</td>
-                                        <td>{{chunk.end}}</td>
-                                        <td>{{chunk.size}}</td>
-                                        <td>{{chunk.prot}}</td>
+                                        <td class="font-monospace">{{ chunk.start }}</td>
+                                        <td class="font-monospace">{{ chunk.end }}</td>
+                                        <td class="font-monospace">{{ chunk.size }}</td>
+                                        <td class="font-monospace">{{ chunk.prot }}</td>
                                         <td></td>
-                                        {% if proc.path %}
                                         <td>
-                                            <a class="btn btn-secondary btn-small" href="{% url "procdump" id proc.pid chunk.start chunk.end %}" data-bs-toggle="tooltip" title="Download file"><span class="fas fa-download"></a>
-                                            <a class="btn btn-secondary btn-small" href="{% url "procdump" id proc.pid chunk.start chunk.end 1 %}" data-bs-toggle="tooltip" title="Download password-protected archive"><span class="fas fa-file-archive"></span> <span class="fas fa-download"></span></a>
+                                            {% if proc.path %}
+                                            <div class="btn-group btn-group-sm">
+                                                <a class="btn btn-outline-secondary" href="{% url "procdump" id proc.pid chunk.start chunk.end %}" data-bs-toggle="tooltip" title="Download file"><i class="fas fa-download"></i></a>
+                                                <a class="btn btn-outline-secondary" href="{% url "procdump" id proc.pid chunk.start chunk.end 1 %}" data-bs-toggle="tooltip" title="Download password-protected archive"><i class="fas fa-file-archive"></i></a>
+                                            </div>
+                                            {% endif %}
                                         </td>
-                                        {% endif %}
                                     </tr>
                                 {% endfor %}
                                 {% endif %}
                             {% endfor %}
-                    </table>
-                    {% endif %}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-            {% endfor %}
-        </div>
+                {% endif %}
+            </div>
+        {% endfor %}
     </div>
     {% endwith %}
 {% else %}
-    <div class="alert alert-secondary"><b>Sorry!</b> No process dumps.</div>
+    <div class="alert alert-secondary text-center">
+        <i class="fas fa-memory fa-2x mb-2 opacity-50 d-block"></i>
+        <p class="mb-0">No process memory dumps available.</p>
+    </div>
 {% endif %}
+</div>

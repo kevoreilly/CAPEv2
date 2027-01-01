@@ -668,7 +668,7 @@ class TestStaticPreview(SimpleTestCase):
         )
         self.assertIn(f'class="collapse mb-3" id="shellcode_check_{parent_sha}"', static_html)
         self.assertIn(f'href="#shellcode_check_{parent_sha}"', static_html)  # the Tools button opens it
-        self.assertIn('<th class="text-end text-info">Shellcode Check</th>', static_html)  # the row label is plain text
+        self.assertIn("<th>Shellcode Check</th>", static_html)  # the row label is plain text
         self.assertEqual(static_html.count(f'href="#shellcode_check_{parent_sha}"'), 1)  # nothing else in the row toggles it
 
         # Derived shellcode payload (cape_type_code == 8197 / 0x2005) gets the on-demand button

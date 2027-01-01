@@ -1,48 +1,52 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="card bg-dark shadow-sm border-secondary mb-4">
-    <div class="card-header border-secondary bg-transparent d-flex justify-content-between align-items-center">
-        <h5 class="mb-0 text-white"><i class="fas fa-clock me-2 text-warning"></i>Pending Tasks</h5>
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0"><i class="fas fa-clock me-2 text-warning"></i>Pending Tasks</h5>
         {% if count %}
-        <span class="badge bg-warning">{{count}} pending</span>
+        <span class="badge cape-pill-warning">{{count}} pending</span>
         {% else %}
         <span class="badge bg-dark">0 pending</span>
         {% endif %}
     </div>
     {% if tasks %}
     <div class="table-responsive">
-        <table class="table table-dark table-hover table-striped mb-0" style="table-layout: fixed;">
-            <thead class="thead-dark">
+        <table class="table table-hover table-striped cape-task-table mb-0">
+            <thead>
             <tr>
-                <th width="5%" class="border-top-0">ID</th>
-                <th width="15%" class="border-top-0">Timestamp</th>
-                <th width="10%" class="border-top-0 text-center">Category</th>
-                <th width="30%" class="border-top-0">Target</th>
-                <th width="30%" class="border-top-0">Hashes</th>
-                <th width="10%" class="border-top-0 text-center">Action</th>
+                <th class="cape-col-id">ID</th>
+                <th class="cape-col-time">Queued At</th>
+                <th class="text-center cape-col-pkg">Category</th>
+                <th class="cape-col-name">Target</th>
+                <th class="cape-col-hash">Hashes</th>
+                <th class="text-end cape-col-status">Action</th>
             </tr>
             </thead>
             <tbody>
             {% for task in tasks %}
                 <tr>
-                    <td><span class="font-weight-bold">{{task.id}}</span></td>
-                    <td><span class="text-white-50 small">{{task.added_on|date:"Y-m-d H:i:s"}}</span></td>
-                    <td class="text-center">
-                        <span class="badge bg-info">{{task.category|upper}}</span>
+                    <td class="cape-col-id font-monospace fw-semibold">{{task.id}}</td>
+                    <td class="cape-col-time font-monospace small text-body-secondary">{{task.added_on|date:"Y-m-d H:i:s"}}</td>
+                    <td class="text-center cape-col-pkg">
+                        <span class="badge cape-pill-info">{{task.category|upper}}</span>
                     </td>
-                    <td class="text-truncate" title="{{task.target|filename}}">
-                        <span class="text-light">{{task.target|filename}}</span>
+                    <td class="cape-col-name text-truncate" title="{{task.target|filename}}">
+                        {{task.target|filename}}
                     </td>
-                    <td class="small">
-                        <div class="text-truncate mb-1" title="MD5: {{task.md5}}">
-                            <span class="text-white-50 me-1">MD5:</span> <span class="text-monospace">{{task.md5}}</span>
+                    <td class="cape-col-hash small">
+                        <div class="cape-hash-line mb-1" title="MD5: {{task.md5}}">
+                            <span class="text-body-secondary flex-shrink-0">MD5</span>
+                            <span class="cape-hash-val font-monospace">{{task.md5}}</span>
+                            {% if task.md5 %}<button type="button" class="cape-copy-btn" data-copy="{{task.md5}}" data-copy-label="MD5 copied" title="Copy MD5" aria-label="Copy MD5"><i class="far fa-copy"></i></button>{% endif %}
                         </div>
-                        <div class="text-truncate" title="SHA256: {{task.sha256}}">
-                            <span class="text-white-50 me-1">SHA256:</span> <span class="text-monospace">{{task.sha256}}</span>
+                        <div class="cape-hash-line" title="SHA256: {{task.sha256}}">
+                            <span class="text-body-secondary flex-shrink-0">SHA</span>
+                            <span class="cape-hash-val font-monospace">{{task.sha256}}</span>
+                            {% if task.sha256 %}<button type="button" class="cape-copy-btn" data-copy="{{task.sha256}}" data-copy-label="SHA256 copied" title="Copy SHA256" aria-label="Copy SHA256"><i class="far fa-copy"></i></button>{% endif %}
                         </div>
                     </td>
-                    <td class="text-center">
-                        <a href="/apiv2/tasks/delete/{{task.id}}/pending" class="btn btn-sm btn-outline-danger" data-bs-toggle="tooltip" title="Delete Task">
+                    <td class="text-end cape-col-status">
+                        <a href="/apiv2/tasks/delete/{{task.id}}/pending" class="btn btn-sm btn-outline-danger" data-bs-toggle="tooltip" title="Delete Task" aria-label="Delete task {{task.id}}">
                             <i class="fas fa-trash-alt"></i>
                         </a>
                     </td>
@@ -52,9 +56,9 @@
         </table>
     </div>
     {% else %}
-    <div class="card-body text-center text-white-50 py-5">
-        <i class="fas fa-check-circle fa-3x mb-3 text-success"></i>
-        <p class="mb-0">No pending tasks. You're all caught up!</p>
+    <div class="card-body text-center text-body-secondary py-5">
+        <i class="fas fa-check-circle fa-3x mb-3 text-success opacity-75"></i>
+        <p class="mb-0">No pending tasks. Queue is clear.</p>
     </div>
     {% endif %}
 </div>

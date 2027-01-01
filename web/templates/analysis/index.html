@@ -2,86 +2,88 @@
 {% load analysis_tags %}
 {% block content %}
 
-<div class="row mb-4">
+<div class="row mb-3">
     <div class="col-12">
-        <ul class="nav nav-pills nav-fill bg-dark rounded shadow-sm p-1" id="analysisTabs" role="tablist">
+        <ul class="nav nav-pills nav-fill bg-dark rounded p-1" id="analysisTabs" role="tablist">
             <li class="nav-item">
-                <a class="nav-link active font-weight-bold" id="files-tab" data-bs-toggle="pill" href="#files"
+                <a class="nav-link active fw-semibold" id="files-tab" data-bs-toggle="pill" href="#files"
                     role="tab" aria-controls="files" aria-selected="true">
-                    <i class="fas fa-file me-2"></i> Files
+                    <i class="fas fa-file me-2"></i>Files
                 </a>
             </li>
             <li class="nav-item">
-                <a class="nav-link font-weight-bold" id="static-tab" data-bs-toggle="pill" href="#static" role="tab"
+                <a class="nav-link fw-semibold" id="static-tab" data-bs-toggle="pill" href="#static" role="tab"
                     aria-controls="static" aria-selected="false">
-                    <i class="fas fa-code me-2"></i> Static
+                    <i class="fas fa-code me-2"></i>Static
                 </a>
             </li>
             {% if config.url_analysis %}
             <li class="nav-item">
-                <a class="nav-link font-weight-bold" id="urls-tab" data-bs-toggle="pill" href="#urls" role="tab"
+                <a class="nav-link fw-semibold" id="urls-tab" data-bs-toggle="pill" href="#urls" role="tab"
                     aria-controls="urls" aria-selected="false">
-                    <i class="fas fa-link me-2"></i> URLs
+                    <i class="fas fa-link me-2"></i>URLs
                 </a>
             </li>
             {% endif %}
             <li class="nav-item">
-                <a class="nav-link font-weight-bold" id="pcaps-tab" data-bs-toggle="pill" href="#pcaps" role="tab"
+                <a class="nav-link fw-semibold" id="pcaps-tab" data-bs-toggle="pill" href="#pcaps" role="tab"
                     aria-controls="pcaps" aria-selected="false">
-                    <i class="fas fa-network-wired me-2"></i> PCAPs
+                    <i class="fas fa-network-wired me-2"></i>PCAPs
                 </a>
             </li>
         </ul>
     </div>
 </div>
 
-<div class="tab-content" id="analysisTabContent">
+<div class="tab-content mt-0" id="analysisTabContent">
     <!-- FILES TAB -->
     <div class="tab-pane fade show active" id="files" role="tabpanel" aria-labelledby="files-tab">
         {% if paging.show_file_next == "show" or paging.show_file_prev == "show" %}
         <nav aria-label="Page navigation" class="mb-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center mb-0">
                 {% if paging.show_file_prev == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                 {% endif %}
                 {% if paging.files_page_range %}
                 {% for page in paging.files_page_range %}
-                {% if page == paging.current_page %}
-                <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                {% else %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{page}}/">{{page}}</a></li>
-                {% endif %}
+                <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                    {% if page == paging.current_page %}
+                    <span class="page-link">{{page}}</span>
+                    {% else %}
+                    <a class="page-link" href="{% url "analysis" %}page/{{page}}/">{{page}}</a>
+                    {% endif %}
+                </li>
                 {% endfor %}
                 {% endif %}
                 {% if paging.show_file_next == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                 {% endif %}
             </ul>
         </nav>
         {% endif %}
 
-        <div class="card bg-dark shadow-sm border-secondary">
-            <div class="card-header border-secondary bg-transparent d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <h5 class="mb-0 text-white"><i class="fas fa-clock me-2 text-white-50"></i> Recent Files</h5>
+        <div class="card">
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h5 class="mb-0"><i class="fas fa-clock me-2 text-info"></i>Recent Files</h5>
                 <div class="d-flex align-items-center gap-2">
                     {% if config.bulk_download %}
                     <button class="btn btn-sm btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#bulkReportDownloadCollapse" aria-expanded="false" aria-controls="bulkReportDownloadCollapse">
-                        <i class="fas fa-file-archive me-1"></i> Bulk Download Reports
+                        <i class="fas fa-file-archive me-1"></i>Bulk Download Reports
                     </button>
                     {% endif %}
                     <span class="badge bg-dark">{{files|length}} items</span>
                 </div>
             </div>
             {% if config.bulk_download %}
-            <div class="collapse border-bottom border-secondary bg-dark px-3 py-2" id="bulkReportDownloadCollapse">
+            <div class="collapse border-bottom px-3 py-3" id="bulkReportDownloadCollapse">
                 <form method="get" action="{% url 'tasks_reports_bulk' %}" class="row g-2 align-items-end">
                     <div class="col-sm-4">
-                        <label for="bulk-task-ids" class="form-label small text-white-50 mb-1">Task ID Range / List</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary" id="bulk-task-ids" name="task_ids" placeholder="e.g. 101-103 or 101,102,105 (max {{ config.bulk_max_reports|default:3 }})" required>
+                        <label for="bulk-task-ids" class="form-label small text-body-secondary mb-1">Task ID Range / List</label>
+                        <input type="text" class="form-control form-control-sm" id="bulk-task-ids" name="task_ids" placeholder="e.g. 101-103 or 101,102,105 (max {{ config.bulk_max_reports|default:3 }})" required>
                     </div>
                     <div class="col-sm-3">
-                        <label for="bulk-report-format" class="form-label small text-white-50 mb-1">Report Type</label>
-                        <select class="form-select form-select-sm bg-dark text-white border-secondary" id="bulk-report-format" name="report_format">
+                        <label for="bulk-report-format" class="form-label small text-body-secondary mb-1">Report Type</label>
+                        <select class="form-select form-select-sm" id="bulk-report-format" name="report_format">
                             <option value="json" selected>JSON (report.json)</option>
                             <option value="litereport">Lite JSON (lite.json)</option>
                             <option value="html">HTML (report.html)</option>
@@ -94,12 +96,12 @@
                         </select>
                     </div>
                     <div class="col-sm-3">
-                        <label for="bulk-package" class="form-label small text-white-50 mb-1">Package (optional)</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary" id="bulk-package" name="package" placeholder="e.g. exe, dll, doc">
+                        <label for="bulk-package" class="form-label small text-body-secondary mb-1">Package (optional)</label>
+                        <input type="text" class="form-control form-control-sm" id="bulk-package" name="package" placeholder="e.g. exe, dll, doc">
                     </div>
                     <div class="col-sm-2">
-                        <button type="submit" class="btn btn-sm btn-info w-100">
-                            <i class="fas fa-download me-1"></i> Download ZIP
+                        <button type="submit" class="btn btn-sm btn-primary w-100">
+                            <i class="fas fa-download me-1"></i>Download ZIP
                         </button>
                     </div>
                 </form>
@@ -107,78 +109,54 @@
             {% endif %}
             {% if files %}
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0" style="table-layout: fixed;">
-                    <thead class="thead-dark">
+                <table class="table table-hover table-striped cape-task-table mb-0">
+                    <thead>
                         <tr>
-                            <th width="5%" class="border-top-0">ID</th>
-                            <th width="10%" class="border-top-0">Timestamp</th>
-                            <th width="7%" class="border-top-0">Package</th>
-                            <th width="25%" class="border-top-0">Filename</th>
-                            <th width="18%" class="border-top-0">Hashes</th>
-                            <th width="10%" class="border-top-0">Detections</th>
-
-                            {% if config.display_task_tags %}
-                            <th width="7%" class="border-top-0">Task tags</th>
-                            {% endif %}
-                            {% if settings.WEB_AUTHENTICATION and config.display_submitter %}
-                            <th width="7%" class="border-top-0">Submitter</th>
-                            {% endif %}
-
-                            {% if config.moloch %}
-                            <th width="4%" class="border-top-0">Moloch</th>
-                            {% endif %}
-                            {% if config.display_office_martians %}
-                            <th width="5%" class="border-top-0">Martians</th>
-                            {% endif %}
-                            {% if config.suricata %}
-                            <th width="12%" class="border-top-0">SuriAlert
-                                {% if config.expanded_dashboard %}
-                                /HTTP/TLS/Files
-                                {% endif %}
-                            </th>
-                            {% endif %}
-                            {% if config.virustotal %}
-                            <th width="4%" class="border-top-0">VT</th>
-                            {% endif %}
-                            {% if config.malscore %}
-                            <th width="6%" class="border-top-0">MalScore</th>
-                            {% endif %}
-                            {% if config.display_clamav %}
-                            <th width="5%" class="border-top-0">ClamAV</th>
-                            {% endif %}
-                            {% if config.display_cape_yara %}
-                            <th width="8%" class="border-top-0">YARA</th>
-                            {% endif %}
-                            <th width="7%" class="border-top-0 text-end">Status</th>
+                            <th class="cape-col-id">ID</th>
+                            <th class="cape-col-time">Timestamp</th>
+                            <th class="cape-col-pkg">Package</th>
+                            <th class="cape-col-name">Filename</th>
+                            <th class="cape-col-hash">Hashes</th>
+                            <th>Detections</th>
+                            {% if config.display_task_tags %}<th>Tags</th>{% endif %}
+                            {% if settings.WEB_AUTHENTICATION and config.display_submitter %}<th>Submitter</th>{% endif %}
+                            {% if config.moloch %}<th>Moloch</th>{% endif %}
+                            {% if config.display_office_martians %}<th>Martians</th>{% endif %}
+                            {% if config.suricata %}<th>Suri{% if config.expanded_dashboard %} A/H/T/F{% endif %}</th>{% endif %}
+                            {% if config.virustotal %}<th>VT</th>{% endif %}
+                            {% if config.malscore %}<th>Score</th>{% endif %}
+                            {% if config.display_clamav %}<th>ClamAV</th>{% endif %}
+                            {% if config.display_cape_yara %}<th>YARA</th>{% endif %}
+                            <th class="text-end cape-col-status">Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for analysis in files %}
                         <tr>
-                            <td>
+                            <td class="cape-col-id font-monospace">
                                 {% if analysis.status in "reported,recovered" %}
-                                <a href="{% url "report" analysis.id %}" class="text-white font-weight-bold">{{analysis.id}}</a>
+                                <a href="{% url "report" analysis.id %}" class="fw-semibold">{{analysis.id}}</a>
                                 {% elif analysis.status in "running,completed,distributed" %}
-                                <a href="{% url "submission_status" analysis.id %}" class="text-warning font-weight-bold">{{analysis.id}}</a>
+                                <a href="{% url "submission_status" analysis.id %}" class="text-warning fw-semibold">{{analysis.id}}</a>
                                 {% elif analysis.status == "failed_processing" %}
-                                <a href="{% url "failed_processing" analysis.id %}" class="text-danger font-weight-bold">{{analysis.id}}</a>
+                                <a href="{% url "failed_processing" analysis.id %}" class="text-danger fw-semibold">{{analysis.id}}</a>
                                 {% else %}
-                                <span class="text-white-50">{{analysis.id}}</span>
+                                <span class="text-body-secondary">{{analysis.id}}</span>
                                 {% endif %}
                             </td>
-                            <td>
+                            <td class="cape-col-time small font-monospace">
                                 {% if analysis.status in "reported,recovered" %}
                                 {{analysis.completed_on}}
                                 {% else %}
-                                <span class="text-white-50 small">{{analysis.added_on}} (added)</span>
+                                <span class="text-body-secondary">{{analysis.added_on}} (added)</span>
                                 {% endif %}
                             </td>
-                            <td>
-                                <span class="badge text-white bg-dark border border-secondary">{{analysis.package}}</span>
+                            <td class="cape-col-pkg">
+                                <span class="badge bg-dark font-monospace">{{analysis.package}}</span>
                             </td>
-                            <td class="text-truncate" title="{{analysis.filename}}">
+                            <td class="cape-col-name text-truncate" title="{{analysis.filename}}">
                                 {% if analysis.status in "reported,recovered" %}
-                                <a href="{% url "report" analysis.id %}" class="text-light">{{analysis.filename}}</a>
+                                <a href="{% url "report" analysis.id %}" class="text-body fw-medium">{{analysis.filename}}</a>
                                 {% elif analysis.status in "running,completed,distributed" %}
                                 <a href="{% url "submission_status" analysis.id %}" class="text-warning">{{analysis.filename}}</a>
                                 {% elif analysis.status == "failed_processing" %}
@@ -187,49 +165,52 @@
                                 {{analysis.filename}}
                                 {% endif %}
                             </td>
-                            <td class="small">
-                                <div class="text-truncate mb-1" title="MD5: {{analysis.sample.md5}}">
-                                    <span class="text-white-50 me-1">MD5:</span>
-                                    {% if analysis.status in "reported,recovered" %}
-                                    <a href="{% url "report" analysis.id %}" class="text-light text-monospace">{{analysis.sample.md5}}</a>
-                                    {% elif analysis.status in "running,completed,distributed" %}
-                                    <a href="{% url "submission_status" analysis.id %}" class="text-warning text-monospace">{{analysis.sample.md5}}</a>
-                                    {% elif analysis.status == "failed_processing" %}
-                                    <a href="{% url "failed_processing" analysis.id %}" class="text-danger text-monospace">{{analysis.sample.md5}}</a>
-                                    {% else %}
-                                    <span class="text-monospace">{{analysis.sample.md5}}</span>
-                                    {% endif %}
+                            <td class="cape-col-hash small">
+                                <div class="cape-hash-line mb-1" title="MD5: {{analysis.sample.md5}}">
+                                    <span class="text-body-secondary flex-shrink-0">MD5</span>
+                                    <span class="cape-hash-val font-monospace">
+                                        {% if analysis.status in "reported,recovered" %}
+                                        <a href="{% url "report" analysis.id %}" class="text-body">{{analysis.sample.md5}}</a>
+                                        {% elif analysis.status in "running,completed,distributed" %}
+                                        <a href="{% url "submission_status" analysis.id %}" class="text-warning">{{analysis.sample.md5}}</a>
+                                        {% elif analysis.status == "failed_processing" %}
+                                        <a href="{% url "failed_processing" analysis.id %}" class="text-danger">{{analysis.sample.md5}}</a>
+                                        {% else %}
+                                        {{analysis.sample.md5}}
+                                        {% endif %}
+                                    </span>
+                                    {% if analysis.sample.md5 %}<button type="button" class="cape-copy-btn" data-copy="{{analysis.sample.md5}}" data-copy-label="MD5 copied" title="Copy MD5" aria-label="Copy MD5"><i class="far fa-copy"></i></button>{% endif %}
                                 </div>
-                                <div class="text-truncate" title="SHA256: {{analysis.sample.sha256}}">
-                                    <span class="text-white-50 me-1">SHA256:</span>
-                                    {% if analysis.status in "reported,recovered" %}
-                                    <a href="{% url "report" analysis.id %}" class="text-light text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% elif analysis.status in "running,completed,distributed" %}
-                                    <a href="{% url "submission_status" analysis.id %}"
-                                        class="text-warning text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% elif analysis.status == "failed_processing" %}
-                                    <a href="{% url "failed_processing" analysis.id %}" class="text-danger text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% else %}
-                                    <span class="text-monospace">{{analysis.sample.sha256}}</span>
-                                    {% endif %}
+                                <div class="cape-hash-line" title="SHA256: {{analysis.sample.sha256}}">
+                                    <span class="text-body-secondary flex-shrink-0">SHA</span>
+                                    <span class="cape-hash-val font-monospace">
+                                        {% if analysis.status in "reported,recovered" %}
+                                        <a href="{% url "report" analysis.id %}" class="text-body">{{analysis.sample.sha256}}</a>
+                                        {% elif analysis.status in "running,completed,distributed" %}
+                                        <a href="{% url "submission_status" analysis.id %}" class="text-warning">{{analysis.sample.sha256}}</a>
+                                        {% elif analysis.status == "failed_processing" %}
+                                        <a href="{% url "failed_processing" analysis.id %}" class="text-danger">{{analysis.sample.sha256}}</a>
+                                        {% else %}
+                                        {{analysis.sample.sha256}}
+                                        {% endif %}
+                                    </span>
+                                    {% if analysis.sample.sha256 %}<button type="button" class="cape-copy-btn" data-copy="{{analysis.sample.sha256}}" data-copy-label="SHA256 copied" title="Copy SHA256" aria-label="Copy SHA256"><i class="far fa-copy"></i></button>{% endif %}
                                 </div>
                             </td>
                             <td>
                                 {% if analysis.detections|is_string %}
-                                <a href="/analysis/search/detections:{{analysis.detections}}"
-                                    class="badge bg-danger">{{analysis.detections}}</a>
+                                <a href="/analysis/search/detections:{{analysis.detections}}" class="badge bg-danger">{{analysis.detections}}</a>
                                 {% elif analysis.detections|length == 1 %}
-                                <a href="/analysis/search/detections:{{analysis.detections.0.family}}"
-                                    class="badge bg-danger">{{analysis.detections.0.family}}</a>
+                                <a href="/analysis/search/detections:{{analysis.detections.0.family}}" class="badge bg-danger">{{analysis.detections.0.family}}</a>
                                 {% elif analysis.detections|length > 1 %}
-                                <span class="badge bg-danger" data-bs-toggle="tooltip"
-                                    title="{% for block in analysis.detections %}{% if block.family %}{{block.family}}&#013;{% endif %}{% endfor %}">Multiple
-                                    ({{analysis.detections|length}})</span>
+                                <span class="badge bg-danger" data-bs-toggle="tooltip" title="{% for block in analysis.detections %}{% if block.family %}{{block.family}}&#013;{% endif %}{% endfor %}">Multiple ({{analysis.detections|length}})</span>
+                                {% else %}
+                                <span class="text-body-secondary">-</span>
                                 {% endif %}
                             </td>
                             {% if config.display_task_tags %}
                             <td>
-                                {% for t in analysis.user_task_tags %}<a href="/analysis/search/tags_tasks:{{t}}" class="badge bg-danger me-1 text-decoration-none">{{t}}</a>{% endfor %}
+                                {% for t in analysis.user_task_tags %}<a href="/analysis/search/tags_tasks:{{t}}" class="badge cape-pill-danger me-1">{{t}}</a>{% empty %}<span class="text-body-secondary">-</span>{% endfor %}
                             </td>
                             {% endif %}
                             {% if settings.WEB_AUTHENTICATION and config.display_submitter %}
@@ -237,123 +218,58 @@
                                 {% if analysis.submitter_username %}
                                 <span class="badge bg-secondary"><i class="fas fa-user me-1"></i>{{analysis.submitter_username}}</span>
                                 {% else %}
-                                <span class="text-white-50">-</span>
+                                <span class="text-body-secondary">-</span>
                                 {% endif %}
                             </td>
                             {% endif %}
-
                             {% if config.moloch %}
                             <td>
-                                {% if analysis.moloch_url %}
-                                <a href={{analysis.moloch_url}} target="_blank" class="badge bg-primary">MOLOCH</a>
-                                {% else %}
-                                -
-                                {% endif %}
+                                {% if analysis.moloch_url %}<a href="{{analysis.moloch_url}}" target="_blank" rel="noopener noreferrer" class="badge bg-primary">MOLOCH</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}
                             </td>
                             {% endif %}
                             {% if config.display_office_martians %}
                             <td>
-                                {% if analysis.f_mlist_cnt %}
-                                <span class="badge bg-warning">{{analysis.f_mlist_cnt}}</span>
-                                {% else %}
-                                <span class="text-white-50">-</span>
-                                {% endif %}
+                                {% if analysis.f_mlist_cnt %}<span class="badge cape-pill-warning">{{analysis.f_mlist_cnt}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}
                             </td>
                             {% endif %}
                             {% if config.suricata %}
-                            <td>
-                                <span class="font-monospace" style="margin-left: 5ch;">
-                                    {% if analysis.suri_alert_cnt %}
-                                    <a href="{% url "surialert" analysis.id %}" target="_blank"
-                                        class="text-danger font-weight-bold">{{analysis.suri_alert_cnt}}</a><!--
-                                {% else %}
-                                <span class="text-white-50">-</span><!--
-                                {% endif %}
-                                {% if config.expanded_dashboard %}
-                                    {% if analysis.suri_http_cnt %}
-                                    -->/<a href="{% url "surihttp" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_http_cnt}}</a><!--
-                                    {% else %}
-                                    -->/<span class="text-white-50">-</span><!--
-                                    {% endif %}
-                                    {% if analysis.suri_tls_cnt %}
-                                    -->/<a href="{% url "suritls" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_tls_cnt}}</a><!--
-                                    {% else %}
-                                    -->/<span class="text-white-50">-</span><!--
-                                    {% endif %}
-                                    {% if analysis.suri_file_cnt %}
-                                    -->/<a href="{% url "surifiles" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_file_cnt}}</a><!--
-                                    {% else %}
-                                    -->/<span class="text-white-50">-</span><!--
-                                    {% endif %}
-                                {% endif %}
-                                --></span>
+                            <td class="text-nowrap font-monospace small">
+                                {% if analysis.suri_alert_cnt %}<a href="{% url "surialert" analysis.id %}" target="_blank" class="text-danger fw-semibold">{{analysis.suri_alert_cnt}}</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}{% if config.expanded_dashboard %}/{% if analysis.suri_http_cnt %}<a href="{% url "surihttp" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_http_cnt}}</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}/{% if analysis.suri_tls_cnt %}<a href="{% url "suritls" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_tls_cnt}}</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}/{% if analysis.suri_file_cnt %}<a href="{% url "surifiles" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_file_cnt}}</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}{% endif %}
                             </td>
                             {% endif %}
                             {% if config.virustotal %}
                             <td>
-                                {% if analysis.virustotal_summary %}
-                                <a href="{% url "antivirus" analysis.id %}" target="_blank" class="badge bg-dark">{{analysis.virustotal_summary}}</a>
-                                {% else %}
-                                -
-                                {% endif %}
+                                {% if analysis.virustotal_summary %}<a href="{% url "antivirus" analysis.id %}" target="_blank" class="badge bg-dark font-monospace">{{analysis.virustotal_summary}}</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}
                             </td>
                             {% endif %}
                             {% if config.malscore %}
                             <td>
                                 {% if analysis.malscore != None %}
-                                <span class="badge {% if analysis.malscore <= 2.0 %}bg-success{% elif analysis.malscore <= 6.0 %}bg-warning{% else %}bg-danger{% endif %}"
-                                    {% if analysis.detections %}title="{{analysis.detections}}" {% endif %}>
-                                    {{analysis.malscore|floatformat:1}}
-                                </span>
+                                <span class="badge {% if analysis.malscore <= 2.0 %}cape-pill-success{% elif analysis.malscore <= 6.0 %}cape-pill-warning{% else %}cape-pill-danger{% endif %}" {% if analysis.detections %}title="{{analysis.detections}}"{% endif %}>{{analysis.malscore|floatformat:1}}</span>
                                 {% else %}
-                                -
+                                <span class="text-body-secondary">-</span>
                                 {% endif %}
                             </td>
                             {% endif %}
                             {% if config.display_clamav %}
-                            <td>
-                                <span class="font-monospace">
-                                    {% if analysis.clamav %}
-                                    <span class="text-danger font-weight-bold" title="{{analysis.clamav|join:', '}}">{{analysis.clamav|length}}</span>
-                                    {% else %}
-                                    <span class="text-white-50">-</span>
-                                    {% endif %}
-                                </span>
+                            <td class="font-monospace">
+                                {% if analysis.clamav %}<span class="text-danger fw-semibold" title="{{analysis.clamav|join:', '}}">{{analysis.clamav|length}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}
                             </td>
                             {% endif %}
                             {% if config.display_cape_yara %}
-                            <td>
-                                <span class="font-monospace">
-                                    {% if analysis.cape_yara %}
-                                    <span class="text-danger font-weight-bold" title="{{analysis.cape_yara|join:', '}}">{{analysis.cape_yara|length}}</span>
-                                    {% else %}
-                                    <span class="text-white-50">-</span>
-                                    {% endif %}
-                                </span>
+                            <td class="font-monospace">
+                                {% if analysis.cape_yara %}<span class="text-danger fw-semibold" title="{{analysis.cape_yara|join:', '}}">{{analysis.cape_yara|length}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}
                             </td>
                             {% endif %}
-                            <td class="text-end">
-                                {% if analysis.status == "pending" %}
-                                <span class="badge bg-dark">pending</span>
-                                {% elif analysis.status == "running" %}
-                                <span class="badge bg-warning">running</span>
-                                {% elif analysis.status == "distributed" %}
-                                <span class="badge bg-warning">distributed</span>
-                                {% elif analysis.status == "completed" %}
-                                <span class="badge bg-info">processing</span>
+                            <td class="text-end cape-col-status">
+                                {% if analysis.status == "pending" %}<span class="badge bg-dark">pending</span>
+                                {% elif analysis.status == "running" %}<span class="badge bg-warning">running</span>
+                                {% elif analysis.status == "distributed" %}<span class="badge bg-warning">distributed</span>
+                                {% elif analysis.status == "completed" %}<span class="badge bg-info">processing</span>
                                 {% elif analysis.status == "reported" %}
-                                <span class="badge bg-success">reported</span>
-                                {% if analysis.errors %}
-                                <span class="badge bg-danger" title="Completed with analysis or processing errors">errors</span>
-                                {% endif %}
-                                {% elif analysis.status == "failed_processing" %}
-                                <span class="badge bg-danger">{{analysis.status}}</span>
-                                {% else %}
-                                <span class="badge bg-danger">{{analysis.status}}</span>
-                                {% endif %}
+                                    <span class="badge bg-success">reported</span>
+                                    {% if analysis.errors %}<span class="badge bg-danger" title="Completed with analysis or processing errors">errors</span>{% endif %}
+                                {% else %}<span class="badge bg-danger">{{analysis.status}}</span>{% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -361,29 +277,27 @@
                 </table>
             </div>
             {% else %}
-            <div class="card-body text-center text-white-50 py-5">
-                <i class="fas fa-folder-open fa-3x mb-3"></i>
-                <p>No files to display on this page.</p>
+            <div class="card-body text-center text-body-secondary py-5">
+                <i class="fas fa-folder-open fa-3x mb-3 opacity-50"></i>
+                <p class="mb-0">No files to display on this page.</p>
             </div>
             {% endif %}
         </div>
         {% if paging.show_file_next == "show" or paging.show_file_prev == "show" %}
         <nav aria-label="Page navigation" class="mt-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center mb-0">
                 {% if paging.show_file_prev == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                 {% endif %}
                 {% if paging.files_page_range %}
                 {% for page in paging.files_page_range %}
-                {% if page == paging.current_page %}
-                <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                {% else %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{page}}/">{{page}}</a></li>
-                {% endif %}
+                <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                    {% if page == paging.current_page %}<span class="page-link">{{page}}</span>{% else %}<a class="page-link" href="{% url "analysis" %}page/{{page}}/">{{page}}</a>{% endif %}
+                </li>
                 {% endfor %}
                 {% endif %}
                 {% if paging.show_file_next == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                 {% endif %}
             </ul>
         </nav>
@@ -394,223 +308,107 @@
     <div class="tab-pane fade" id="static" role="tabpanel" aria-labelledby="static-tab">
         {% if paging.show_static_next == "show" or paging.show_static_prev == "show" %}
         <nav aria-label="Page navigation" class="mb-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center mb-0">
                 {% if paging.show_static_prev == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                 {% endif %}
                 {% if paging.static_page_range %}
                 {% for page in paging.static_page_range %}
-                {% if page == paging.current_page %}
-                <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                {% else %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{page}}/">{{page}}</a></li>
-                {% endif %}
+                <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                    {% if page == paging.current_page %}<span class="page-link">{{page}}</span>{% else %}<a class="page-link" href="{% url "analysis" %}page/{{page}}/">{{page}}</a>{% endif %}
+                </li>
                 {% endfor %}
                 {% endif %}
                 {% if paging.show_static_next == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                 {% endif %}
             </ul>
         </nav>
         {% endif %}
-        <div class="card bg-dark shadow-sm border-secondary">
-            <div class="card-header border-secondary bg-transparent d-flex justify-content-between align-items-center">
-                <h5 class="mb-0 text-white"><i class="fas fa-file-code me-2 text-white-50"></i> Recent Static Analysis
-                </h5>
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-file-code me-2 text-info"></i>Recent Static Analysis</h5>
                 <span class="badge bg-dark">{{static|length}} items</span>
             </div>
             {% if static %}
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0" style="table-layout: fixed;">
-                    <thead class="thead-dark">
+                <table class="table table-hover table-striped cape-task-table mb-0">
+                    <thead>
                         <tr>
-                            <th width="5%" class="border-top-0">ID</th>
-                            <th width="10%" class="border-top-0">Timestamp</th>
-                            <th width="33%" class="border-top-0">Filename</th>
-                            <th width="18%" class="border-top-0">Hashes</th>
-                            <th width="7%" class="border-top-0">Detections</th>
-                            {% if config.display_task_tags %}
-                            <th width="7%" class="border-top-0">Task tags</th>
-                            {% endif %}
-                            {% if settings.WEB_AUTHENTICATION and config.display_submitter %}
-                            <th width="7%" class="border-top-0">Submitter</th>
-                            {% endif %}
-                            {% if config.moloch %}
-                            <th width="4%" class="border-top-0">Moloch</th>
-                            {% endif %}
-                            {% if config.display_office_martians %}
-                            <th width="5%" class="border-top-0">Martians</th>
-                            {% endif %}
-                            {% if config.virustotal %}
-                            <th width="4%" class="border-top-0">VT</th>
-                            {% endif %}
-                            {% if config.malscore %}
-                            <th width="3%" class="border-top-0">MalScore</th>
-                            {% endif %}
-                            {% if config.display_clamav %}
-                            <th width="5%" class="border-top-0">ClamAV</th>
-                            {% endif %}
-                            {% if config.display_cape_yara %}
-                            <th width="8%" class="border-top-0">YARA</th>
-                            {% endif %}
-                            <th width="6%" class="border-top-0 text-end">Status</th>
+                            <th class="cape-col-id">ID</th>
+                            <th class="cape-col-time">Timestamp</th>
+                            <th class="cape-col-name">Filename</th>
+                            <th class="cape-col-hash">Hashes</th>
+                            <th>Detections</th>
+                            {% if config.display_task_tags %}<th>Tags</th>{% endif %}
+                            {% if settings.WEB_AUTHENTICATION and config.display_submitter %}<th>Submitter</th>{% endif %}
+                            {% if config.moloch %}<th>Moloch</th>{% endif %}
+                            {% if config.display_office_martians %}<th>Martians</th>{% endif %}
+                            {% if config.virustotal %}<th>VT</th>{% endif %}
+                            {% if config.malscore %}<th>Score</th>{% endif %}
+                            {% if config.display_clamav %}<th>ClamAV</th>{% endif %}
+                            {% if config.display_cape_yara %}<th>YARA</th>{% endif %}
+                            <th class="text-end cape-col-status">Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for analysis in static %}
                         <tr>
-                            <td>
-                                {{analysis.id}}
+                            <td class="cape-col-id font-monospace fw-semibold">{{analysis.id}}</td>
+                            <td class="cape-col-time small font-monospace">
+                                {% if analysis.status in "reported,recovered" %}{{analysis.completed_on}}
+                                {% elif analysis.added_on %}<span class="text-body-secondary">{{analysis.added_on|date:"Y-m-d H:i"}} (added)</span>
+                                {% else %}<span class="text-body-secondary">-</span>{% endif %}
                             </td>
-                            <td>
-                                {% if analysis.status in "reported,recovered" %}
-                                {{analysis.completed_on}}
-                                {% elif analysis.added_on %}
-                                <span class="text-white-50 small">{{analysis.added_on|date:"Y-m-d H:i"}} (added)</span>
-                                {% else %}
-                                <span class="text-white-50 small">-</span>
-                                {% endif %}
-                            </td>
-
-                            <td class="text-truncate" title="{{analysis.filename}}">
-                                {{analysis.filename}}
-                            </td>
-                            <td class="small">
-                                <div class="text-truncate mb-1" title="MD5: {{analysis.sample.md5}}">
-                                    <span class="text-white-50 me-1">MD5:</span>
-                                    {% if analysis.status in "reported,recovered" %}
-                                    <a href="{% url "report" analysis.id %}" class="text-light text-monospace">{{analysis.sample.md5}}</a>
-                                    {% elif analysis.status in "running,completed,distributed" %}
-                                    <a href="{% url "submission_status" analysis.id %}" class="text-warning text-monospace">{{analysis.sample.md5}}</a>
-                                    {% elif analysis.status == "failed_processing" %}
-                                    <a href="{% url "failed_processing" analysis.id %}" class="text-danger text-monospace">{{analysis.sample.md5}}</a>
-                                    {% else %}
-                                    <span class="text-monospace">{{analysis.sample.md5}}</span>
-                                    {% endif %}
+                            <td class="cape-col-name text-truncate" title="{{analysis.filename}}">{{analysis.filename}}</td>
+                            <td class="cape-col-hash small">
+                                <div class="cape-hash-line mb-1" title="MD5: {{analysis.sample.md5}}">
+                                    <span class="text-body-secondary flex-shrink-0">MD5</span>
+                                    <span class="cape-hash-val font-monospace">
+                                        {% if analysis.status in "reported,recovered" %}<a href="{% url "report" analysis.id %}" class="text-body">{{analysis.sample.md5}}</a>
+                                        {% elif analysis.status in "running,completed,distributed" %}<a href="{% url "submission_status" analysis.id %}" class="text-warning">{{analysis.sample.md5}}</a>
+                                        {% elif analysis.status == "failed_processing" %}<a href="{% url "failed_processing" analysis.id %}" class="text-danger">{{analysis.sample.md5}}</a>
+                                        {% else %}{{analysis.sample.md5}}{% endif %}
+                                    </span>
+                                    {% if analysis.sample.md5 %}<button type="button" class="cape-copy-btn" data-copy="{{analysis.sample.md5}}" data-copy-label="MD5 copied" title="Copy MD5" aria-label="Copy MD5"><i class="far fa-copy"></i></button>{% endif %}
                                 </div>
-                                <div class="text-truncate" title="SHA256: {{analysis.sample.sha256}}">
-                                    <span class="text-white-50 me-1">SHA256:</span>
-                                    {% if analysis.status in "reported,recovered" %}
-                                    <a href="{% url "report" analysis.id %}" class="text-light text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% elif analysis.status in "running,completed,distributed" %}
-                                    <a href="{% url "submission_status" analysis.id %}" class="text-warning text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% elif analysis.status == "failed_processing" %}
-                                    <a href="{% url "failed_processing" analysis.id %}" class="text-danger text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% else %}
-                                    <span class="text-monospace">{{analysis.sample.sha256}}</span>
-                                    {% endif %}
+                                <div class="cape-hash-line" title="SHA256: {{analysis.sample.sha256}}">
+                                    <span class="text-body-secondary flex-shrink-0">SHA</span>
+                                    <span class="cape-hash-val font-monospace">
+                                        {% if analysis.status in "reported,recovered" %}<a href="{% url "report" analysis.id %}" class="text-body">{{analysis.sample.sha256}}</a>
+                                        {% elif analysis.status in "running,completed,distributed" %}<a href="{% url "submission_status" analysis.id %}" class="text-warning">{{analysis.sample.sha256}}</a>
+                                        {% elif analysis.status == "failed_processing" %}<a href="{% url "failed_processing" analysis.id %}" class="text-danger">{{analysis.sample.sha256}}</a>
+                                        {% else %}{{analysis.sample.sha256}}{% endif %}
+                                    </span>
+                                    {% if analysis.sample.sha256 %}<button type="button" class="cape-copy-btn" data-copy="{{analysis.sample.sha256}}" data-copy-label="SHA256 copied" title="Copy SHA256" aria-label="Copy SHA256"><i class="far fa-copy"></i></button>{% endif %}
                                 </div>
                             </td>
                             <td>
-                                <!--1 detection we show the name, more detection we show multi and add tooltip-->
                                 {% if analysis.detections|is_string %}
-                                <a href="/analysis/search/detections:{{analysis.detections}}"
-                                    class="badge bg-danger">{{analysis.detections}}</a>
+                                <a href="/analysis/search/detections:{{analysis.detections}}" class="badge bg-danger">{{analysis.detections}}</a>
                                 {% elif analysis.detections|length == 1 %}
-                                <a href="/analysis/search/detections:{{analysis.detections.0.family}}"
-                                    class="badge bg-danger" data-bs-toggle="tooltip"
-                                    title="{{analysis.detections.0.details}}">{{analysis.detections.0.family}}</a>
+                                <a href="/analysis/search/detections:{{analysis.detections.0.family}}" class="badge bg-danger" data-bs-toggle="tooltip" title="{{analysis.detections.0.details}}">{{analysis.detections.0.family}}</a>
                                 {% elif analysis.detections|length > 1 %}
-                                <span class="badge bg-danger" title="Multiple">Multiple</span>
-                                {% endif %}
+                                <span class="badge bg-danger" title="Multiple">Multiple ({{analysis.detections|length}})</span>
+                                {% else %}<span class="text-body-secondary">-</span>{% endif %}
                             </td>
-
-                            {% if config.display_task_tags %}
-                            <td>
-                                {% for t in analysis.user_task_tags %}<a href="/analysis/search/tags_tasks:{{t}}" class="badge bg-danger me-1 text-decoration-none">{{t}}</a>{% endfor %}
-                            </td>
-                            {% endif %}
-                            {% if settings.WEB_AUTHENTICATION and config.display_submitter %}
-                            <td>
-                                {% if analysis.submitter_username %}
-                                <span class="badge bg-secondary"><i class="fas fa-user me-1"></i>{{analysis.submitter_username}}</span>
-                                {% else %}
-                                <span class="text-white-50">-</span>
-                                {% endif %}
-                            </td>
-                            {% endif %}
-
-                            {% if config.moloch %}
-                            <td>
-                                {% if analysis.moloch_url %}
-                                <a href={{analysis.moloch_url}} target="_blank" class="badge bg-primary">MOLOCH</a>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            {% if config.display_office_martians %}
-                            <td>
-                                {% if analysis.f_mlist_cnt %}
-                                <span class="badge bg-warning">{{analysis.f_mlist_cnt}}</span>
-                                {% else %}
-                                <span class="text-white-50">None</span>
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            {% if config.virustotal %}
-                            <td>
-                                {% if analysis.virustotal_summary %}
-                                <a href="{% url "antivirus" analysis.id %}" target="_blank"
-                                    class="badge bg-dark">{{analysis.virustotal_summary}}</a>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            {% if config.malscore %}
-                            <td>
-                                {% if analysis.malscore != None %}
-                                <span class="badge {% if analysis.malscore <= 2.0 %}bg-success{% elif analysis.malscore <= 6.0 %}bg-warning{% else %}bg-danger{% endif %}"
-                                    {% if analysis.detections %}title="{{analysis.detections}}" {% endif %}>
-                                    {{analysis.malscore|floatformat:1}}
-                                </span>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            {% if config.display_clamav %}
-                            <td>
-                                <span class="font-monospace">
-                                    {% if analysis.clamav %}
-                                    <span class="text-danger font-weight-bold" title="{{analysis.clamav|join:', '}}">{{analysis.clamav|length}}</span>
-                                    {% else %}
-                                    <span class="text-white-50">-</span>
-                                    {% endif %}
-                                </span>
-                            </td>
-                            {% endif %}
-                            {% if config.display_cape_yara %}
-                            <td>
-                                <span class="font-monospace">
-                                    {% if analysis.cape_yara %}
-                                    <span class="text-danger font-weight-bold" title="{{analysis.cape_yara|join:', '}}">{{analysis.cape_yara|length}}</span>
-                                    {% else %}
-                                    <span class="text-white-50">-</span>
-                                    {% endif %}
-                                </span>
-                            </td>
-                            {% endif %}
-                            <td class="text-end">
-                                {% if analysis.status == "pending" %}
-                                <span class="badge bg-dark">pending</span>
-                                {% elif analysis.status == "running" %}
-                                <span class="badge bg-warning">running</span>
-                                {% elif analysis.status == "distributed" %}
-                                <span class="badge bg-warning">distributed</span>
-                                {% elif analysis.status == "completed" %}
-                                <span class="badge bg-info">processing</span>
+                            {% if config.display_task_tags %}<td>{% for t in analysis.user_task_tags %}<a href="/analysis/search/tags_tasks:{{t}}" class="badge cape-pill-danger me-1">{{t}}</a>{% empty %}<span class="text-body-secondary">-</span>{% endfor %}</td>{% endif %}
+                            {% if settings.WEB_AUTHENTICATION and config.display_submitter %}<td>{% if analysis.submitter_username %}<span class="badge bg-secondary"><i class="fas fa-user me-1"></i>{{analysis.submitter_username}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.moloch %}<td>{% if analysis.moloch_url %}<a href="{{analysis.moloch_url}}" target="_blank" rel="noopener noreferrer" class="badge bg-primary">MOLOCH</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.display_office_martians %}<td>{% if analysis.f_mlist_cnt %}<span class="badge cape-pill-warning">{{analysis.f_mlist_cnt}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.virustotal %}<td>{% if analysis.virustotal_summary %}<a href="{% url "antivirus" analysis.id %}" target="_blank" class="badge bg-dark font-monospace">{{analysis.virustotal_summary}}</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.malscore %}<td>{% if analysis.malscore != None %}<span class="badge {% if analysis.malscore <= 2.0 %}cape-pill-success{% elif analysis.malscore <= 6.0 %}cape-pill-warning{% else %}cape-pill-danger{% endif %}">{{analysis.malscore|floatformat:1}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.display_clamav %}<td class="font-monospace">{% if analysis.clamav %}<span class="text-danger fw-semibold" title="{{analysis.clamav|join:', '}}">{{analysis.clamav|length}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.display_cape_yara %}<td class="font-monospace">{% if analysis.cape_yara %}<span class="text-danger fw-semibold" title="{{analysis.cape_yara|join:', '}}">{{analysis.cape_yara|length}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            <td class="text-end cape-col-status">
+                                {% if analysis.status == "pending" %}<span class="badge bg-dark">pending</span>
+                                {% elif analysis.status == "running" %}<span class="badge bg-warning">running</span>
+                                {% elif analysis.status == "distributed" %}<span class="badge bg-warning">distributed</span>
+                                {% elif analysis.status == "completed" %}<span class="badge bg-info">processing</span>
                                 {% elif analysis.status == "reported" %}
-                                <span class="badge bg-success">reported</span>
-                                {% if analysis.errors %}
-                                <span class="badge bg-danger" title="Completed with analysis or processing errors">errors</span>
-                                {% endif %}
-                                {% elif analysis.status == "failed_processing" %}
-                                <span class="badge bg-danger">{{analysis.status}}</span>
-                                {% else %}
-                                <span class="badge bg-danger">{{analysis.status}}</span>
-                                {% endif %}
+                                    <span class="badge bg-success">reported</span>
+                                    {% if analysis.errors %}<span class="badge bg-danger" title="Completed with analysis or processing errors">errors</span>{% endif %}
+                                {% else %}<span class="badge bg-danger">{{analysis.status}}</span>{% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -618,29 +416,27 @@
                 </table>
             </div>
             {% else %}
-            <div class="card-body text-center text-white-50 py-5">
-                <i class="fas fa-search-minus fa-3x mb-3"></i>
-                <p>No static analyses to display on this page.</p>
+            <div class="card-body text-center text-body-secondary py-5">
+                <i class="fas fa-search-minus fa-3x mb-3 opacity-50"></i>
+                <p class="mb-0">No static analyses to display on this page.</p>
             </div>
             {% endif %}
         </div>
         {% if paging.show_static_next == "show" or paging.show_static_prev == "show" %}
         <nav aria-label="Page navigation" class="mt-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center mb-0">
                 {% if paging.show_static_prev == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                 {% endif %}
                 {% if paging.static_page_range %}
                 {% for page in paging.static_page_range %}
-                {% if page == paging.current_page %}
-                <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                {% else %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{page}}/">{{page}}</a></li>
-                {% endif %}
+                <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                    {% if page == paging.current_page %}<span class="page-link">{{page}}</span>{% else %}<a class="page-link" href="{% url "analysis" %}page/{{page}}/">{{page}}</a>{% endif %}
+                </li>
                 {% endfor %}
                 {% endif %}
                 {% if paging.show_static_next == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                 {% endif %}
             </ul>
         </nav>
@@ -650,224 +446,81 @@
     <!-- URLS TAB -->
     <div class="tab-pane fade" id="urls" role="tabpanel" aria-labelledby="urls-tab">
         {% if paging.show_url_next == "show" or paging.show_url_prev == "show" %}
-        <nav class="mb-3">
-            <ul class="pagination justify-content-center">
+        <nav aria-label="Page navigation" class="mb-3">
+            <ul class="pagination justify-content-center mb-0">
                 {% if paging.show_url_prev == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                 {% endif %}
                 {% if paging.urls_page_range %}
                 {% for page in paging.urls_page_range %}
-                {% if page == paging.current_page %}
-                <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                {% else %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{page}}/">{{page}}</a></li>
-                {% endif %}
+                <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                    {% if page == paging.current_page %}<span class="page-link">{{page}}</span>{% else %}<a class="page-link" href="{% url "analysis" %}page/{{page}}/">{{page}}</a>{% endif %}
+                </li>
                 {% endfor %}
                 {% endif %}
                 {% if paging.show_url_next == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                 {% endif %}
             </ul>
         </nav>
         {% endif %}
-        <div class="card bg-dark shadow-sm border-secondary">
-            <div class="card-header border-secondary bg-transparent d-flex justify-content-between align-items-center">
-                <h5 class="mb-0 text-white"><i class="fas fa-globe me-2 text-white-50"></i> Recent URLs</h5>
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-globe me-2 text-info"></i>Recent URLs</h5>
                 <span class="badge bg-dark">{{urls|length}} items</span>
             </div>
             {% if urls %}
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0" style="table-layout: fixed;">
-                    <thead class="thead-dark">
+                <table class="table table-hover table-striped cape-task-table mb-0">
+                    <thead>
                         <tr>
-                            {% if config.expanded_dashboard %}
-                            <th width="5%" class="border-top-0">ID</th>
-                            <th width="10%" class="border-top-0">Timestamp</th>
-                            <th width="30%" class="border-top-0">URL</th>
-                            {% if config.moloch %}
-                            <th width="5%" class="border-top-0">Moloch</th>
-                            {% endif %}
-                            {% if config.display_browser_martians %}
-                            <th width="5%" class="border-top-0">Martians</th>
-                            {% endif %}
-                            {% if config.suricata %}
-                            <th width="10%" class="border-top-0">SuriAlerts/HTTP/TLS/Files</th>
-                            {% endif %}
-                            {% if config.virustotal %}
-                            <th width="5%" class="border-top-0">VT</th>
-                            {% endif %}
-                            {% if config.malscore %}
-                            <th width="5%" class="border-top-0">MalScore</th>
-                            {% endif %}
-                            {% if config.display_clamav %}
-                            <th width="10%" class="border-top-0">ClamAV</th>
-                            {% endif %}
-                            {% if config.display_cape_yara %}
-                            <th width="8%" class="border-top-0">YARA</th>
-                            {% endif %}
-                            <th width="5%" class="border-top-0 text-end">Status</th>
-                            {% else %}
-                            <th width="5%" class="border-top-0">ID</th>
-                            <th width="12%" class="border-top-0">Timestamp</th>
-                            <th width="61%" class="border-top-0">URL</th>
-                            {% if config.moloch %}
-                            <th width="5%" class="border-top-0">Moloch</th>
-                            {% endif %}
-                            {% if config.display_browser_martians %}
-                            <th width="5%" class="border-top-0">Martians</th>
-                            {% endif %}
-                            {% if config.suricata %}
-                            <th width="7%" class="border-top-0">SuriAlert</th>
-                            {% endif %}
-                            {% if config.virustotal %}
-                            <th width="5%" class="border-top-0">VT</th>
-                            {% endif %}
-                            {% if config.malscore %}
-                            <th width="5%" class="border-top-0">MalScore</th>
-                            {% endif %}
-                            <th width="7%" class="border-top-0 text-end">Status</th>
-                            {% endif %}
+                            <th class="cape-col-id">ID</th>
+                            <th class="cape-col-time">Timestamp</th>
+                            <th>URL</th>
+                            {% if config.moloch %}<th>Moloch</th>{% endif %}
+                            {% if config.display_browser_martians %}<th>Martians</th>{% endif %}
+                            {% if config.suricata %}<th>Suri{% if config.expanded_dashboard %} A/H/T/F{% endif %}</th>{% endif %}
+                            {% if config.virustotal %}<th>VT</th>{% endif %}
+                            {% if config.malscore %}<th>Score</th>{% endif %}
+                            {% if config.expanded_dashboard and config.display_clamav %}<th>ClamAV</th>{% endif %}
+                            {% if config.expanded_dashboard and config.display_cape_yara %}<th>YARA</th>{% endif %}
+                            <th class="text-end cape-col-status">Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for analysis in urls %}
                         <tr>
-                            <td>
-                                {{analysis.id}}
+                            <td class="cape-col-id font-monospace fw-semibold">{{analysis.id}}</td>
+                            <td class="cape-col-time small font-monospace">
+                                {% if analysis.status in "reported,recovered" %}{{analysis.completed_on}}
+                                {% else %}<span class="text-body-secondary">{{analysis.added_on}} (added)</span>{% endif %}
                             </td>
-                            <td>
-                                {% if analysis.status in "reported,recovered" %}
-                                {{analysis.completed_on}}
-                                {% elif analysis.added_on %}
-                                <span class="text-white-50 small">{{analysis.added_on|date:"Y-m-d H:i"}} (added)</span>
-                                {% else %}
-                                <span class="text-white-50 small">-</span>
-                                {% endif %}
+                            <td class="font-monospace small text-truncate" style="max-width: 420px;" title="{{analysis.target}}">
+                                {% if analysis.status in "reported,recovered" %}<a href="{% url "report" analysis.id %}" class="text-body">{{analysis.target}}</a>
+                                {% elif analysis.status in "running,completed,distributed" %}<a href="{% url "submission_status" analysis.id %}" class="text-warning">{{analysis.target}}</a>
+                                {% elif analysis.status == "failed_processing" %}<a href="{% url "failed_processing" analysis.id %}" class="text-danger">{{analysis.target}}</a>
+                                {% else %}{{analysis.target}}{% endif %}
                             </td>
-                            <td class="text-truncate" title="{{analysis.target}}">
-                                {% if analysis.status in "reported,recovered" %}
-                                <a href="{% url "report" analysis.id %}" class="text-light">{{analysis.target}}</a>
-                                {% elif analysis.status in "running,completed,distributed" %}
-                                <a href="{% url "submission_status" analysis.id %}"
-                                    class="text-warning">{{analysis.target}}</a>
-                                {% elif analysis.status == "failed_processing" %}
-                                <a href="{% url "failed_processing" analysis.id %}" class="text-danger">{{analysis.target}}</a>
-                                {% else %}
-                                {{analysis.target}}
-                                {% endif %}
-                            </td>
-                            {% if config.moloch %}
-                            <td>
-                                {% if analysis.moloch_url %}
-                                <a href={{analysis.moloch_url}} target="_blank" class="badge bg-primary">MOLOCH</a>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            {% if config.display_browser_martians %}
-                            <td>
-                                {% if analysis.mlist_cnt %}
-                                <span class="badge bg-warning">{{analysis.mlist_cnt}}</span>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
+                            {% if config.moloch %}<td>{% if analysis.moloch_url %}<a href="{{analysis.moloch_url}}" target="_blank" rel="noopener noreferrer" class="badge bg-primary">MOLOCH</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.display_browser_martians %}<td>{% if analysis.mlist_cnt %}<span class="badge cape-pill-warning">{{analysis.mlist_cnt}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
                             {% if config.suricata %}
-                            <td>
-                                <span class="font-monospace" style="margin-left: 5ch;">
-                                    {% if analysis.suri_alert_cnt %}
-                                    <a href="{% url "surialert" analysis.id %}" target="_blank"
-                                        class="text-danger font-weight-bold">{{analysis.suri_alert_cnt}}</a><!--
-                                    {% else %}
-                                    <span class="text-white-50">0</span><!--
-                                    {% endif %}
-                                    {% if config.expanded_dashboard %}
-                                        {% if analysis.suri_http_cnt %}
-                                        -->/<a href="{% url "surihttp" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_http_cnt}}</a><!--
-                                        {% else %}
-                                        -->/<span class="text-white-50">0</span><!--
-                                        {% endif %}
-                                        {% if analysis.suri_tls_cnt %}
-                                        -->/<a href="{% url "suritls" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_tls_cnt}}</a><!--
-                                        {% else %}
-                                        -->/<span class="text-white-50">0</span><!--
-                                        {% endif %}
-                                        {% if analysis.suri_file_cnt %}
-                                        -->/<a href="{% url "surifiles" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_file_cnt}}</a><!--
-                                        {% else %}
-                                        -->/<span class="text-white-50">0</span><!--
-                                        {% endif %}
-                                    {% endif %}
-                                --></span>
+                            <td class="text-nowrap font-monospace small">
+                                {% if analysis.suri_alert_cnt %}<a href="{% url "surialert" analysis.id %}" target="_blank" class="text-danger fw-semibold">{{analysis.suri_alert_cnt}}</a>{% else %}<span class="text-body-secondary">0</span>{% endif %}{% if config.expanded_dashboard %}/{% if analysis.suri_http_cnt %}<a href="{% url "surihttp" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_http_cnt}}</a>{% else %}<span class="text-body-secondary">0</span>{% endif %}/{% if analysis.suri_tls_cnt %}<a href="{% url "suritls" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_tls_cnt}}</a>{% else %}<span class="text-body-secondary">0</span>{% endif %}/{% if analysis.suri_file_cnt %}<a href="{% url "surifiles" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_file_cnt}}</a>{% else %}<span class="text-body-secondary">0</span>{% endif %}{% endif %}
                             </td>
                             {% endif %}
-                            {% if config.virustotal %}
-                            <td>
-                                {% if analysis.virustotal_summary %}
-                                <a href="{% url "antivirus" analysis.id %}" target="_blank" class="badge bg-dark">{{analysis.virustotal_summary}}</a>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            {% if config.malscore %}
-                            <td>
-                                {% if analysis.malscore != None %}
-                                <span class="badge {% if analysis.malscore <= 2.0 %}bg-success{% elif analysis.malscore <= 6.0 %}bg-warning{% else %}bg-danger{% endif %}"
-                                    {% if analysis.detections %}title="{{analysis.detections}}" {% endif %}>
-                                    {{analysis.malscore|floatformat:1}}
-                                </span>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            {% if config.display_clamav %}
-                            <td>
-                                <span class="font-monospace">
-                                    {% if analysis.clamav %}
-                                    <span class="text-danger font-weight-bold" title="{{analysis.clamav|join:', '}}">{{analysis.clamav|length}}</span>
-                                    {% else %}
-                                    <span class="text-white-50">-</span>
-                                    {% endif %}
-                                </span>
-                            </td>
-                            {% endif %}
-                            {% if config.display_cape_yara %}
-                            <td>
-                                <span class="font-monospace">
-                                    {% if analysis.cape_yara %}
-                                    <span class="text-danger font-weight-bold" title="{{analysis.cape_yara|join:', '}}">{{analysis.cape_yara|length}}</span>
-                                    {% else %}
-                                    <span class="text-white-50">-</span>
-                                    {% endif %}
-                                </span>
-                            </td>
-                            {% endif %}
-                            <td class="text-end">
-                                {% if analysis.status == "pending" %}
-                                <span class="badge bg-dark">pending</span>
-                                {% elif analysis.status == "running" %}
-                                <span class="badge bg-warning">running</span>
-                                {% elif analysis.status == "distributed" %}
-                                <span class="badge bg-warning">distributed</span>
-                                {% elif analysis.status == "completed" %}
-                                <span class="badge bg-info">processing</span>
+                            {% if config.virustotal %}<td>{% if analysis.virustotal_summary %}<a href="{% url "antivirus" analysis.id %}" target="_blank" class="badge bg-dark font-monospace">{{analysis.virustotal_summary}}</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.malscore %}<td>{% if analysis.malscore != None %}<span class="badge {% if analysis.malscore <= 2.0 %}cape-pill-success{% elif analysis.malscore <= 6.0 %}cape-pill-warning{% else %}cape-pill-danger{% endif %}">{{analysis.malscore|floatformat:1}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.expanded_dashboard and config.display_clamav %}<td class="font-monospace">{% if analysis.clamav %}<span class="text-danger fw-semibold" title="{{analysis.clamav|join:', '}}">{{analysis.clamav|length}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            {% if config.expanded_dashboard and config.display_cape_yara %}<td class="font-monospace">{% if analysis.cape_yara %}<span class="text-danger fw-semibold" title="{{analysis.cape_yara|join:', '}}">{{analysis.cape_yara|length}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
+                            <td class="text-end cape-col-status">
+                                {% if analysis.status == "pending" %}<span class="badge bg-dark">pending</span>
+                                {% elif analysis.status == "running" %}<span class="badge bg-warning">running</span>
+                                {% elif analysis.status == "distributed" %}<span class="badge bg-warning">distributed</span>
+                                {% elif analysis.status == "completed" %}<span class="badge bg-info">processing</span>
                                 {% elif analysis.status == "reported" %}
-                                <span class="badge bg-success">reported</span>
-                                {% if analysis.errors %}
-                                <span class="badge bg-danger" title="Completed with analysis or processing errors">errors</span>
-                                {% endif %}
-                                {% elif analysis.status == "failed_processing" %}
-                                <span class="badge bg-danger">{{analysis.status}}</span>
-                                {% else %}
-                                <span class="badge bg-danger">{{analysis.status}}</span>
-                                {% endif %}
+                                    <span class="badge bg-success">reported</span>
+                                    {% if analysis.errors %}<span class="badge bg-danger" title="Completed with analysis or processing errors">errors</span>{% endif %}
+                                {% else %}<span class="badge bg-danger">{{analysis.status}}</span>{% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -875,29 +528,27 @@
                 </table>
             </div>
             {% else %}
-            <div class="card-body text-center text-white-50 py-5">
-                <i class="fas fa-link fa-3x mb-3"></i>
-                <p>No URLS to display on this page.</p>
+            <div class="card-body text-center text-body-secondary py-5">
+                <i class="fas fa-link fa-3x mb-3 opacity-50"></i>
+                <p class="mb-0">No URLs to display on this page.</p>
             </div>
             {% endif %}
         </div>
         {% if paging.show_url_next == "show" or paging.show_url_prev == "show" %}
         <nav aria-label="Page navigation" class="mt-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center mb-0">
                 {% if paging.show_url_prev == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                 {% endif %}
                 {% if paging.urls_page_range %}
                 {% for page in paging.urls_page_range %}
-                {% if page == paging.current_page %}
-                <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                {% else %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{page}}/">{{page}}</a></li>
-                {% endif %}
+                <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                    {% if page == paging.current_page %}<span class="page-link">{{page}}</span>{% else %}<a class="page-link" href="{% url "analysis" %}page/{{page}}/">{{page}}</a>{% endif %}
+                </li>
                 {% endfor %}
                 {% endif %}
                 {% if paging.show_url_next == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                 {% endif %}
             </ul>
         </nav>
@@ -908,198 +559,94 @@
     <div class="tab-pane fade" id="pcaps" role="tabpanel" aria-labelledby="pcaps-tab">
         {% if paging.show_pcap_next == "show" or paging.show_pcap_prev == "show" %}
         <nav aria-label="Page navigation" class="mb-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center mb-0">
                 {% if paging.show_pcap_prev == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                 {% endif %}
                 {% if paging.pcaps_page_range %}
-                {% for page in paging.pcap_page_range %}
-                {% if page == paging.current_page %}
-                <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                {% else %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{page}}/">{{page}}</a></li>
-                {% endif %}
+                {% for page in paging.pcaps_page_range %}
+                <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                    {% if page == paging.current_page %}<span class="page-link">{{page}}</span>{% else %}<a class="page-link" href="{% url "analysis" %}page/{{page}}/">{{page}}</a>{% endif %}
+                </li>
                 {% endfor %}
                 {% endif %}
                 {% if paging.show_pcap_next == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                 {% endif %}
             </ul>
         </nav>
         {% endif %}
-        <div class="card bg-dark shadow-sm border-secondary">
-            <div class="card-header border-secondary bg-transparent d-flex justify-content-between align-items-center">
-                <h5 class="mb-0 text-white"><i class="fas fa-network-wired me-2 text-white-50"></i> Recent PCAPs</h5>
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-network-wired me-2 text-info"></i>Recent PCAPs</h5>
                 <span class="badge bg-dark">{{pcaps|length}} items</span>
             </div>
             {% if pcaps %}
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0" style="table-layout: fixed;">
-                    <thead class="thead-dark">
+                <table class="table table-hover table-striped cape-task-table mb-0">
+                    <thead>
                         <tr>
-                            {% if config.expanded_dashboard %}
-                            <th width="5%" class="border-top-0">ID</th>
-                            <th width="11%" class="border-top-0">Timestamp</th>
-                            <th width="20%" class="border-top-0">Filename</th>
-                            <th width="15%" class="border-top-0">Hashes</th>
-                            {% if config.moloch %}
-                            <th width="5%" class="border-top-0">Moloch</th>
-                            {% endif %}
-                            {% if config.suricata %}
-                            <th width="10%" class="border-top-0">Suricata Alerts/HTTP/TLS/Files</th>
-                            {% endif %}
-                            {% if config.malscore %}
-                            <th width="5%" class="border-top-0">MalScore</th>
-                            {% endif %}
-
-                            <th width="5%" class="border-top-0">PCAP</th>
-                            <th width="5%" class="border-top-0 text-end">Status</th>
-                            {% else %}
-                            <th width="5%" class="border-top-0">ID</th>
-                            <th width="12%" class="border-top-0">Timestamp</th>
-                            <th width="37%" class="border-top-0">Filename</th>
-                            <th width="20%" class="border-top-0">MD5</th>
-                            {% if config.moloch %}
-                            <th width="5%" class="border-top-0">Moloch</th>
-                            {% endif %}
-                            {% if config.suricata %}
-                            <th width="7%" class="border-top-0">SuriAlert</th>
-                            {% endif %}
-                            {% if config.malscore %}
-                            <th width="5%" class="border-top-0">MalScore</th>
-                            {% endif %}
-                            <th width="6%" class="border-top-0 text-end">Status</th>
-                            {% endif %}
+                            <th class="cape-col-id">ID</th>
+                            <th class="cape-col-time">Timestamp</th>
+                            <th class="cape-col-name">Filename</th>
+                            <th class="cape-col-hash">Hashes</th>
+                            {% if config.moloch %}<th>Moloch</th>{% endif %}
+                            {% if config.suricata %}<th>Suri{% if config.expanded_dashboard %} A/H/T/F{% endif %}</th>{% endif %}
+                            {% if config.malscore %}<th>Score</th>{% endif %}
+                            {% if config.expanded_dashboard %}<th>PCAP</th>{% endif %}
+                            <th class="text-end cape-col-status">Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for analysis in pcaps %}
                         <tr>
-                            <td>
-                                {{analysis.id}}
+                            <td class="cape-col-id font-monospace fw-semibold">{{analysis.id}}</td>
+                            <td class="cape-col-time small font-monospace">
+                                {% if analysis.status in "reported,recovered" %}{{analysis.completed_on}}
+                                {% else %}<span class="text-body-secondary">{{analysis.added_on|date:"Y-m-d H:i"}} (added)</span>{% endif %}
                             </td>
-                            <td>
-                                {% if analysis.status in "reported,recovered" %}
-                                {{analysis.completed_on}}
-                                {% else %}
-                                <span class="text-white-50 small">{{analysis.added_on|date:"Y-m-d H:i"}} (added)</span>
-                                {% endif %}
-                            </td>
-                            <td class="text-truncate" title="{{analysis.filename}}">
-                                {{analysis.filename}}
-                            </td>
-                            <td class="small">
-                                <div class="text-truncate mb-1" title="MD5: {{analysis.sample.md5}}">
-                                    <span class="text-white-50 me-1">MD5:</span>
-                                    {% if analysis.status in "reported,recovered" %}
-                                    <a href="{% url "report" analysis.id %}"
-                                        class="text-light text-monospace">{{analysis.sample.md5}}</a>
-                                    {% elif analysis.status in "running,completed,distributed" %}
-                                    <a href="{% url "submission_status" analysis.id %}"
-                                        class="text-warning text-monospace">{{analysis.sample.md5}}</a>
-                                    {% elif analysis.status == "failed_processing" %}
-                                    <a href="{% url "failed_processing" analysis.id %}" class="text-danger text-monospace">{{analysis.sample.md5}}</a>
-                                    {% else %}
-                                    <span class="text-monospace">{{analysis.sample.md5}}</span>
-                                    {% endif %}
+                            <td class="cape-col-name text-truncate" title="{{analysis.filename}}">{{analysis.filename}}</td>
+                            <td class="cape-col-hash small">
+                                <div class="cape-hash-line mb-1" title="MD5: {{analysis.sample.md5}}">
+                                    <span class="text-body-secondary flex-shrink-0">MD5</span>
+                                    <span class="cape-hash-val font-monospace">
+                                        {% if analysis.status in "reported,recovered" %}<a href="{% url "report" analysis.id %}" class="text-body">{{analysis.sample.md5}}</a>
+                                        {% elif analysis.status in "running,completed,distributed" %}<a href="{% url "submission_status" analysis.id %}" class="text-warning">{{analysis.sample.md5}}</a>
+                                        {% elif analysis.status == "failed_processing" %}<a href="{% url "failed_processing" analysis.id %}" class="text-danger">{{analysis.sample.md5}}</a>
+                                        {% else %}{{analysis.sample.md5}}{% endif %}
+                                    </span>
+                                    {% if analysis.sample.md5 %}<button type="button" class="cape-copy-btn" data-copy="{{analysis.sample.md5}}" data-copy-label="MD5 copied" title="Copy MD5" aria-label="Copy MD5"><i class="far fa-copy"></i></button>{% endif %}
                                 </div>
-                                <div class="text-truncate" title="SHA256: {{analysis.sample.sha256}}">
-                                    <span class="text-white-50 me-1">SHA256:</span>
-                                    {% if analysis.status in "reported,recovered" %}
-                                    <a href="{% url "report" analysis.id %}" class="text-light text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% elif analysis.status in "running,completed,distributed" %}
-                                    <a href="{% url "submission_status" analysis.id %}"
-                                        class="text-warning text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% elif analysis.status == "failed_processing" %}
-                                    <a href="{% url "failed_processing" analysis.id %}" class="text-danger text-monospace">{{analysis.sample.sha256}}</a>
-                                    {% else %}
-                                    <span class="text-monospace">{{analysis.sample.sha256}}</span>
-                                    {% endif %}
+                                <div class="cape-hash-line" title="SHA256: {{analysis.sample.sha256}}">
+                                    <span class="text-body-secondary flex-shrink-0">SHA</span>
+                                    <span class="cape-hash-val font-monospace">
+                                        {% if analysis.status in "reported,recovered" %}<a href="{% url "report" analysis.id %}" class="text-body">{{analysis.sample.sha256}}</a>
+                                        {% elif analysis.status in "running,completed,distributed" %}<a href="{% url "submission_status" analysis.id %}" class="text-warning">{{analysis.sample.sha256}}</a>
+                                        {% elif analysis.status == "failed_processing" %}<a href="{% url "failed_processing" analysis.id %}" class="text-danger">{{analysis.sample.sha256}}</a>
+                                        {% else %}{{analysis.sample.sha256}}{% endif %}
+                                    </span>
+                                    {% if analysis.sample.sha256 %}<button type="button" class="cape-copy-btn" data-copy="{{analysis.sample.sha256}}" data-copy-label="SHA256 copied" title="Copy SHA256" aria-label="Copy SHA256"><i class="far fa-copy"></i></button>{% endif %}
                                 </div>
                             </td>
-                            {% if config.moloch %}
-                            <td>
-                                {% if analysis.moloch_url %}
-                                <a href={{analysis.moloch_url}} target="_blank" class="badge bg-primary">MOLOCH</a>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
+                            {% if config.moloch %}<td>{% if analysis.moloch_url %}<a href="{{analysis.moloch_url}}" target="_blank" rel="noopener noreferrer" class="badge bg-primary">MOLOCH</a>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
                             {% if config.suricata %}
-                            <td>
-                                <span class="font-monospace" style="margin-left: 5ch;">
-                                    {% if analysis.suri_alert_cnt %}
-                                    <a href="{% url "surialert" analysis.id %}" target="_blank" class="text-danger font-weight-bold">{{analysis.suri_alert_cnt}}</a><!--
-                                {% else %}
-                                <span class="text-white-50">0</span><!--
-                                {% endif %}
-                                {% if config.expanded_dashboard %}
-                                    {% if analysis.suri_http_cnt %}
-                                    -->/<a href="{% url "surihttp" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_http_cnt}}</a><!--
-                                    {% else %}
-                                    -->/<span class="text-white-50">0</span><!--
-                                    {% endif %}
-                                    {% if analysis.suri_tls_cnt %}
-                                    -->/<a href="{% url "suritls" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_tls_cnt}}</a><!--
-                                    {% else %}
-                                    -->/<span class="text-white-50">0</span><!--
-                                    {% endif %}
-                                    {% if analysis.suri_file_cnt %}
-                                    -->/<a href="{% url "surifiles" analysis.id %}" target="_blank"
-                                        class="text-info">{{analysis.suri_file_cnt}}</a><!--
-                                    {% else %}
-                                    -->/<span class="text-white-50">0</span><!--
-                                    {% endif %}
-                               {% endif %}
-                               -->
-                                </span>
+                            <td class="text-nowrap font-monospace small">
+                                {% if analysis.suri_alert_cnt %}<a href="{% url "surialert" analysis.id %}" target="_blank" class="text-danger fw-semibold">{{analysis.suri_alert_cnt}}</a>{% else %}<span class="text-body-secondary">0</span>{% endif %}{% if config.expanded_dashboard %}/{% if analysis.suri_http_cnt %}<a href="{% url "surihttp" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_http_cnt}}</a>{% else %}<span class="text-body-secondary">0</span>{% endif %}/{% if analysis.suri_tls_cnt %}<a href="{% url "suritls" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_tls_cnt}}</a>{% else %}<span class="text-body-secondary">0</span>{% endif %}/{% if analysis.suri_file_cnt %}<a href="{% url "surifiles" analysis.id %}" target="_blank" class="text-info">{{analysis.suri_file_cnt}}</a>{% else %}<span class="text-body-secondary">0</span>{% endif %}{% endif %}
                             </td>
                             {% endif %}
-                            {% if config.malscore %}
-                            <td>
-                                {% if analysis.malscore != None %}
-                                <span class="badge {% if analysis.malscore <= 2.0 %}bg-success{% elif analysis.malscore <= 6.0 %}bg-warning{% else %}bg-danger{% endif %}"
-                                    {% if analysis.detections %}title="{{analysis.detections}}" {% endif %}>
-                                    {{analysis.malscore|floatformat:1}}
-                                </span>
-                                {% else %}
-                                -
-                                {% endif %}
-                            </td>
-                            {% endif %}
+                            {% if config.malscore %}<td>{% if analysis.malscore != None %}<span class="badge {% if analysis.malscore <= 2.0 %}cape-pill-success{% elif analysis.malscore <= 6.0 %}cape-pill-warning{% else %}cape-pill-danger{% endif %}">{{analysis.malscore|floatformat:1}}</span>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>{% endif %}
                             {% if config.expanded_dashboard %}
-                            <td>
-                                <span class="mono">
-                                    {% if analysis.pcap_sha256 %}
-                                    <a href="{% url "file" "pcap" analysis.id analysis.pcap_sha256 %}" target="_blank" class="text-info"><i class="fas fa-download"></i></a>
-                                    {% else %}
-                                    -
-                                    {% endif %}
-                                </span>
-                            </td>
+                            <td>{% if analysis.pcap_sha256 %}<a href="{% url "file" "pcap" analysis.id analysis.pcap_sha256 %}" target="_blank" class="text-info" title="Download PCAP"><i class="fas fa-download"></i></a>{% else %}<span class="text-body-secondary">-</span>{% endif %}</td>
                             {% endif %}
-                            <td class="text-end">
-                                {% if analysis.status == "pending" %}
-                                <span class="badge bg-dark">pending</span>
-                                {% elif analysis.status == "running" %}
-                                <span class="badge bg-warning">running</span>
-                                {% elif analysis.status == "distributed" %}
-                                <span class="badge bg-warning">distributed</span>
-                                {% elif analysis.status == "completed" %}
-                                <span class="badge bg-info">processing</span>
+                            <td class="text-end cape-col-status">
+                                {% if analysis.status == "pending" %}<span class="badge bg-dark">pending</span>
+                                {% elif analysis.status == "running" %}<span class="badge bg-warning">running</span>
+                                {% elif analysis.status == "distributed" %}<span class="badge bg-warning">distributed</span>
+                                {% elif analysis.status == "completed" %}<span class="badge bg-info">processing</span>
                                 {% elif analysis.status == "reported" %}
-                                <span class="badge bg-success">reported</span>
-                                {% if analysis.errors %}
-                                <span class="badge bg-danger" title="Completed with analysis or processing errors">errors</span>
-                                {% endif %}
-                                {% elif analysis.status == "failed_processing" %}
-                                <span class="badge bg-danger">{{analysis.status}}</span>
-                                {% else %}
-                                <span class="badge bg-danger">{{analysis.status}}</span>
-                                {% endif %}
+                                    <span class="badge bg-success">reported</span>
+                                    {% if analysis.errors %}<span class="badge bg-danger" title="Completed with analysis or processing errors">errors</span>{% endif %}
+                                {% else %}<span class="badge bg-danger">{{analysis.status}}</span>{% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -1107,29 +654,27 @@
                 </table>
             </div>
             {% else %}
-            <div class="card-body text-center text-white-50 py-5">
-                <i class="fas fa-network-wired fa-3x mb-3"></i>
-                <p>No PCAPs to display on this page.</p>
+            <div class="card-body text-center text-body-secondary py-5">
+                <i class="fas fa-network-wired fa-3x mb-3 opacity-50"></i>
+                <p class="mb-0">No PCAPs to display on this page.</p>
             </div>
             {% endif %}
         </div>
         {% if paging.show_pcap_next == "show" or paging.show_pcap_prev == "show" %}
         <nav aria-label="Page navigation" class="mt-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center mb-0">
                 {% if paging.show_pcap_prev == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                 {% endif %}
-                {% if paging.pcap_page_range %}
-                {% for page in paging.pcap_page_range %}
-                {% if page == paging.current_page %}
-                <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                {% else %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{page}}/">{{page}}</a></li>
-                {% endif %}
+                {% if paging.pcaps_page_range %}
+                {% for page in paging.pcaps_page_range %}
+                <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                    {% if page == paging.current_page %}<span class="page-link">{{page}}</span>{% else %}<a class="page-link" href="{% url "analysis" %}page/{{page}}/">{{page}}</a>{% endif %}
+                </li>
                 {% endfor %}
                 {% endif %}
                 {% if paging.show_pcap_next == "show" %}
-                <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
+                <li class="page-item"><a class="page-link" href="{% url "analysis" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                 {% endif %}
             </ul>
         </nav>
@@ -1138,23 +683,21 @@
 </div>
 
 <script>
-    $(function () {
-        //for bootstrap 3 use 'shown.bs.tab' instead of 'shown' in the next line
-        $('a[data-bs-toggle="pill"]').on('click', function (e) {
-            //save the latest tab; use cookies if you like 'em better:
-            localStorage.setItem('lastTab', $(e.target).attr('href'));
+(function () {
+    document.querySelectorAll('#analysisTabs a[data-bs-toggle="pill"]').forEach(function (link) {
+        link.addEventListener('shown.bs.tab', function (e) {
+            try { localStorage.setItem('lastTab', e.target.getAttribute('href')); } catch (err) {}
         });
-
-        //go to the latest tab, if it exists:
+    });
+    try {
         var lastTab = localStorage.getItem('lastTab');
-
         if (lastTab) {
-            // make sure it corresponds to a valid tab in this view (e.g. #files, #static)
-            var tabLink = $('a[href="' + lastTab + '"]');
-            if (tabLink.length) {
-                tabLink.click();
+            var tabLink = document.querySelector('#analysisTabs a[href="' + lastTab + '"]');
+            if (tabLink && typeof bootstrap !== 'undefined') {
+                bootstrap.Tab.getOrCreateInstance(tabLink).show();
             }
         }
-    });
+    } catch (err) {}
+})();
 </script>
 {% endblock %}

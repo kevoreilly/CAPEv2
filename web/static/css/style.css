@@ -1,154 +1,31 @@
-html {
-    background: #1c1c1c;
-}
-
-body {
-    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
-    font-size: 14px;
-    padding-top: 60px;
-    background: #1c1c1c repeat-x;
-}
-
 @page {
     size: A3;
     margin: 1cm;
 }
 
-a {
-    color: white;
-}
-
-.alert-primary, .alert-info {
-    background-color: #1c1c1c;
-}
-
 .alert-info code {
-    color: white;
-}
-
-.nav-link {
-    padding: .5rem 1rem;
-}
-
-@media (min-width: 1200px) {
-    .navbar-expand-xl .navbar-nav .nav-link {
-        padding-left: 0.6rem;
-        padding-right: 0.6rem;
-        white-space: nowrap;
-    }
-}
-
-@media (max-width: 1199.98px) {
-    .navbar .navbar-collapse {
-        max-height: calc(100vh - 60px);
-        max-height: calc(100dvh - 60px);
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        padding: 0.5rem 0 0.75rem;
-    }
-
-    .navbar .navbar-nav .nav-link {
-        padding: 0.6rem 0.75rem;
-        border-radius: 0.25rem;
-    }
-
-    .navbar .navbar-nav .nav-link:active,
-    .navbar .navbar-nav .nav-link:focus {
-        background-color: rgba(255, 255, 255, 0.08);
-    }
-
-    .navbar .dropdown-menu {
-        border-left: 2px solid #444 !important;
-        border-top: 0 !important;
-        border-right: 0 !important;
-        border-bottom: 0 !important;
-        border-radius: 0;
-        margin-left: 0.75rem;
-        padding-top: 0.25rem;
-        padding-bottom: 0.25rem;
-    }
-}
-
-.card-body {
-    padding: 1.0rem;
-}
-
-a:hover {
-    color: #EE1B2F;
-}
-
-.btn-link {
-    color: red;
-}
-
-.btn-link:hover {
-    color: #EE1B2F;
-}
-
-.page-link {
-    background-color: #444;
-}
-
-.page-link:hover {
-    background-color: #EE1B2F;
-}
-
-.page-link-active {
-    background-color: #EE1B2F;
-}
-
-.text-success {
-    color: #62c462 !important;
-}
-
-.text-success:hover {
-    color: #62c462 !important;
+    color: inherit;
 }
 
 #top_pagination {
     scroll-margin-top: 75px;
 }
 
-.page-item.active .page-link {
-    z-index: 3;
-    color: #fff;
-    background-color: #ee1b2f !important;
-    border-color: transparent;
-}
-
-footer {
-    background: #292727;
-    margin: 40px 0 0;
-    padding: 20px 0 15px;
-    width: 100%;
-    color: #ccc;
-}
-
-footer a:link, footer a:visited {
-    color: #ccc;
-    text-decoration: none;
-}
-
-footer a:hover {
-    color: #ccc;
-    text-decoration: underline;
-}
-
 #footer-extra {
-    background: #1c1c1c;
+    background: var(--cape-bg-canvas, #0d1117);
     padding: 10px 0;
     font-size: 11px;
-    color: #999;
+    color: var(--cape-text-muted, #8b949e);
 }
 
 #footer-extra a:link, #footer-extra a:visited {
-    color: #999;
-    font-weight: bold;
+    color: var(--cape-text-muted, #8b949e);
+    font-weight: 600;
     text-decoration: none;
 }
 
 #footer-extra a:hover {
-    color: #ccc;
+    color: var(--cape-text-primary, #e6edf3);
     text-decoration: underline;
 }
 
@@ -222,17 +99,12 @@ h4, .h4 {
     width: 40%;
 }
 
-td {
-    word-wrap: break-word;
-    word-break: break-all;
-}
-
 .tab-content {
-    margin-top: 25px;
+    margin-top: 1.25rem;
 }
 
 .row-active {
-    background-color: darkred;
+    background-color: var(--cape-danger-subtle, rgba(248, 81, 73, 0.2));
 }
 
 pre {
@@ -594,43 +466,11 @@ pre {
     color: inherit; /* inherit the TR text color */
 }
 
-/* Hover/focus states */
-.form-control[type="file"]::file-selector-button:hover {
-    background-color: #3f474e;
-}
-
-/* Mid-gray form controls */
-:root {
-    --form-bg: #5c5c5c;
-    --form-border: #666;
-    --form-text: #fff;
-    --form-placeholder: rgba(255, 255, 255, .55);
-}
-
-.form-control,
-.form-select {
-    background-color: var(--form-bg) !important;
-    color: var(--form-text) !important;
-    border-color: var(--form-border) !important;
-}
-
-.form-control::placeholder {
-    color: var(--form-placeholder) !important;
-}
-
-.form-control:focus,
-.form-select:focus {
-    background-color: var(--form-bg) !important;
-    border-color: #007ABCFF !important;
-    box-shadow: 0 0 0 .25rem rgba(0, 38, 60, 0.25);
-}
-
-/* Global: no underlines anywhere in BS5 UI */
+/* Keep link underline disabled globally except footer hover */
 a, a:hover, a:focus, a:active {
     text-decoration: none !important;
 }
 
-/* Keep footer behavior only (if you want underline there) */
 footer a:hover,
 #footer-extra a:hover {
     text-decoration: underline !important;

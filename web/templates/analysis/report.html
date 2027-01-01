@@ -1,4 +1,9 @@
 {% extends "base.html" %}
+{% block extra_head %}
+{% if analysis.shots %}
+<link href="{{ STATIC_URL }}css/lightbox.css" rel="stylesheet">
+{% endif %}
+{% endblock %}
 {% block content %}
 <script>
 $(function() {
@@ -339,6 +344,9 @@ $(function() {
 {% endblock %}
 
 {% block extra_scripts %}
+{% if analysis.shots %}
+<script src="{{ STATIC_URL }}js/lightbox.js"></script>
+{% endif %}
 <script>
 $(function() {
     const toggleBtn = $('#btn-toggle-layout');

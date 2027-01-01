@@ -1,0 +1,1024 @@
+/* ==========================================================================
+   CAPEv2 Design System & Theme Layer (Bootstrap 5.3+ Native Dark/Light)
+   Self-hosted typography, 4-tier neutral slate elevation, and dark-first
+   workstation tokens with full air-gap compatibility.
+   ========================================================================== */
+
+/* ---------- Self-Hosted Variable Fonts (Zero External CDN Requests) ---------- */
+@font-face {
+    font-family: "Inter";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("../webfonts/inter-latin-var.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "JetBrains Mono";
+    font-style: normal;
+    font-weight: 100 800;
+    font-display: swap;
+    src: url("../webfonts/jetbrains-mono-latin-var.woff2") format("woff2");
+}
+
+/* ---------- Core Dark Theme Tokens (Default) ---------- */
+:root,
+[data-bs-theme="dark"] {
+    color-scheme: dark;
+
+    /* 4-tier neutral slate elevation */
+    --cape-bg-canvas: #0d1117;
+    --cape-bg-surface: #161b22;
+    --cape-bg-elevated: #1f2630;
+    --cape-bg-subtle: #1b212a;
+    --cape-bg-input: #0d1117;
+    --cape-bg-hover: rgba(240, 246, 252, 0.045);
+    --cape-bg-stripe: rgba(240, 246, 252, 0.022);
+    --cape-navbar-bg: rgba(13, 17, 23, 0.88);
+    --cape-footer-bg: #11161d;
+
+    /* Borders */
+    --cape-border: rgba(240, 246, 252, 0.095);
+    --cape-border-strong: rgba(240, 246, 252, 0.18);
+
+    /* Typography colors */
+    --cape-text-primary: #e6edf3;
+    --cape-text-secondary: #b1bac4;
+    --cape-text-muted: #8b949e;
+
+    /* Interactive & brand accents */
+    --cape-accent: #58a6ff;
+    --cape-accent-hover: #79c0ff;
+    --cape-accent-subtle: rgba(88, 166, 255, 0.14);
+    --cape-accent-border: rgba(88, 166, 255, 0.35);
+    --cape-brand: #ef4444;
+    --cape-brand-hover: #f87171;
+    --cape-brand-subtle: rgba(239, 68, 68, 0.15);
+
+    /* Semantic states */
+    --cape-success: #3fb950;
+    --cape-success-subtle: rgba(63, 185, 80, 0.14);
+    --cape-warning: #e3b341;
+    --cape-warning-subtle: rgba(227, 179, 65, 0.15);
+    --cape-danger: #f85149;
+    --cape-danger-subtle: rgba(248, 81, 73, 0.15);
+    --cape-info: #58a6ff;
+    --cape-info-subtle: rgba(88, 166, 255, 0.14);
+
+    /* Elevation shadows */
+    --cape-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+    --cape-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+
+    /* Layout metrics */
+    --cape-navbar-height: 54px;
+    --cape-radius-sm: 6px;
+    --cape-radius-md: 10px;
+    --cape-radius-lg: 12px;
+
+    /* Nav active state */
+    --cape-nav-active-bg: rgba(88, 166, 255, 0.13);
+    --cape-nav-hover-bg: rgba(240, 246, 252, 0.06);
+
+    /* Bootstrap 5.3 variable bindings */
+    --bs-font-sans-serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --bs-font-monospace: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --bs-body-font-family: var(--bs-font-sans-serif);
+    --bs-body-font-size: 0.875rem;
+    --bs-body-line-height: 1.5;
+    --bs-body-bg: var(--cape-bg-canvas);
+    --bs-body-bg-rgb: 13, 17, 23;
+    --bs-body-color: var(--cape-text-primary);
+    --bs-body-color-rgb: 230, 237, 243;
+    --bs-emphasis-color: #ffffff;
+    --bs-secondary-color: var(--cape-text-muted);
+    --bs-tertiary-color: rgba(139, 148, 158, 0.72);
+    --bs-secondary-bg: var(--cape-bg-surface);
+    --bs-tertiary-bg: var(--cape-bg-elevated);
+    --bs-dark: #161b22;
+    --bs-dark-rgb: 22, 27, 34;
+    --bs-secondary: #30363d;
+    --bs-secondary-rgb: 48, 54, 61;
+    --bs-primary: #2f81f7;
+    --bs-primary-rgb: 47, 129, 247;
+    --bs-success: #2ea043;
+    --bs-success-rgb: 46, 160, 67;
+    --bs-info: #38bdf8;
+    --bs-info-rgb: 56, 189, 248;
+    --bs-warning: #d29922;
+    --bs-warning-rgb: 210, 153, 34;
+    --bs-danger: #da3633;
+    --bs-danger-rgb: 218, 54, 51;
+    --bs-border-color: var(--cape-border);
+    --bs-border-color-translucent: var(--cape-border);
+    --bs-link-color: var(--cape-accent);
+    --bs-link-color-rgb: 88, 166, 255;
+    --bs-link-hover-color: var(--cape-accent-hover);
+    --bs-link-hover-color-rgb: 121, 192, 255;
+    --bs-code-color: #ff9f89;
+    --bs-border-radius: 7px;
+    --bs-border-radius-sm: 5px;
+    --bs-border-radius-lg: 10px;
+}
+
+/* ---------- Light Theme Tokens ---------- */
+[data-bs-theme="light"] {
+    color-scheme: light;
+
+    --cape-bg-canvas: #f3f5f8;
+    --cape-bg-surface: #ffffff;
+    --cape-bg-elevated: #eef2f6;
+    --cape-bg-subtle: #f8fafc;
+    --cape-bg-input: #ffffff;
+    --cape-bg-hover: rgba(15, 23, 42, 0.038);
+    --cape-bg-stripe: rgba(15, 23, 42, 0.02);
+    --cape-navbar-bg: rgba(255, 255, 255, 0.90);
+    --cape-footer-bg: #ffffff;
+
+    --cape-border: #dce3ec;
+    --cape-border-strong: #c2ccd8;
+
+    --cape-text-primary: #0f172a;
+    --cape-text-secondary: #334155;
+    --cape-text-muted: #64748b;
+
+    --cape-accent: #0969da;
+    --cape-accent-hover: #0550ae;
+    --cape-accent-subtle: rgba(9, 105, 218, 0.10);
+    --cape-accent-border: rgba(9, 105, 218, 0.28);
+    --cape-brand: #dc2626;
+    --cape-brand-hover: #b91c1c;
+    --cape-brand-subtle: rgba(220, 38, 38, 0.10);
+
+    --cape-success: #15803d;
+    --cape-success-subtle: rgba(21, 128, 61, 0.10);
+    --cape-warning: #b45309;
+    --cape-warning-subtle: rgba(180, 83, 9, 0.12);
+    --cape-danger: #dc2626;
+    --cape-danger-subtle: rgba(220, 38, 38, 0.10);
+    --cape-info: #0284c7;
+    --cape-info-subtle: rgba(2, 132, 199, 0.10);
+
+    --cape-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --cape-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10);
+
+    --cape-nav-active-bg: rgba(9, 105, 218, 0.10);
+    --cape-nav-hover-bg: rgba(15, 23, 42, 0.05);
+
+    --bs-body-bg: var(--cape-bg-canvas);
+    --bs-body-bg-rgb: 243, 245, 248;
+    --bs-body-color: var(--cape-text-primary);
+    --bs-body-color-rgb: 15, 23, 42;
+    --bs-emphasis-color: #0f172a;
+    --bs-secondary-color: var(--cape-text-muted);
+    --bs-tertiary-color: #94a3b8;
+    --bs-secondary-bg: var(--cape-bg-surface);
+    --bs-tertiary-bg: var(--cape-bg-elevated);
+    --bs-primary: #0969da;
+    --bs-primary-rgb: 9, 105, 218;
+    --bs-success: #16a34a;
+    --bs-success-rgb: 22, 163, 74;
+    --bs-info: #0284c7;
+    --bs-info-rgb: 2, 132, 199;
+    --bs-warning: #d97706;
+    --bs-warning-rgb: 217, 119, 6;
+    --bs-danger: #dc2626;
+    --bs-danger-rgb: 220, 38, 38;
+    --bs-border-color: var(--cape-border);
+    --bs-border-color-translucent: var(--cape-border);
+    --bs-link-color: var(--cape-accent);
+    --bs-link-color-rgb: 9, 105, 218;
+    --bs-link-hover-color: var(--cape-accent-hover);
+    --bs-link-hover-color-rgb: 5, 80, 174;
+    --bs-code-color: #be123c;
+}
+
+/* ---------- Base Shell & Sticky Footer Layout ---------- */
+html {
+    background-color: var(--cape-bg-canvas);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    margin: 0;
+    padding-top: var(--cape-navbar-height);
+    background-color: var(--cape-bg-canvas);
+    color: var(--cape-text-primary);
+    font-family: var(--bs-font-sans-serif);
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+
+.cape-main {
+    flex: 1 0 auto;
+    padding-top: 1.25rem;
+    padding-bottom: 2.5rem;
+}
+
+/* Links */
+a {
+    color: var(--cape-accent);
+    text-decoration: none;
+    transition: color 0.14s ease;
+}
+
+a:hover {
+    color: var(--cape-accent-hover);
+}
+
+code,
+kbd,
+pre,
+samp,
+.font-monospace {
+    font-family: var(--bs-font-monospace) !important;
+}
+
+kbd {
+    background-color: var(--cape-bg-elevated);
+    color: var(--cape-text-primary);
+    border: 1px solid var(--cape-border-strong);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    padding: 0.12rem 0.42rem;
+    font-size: 0.78em;
+    font-weight: 500;
+}
+
+/* Subtle dark/light scrollbars */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--cape-border-strong) transparent;
+}
+
+/* ---------- Top Navigation Shell ---------- */
+.cape-navbar {
+    min-height: var(--cape-navbar-height);
+    background-color: var(--cape-navbar-bg) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--cape-border);
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+    z-index: 1030;
+}
+
+.cape-navbar .navbar-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.15rem 0;
+    color: var(--cape-text-primary);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+.cape-navbar .navbar-brand:hover {
+    color: var(--cape-text-primary);
+}
+
+.cape-brand-logo {
+    height: 30px;
+    width: auto;
+    display: block;
+}
+
+.cape-navbar .navbar-nav {
+    gap: 0.15rem;
+}
+
+.cape-navbar .navbar-nav .nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: var(--cape-radius-sm);
+    color: var(--cape-text-secondary);
+    font-size: 0.835rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.cape-navbar .navbar-nav .nav-link i {
+    font-size: 0.82rem;
+    opacity: 0.78;
+}
+
+.cape-navbar .navbar-nav .nav-link:hover,
+.cape-navbar .navbar-nav .nav-link:focus-visible {
+    background-color: var(--cape-nav-hover-bg);
+    color: var(--cape-text-primary);
+}
+
+.cape-navbar .navbar-nav .nav-link:hover i,
+.cape-navbar .navbar-nav .nav-link.active i {
+    opacity: 1;
+}
+
+.cape-navbar .navbar-nav .nav-link.active {
+    background-color: var(--cape-nav-active-bg);
+    color: var(--cape-accent);
+    font-weight: 600;
+}
+
+.cape-navbar .navbar-toggler {
+    border-color: var(--cape-border-strong);
+    color: var(--cape-text-secondary);
+    padding: 0.3rem 0.55rem;
+}
+
+.cape-navbar .navbar-toggler:focus {
+    box-shadow: 0 0 0 2px var(--cape-accent-border);
+}
+
+/* Navbar search input with shortcut hint */
+.cape-nav-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 220px;
+}
+
+.cape-nav-search .cape-nav-search-icon {
+    position: absolute;
+    left: 0.65rem;
+    color: var(--cape-text-muted);
+    font-size: 0.78rem;
+    pointer-events: none;
+}
+
+.cape-nav-search .form-control {
+    padding: 0.32rem 2rem 0.32rem 2rem;
+    font-size: 0.82rem;
+    border-radius: var(--cape-radius-sm);
+    background-color: var(--cape-bg-surface);
+    border-color: var(--cape-border);
+    color: var(--cape-text-primary);
+    transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.cape-nav-search .form-control:focus {
+    background-color: var(--cape-bg-input);
+    border-color: var(--cape-accent);
+    box-shadow: 0 0 0 3px var(--cape-accent-subtle);
+}
+
+.cape-nav-search .cape-kbd-hint {
+    position: absolute;
+    right: 0.45rem;
+    pointer-events: none;
+    font-size: 0.68rem;
+    padding: 0.05rem 0.34rem;
+    line-height: 1.3;
+    color: var(--cape-text-muted);
+    border-bottom-width: 1px;
+    transition: opacity 0.12s ease;
+}
+
+.cape-nav-search .form-control:focus ~ .cape-kbd-hint {
+    opacity: 0;
+}
+
+/* Navbar utility icon buttons (theme toggle, shortcuts) */
+.cape-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-width: 32px;
+    height: 32px;
+    padding: 0 0.5rem;
+    border: 1px solid var(--cape-border);
+    border-radius: var(--cape-radius-sm);
+    background-color: transparent;
+    color: var(--cape-text-secondary);
+    font-size: 0.84rem;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cape-icon-btn:hover,
+.cape-icon-btn:focus-visible {
+    background-color: var(--cape-nav-hover-bg);
+    border-color: var(--cape-border-strong);
+    color: var(--cape-text-primary);
+}
+
+.cape-nav-utilities {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+@media (max-width: 1199.98px) {
+    .cape-navbar .navbar-collapse {
+        max-height: calc(100dvh - var(--cape-navbar-height));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 0.65rem 0 0.85rem;
+        border-top: 1px solid var(--cape-border);
+        margin-top: 0.4rem;
+    }
+
+    .cape-navbar .navbar-nav .nav-link {
+        padding: 0.55rem 0.75rem;
+    }
+
+    .cape-nav-search {
+        width: 100%;
+        margin-top: 0.5rem;
+    }
+
+    .cape-nav-utilities {
+        flex-wrap: wrap;
+        margin-top: 0.5rem;
+    }
+
+    .cape-navbar .dropdown-menu {
+        border: 0;
+        border-left: 2px solid var(--cape-border-strong);
+        border-radius: 0;
+        box-shadow: none;
+        margin-left: 0.75rem;
+        padding-top: 0.2rem;
+        padding-bottom: 0.2rem;
+        background-color: transparent !important;
+    }
+}
+
+/* ---------- Footer ---------- */
+.cape-footer {
+    flex-shrink: 0;
+    margin-top: auto;
+    padding: 0.9rem 0;
+    background-color: var(--cape-footer-bg);
+    border-top: 1px solid var(--cape-border);
+    color: var(--cape-text-muted);
+    font-size: 0.8rem;
+}
+
+.cape-footer a {
+    color: var(--cape-text-secondary);
+    transition: color 0.14s ease;
+}
+
+.cape-footer a:hover {
+    color: var(--cape-text-primary);
+}
+
+/* ---------- Dropdowns & Modals ---------- */
+.dropdown-menu {
+    background-color: var(--cape-bg-surface);
+    border: 1px solid var(--cape-border-strong);
+    border-radius: var(--cape-radius-sm);
+    box-shadow: var(--cape-shadow-md);
+    padding: 0.35rem;
+    font-size: 0.84rem;
+}
+
+.dropdown-item {
+    border-radius: 4px;
+    padding: 0.42rem 0.7rem;
+    color: var(--cape-text-secondary);
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dropdown-item:hover,
+.dropdown-item:focus {
+    background-color: var(--cape-nav-hover-bg);
+    color: var(--cape-text-primary);
+}
+
+.dropdown-item.active,
+.dropdown-item:active {
+    background-color: var(--cape-nav-active-bg);
+    color: var(--cape-accent);
+}
+
+.dropdown-divider {
+    border-top-color: var(--cape-border);
+    margin: 0.3rem 0;
+}
+
+.modal-content {
+    background-color: var(--cape-bg-surface);
+    border: 1px solid var(--cape-border-strong);
+    border-radius: var(--cape-radius-md);
+    box-shadow: var(--cape-shadow-md);
+    color: var(--cape-text-primary);
+}
+
+.modal-header,
+.modal-footer {
+    border-color: var(--cape-border);
+}
+
+/* ---------- Cards & Surfaces ---------- */
+.card {
+    background-color: var(--cape-bg-surface);
+    border: 1px solid var(--cape-border);
+    border-radius: var(--cape-radius-md);
+    box-shadow: var(--cape-shadow-sm);
+    color: var(--cape-text-primary);
+}
+
+.card-header {
+    background-color: transparent;
+    border-bottom: 1px solid var(--cape-border);
+    padding: 0.75rem 1rem;
+}
+
+.card-header h4,
+.card-header h5,
+.card-header .h5 {
+    font-size: 0.94rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+.card-body {
+    padding: 1rem;
+}
+
+/* Harmonize existing hardcoded bg-dark & border-secondary across templates */
+.card.bg-dark,
+.modal-content.bg-dark,
+.dropdown-menu.bg-dark {
+    background-color: var(--cape-bg-surface) !important;
+}
+
+.card .card.bg-dark,
+.card .card-body.bg-dark {
+    background-color: var(--cape-bg-subtle) !important;
+}
+
+.border-secondary {
+    border-color: var(--cape-border) !important;
+}
+
+/* ---------- Tables ---------- */
+.table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--cape-text-primary);
+    --bs-table-border-color: var(--cape-border);
+    --bs-table-striped-bg: var(--cape-bg-stripe);
+    --bs-table-striped-color: var(--cape-text-primary);
+    --bs-table-hover-bg: var(--cape-bg-hover);
+    --bs-table-hover-color: var(--cape-text-primary);
+    font-size: 0.855rem;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 0;
+}
+
+.table-dark {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--cape-text-primary);
+    --bs-table-border-color: var(--cape-border);
+    --bs-table-striped-bg: var(--cape-bg-stripe);
+    --bs-table-striped-color: var(--cape-text-primary);
+    --bs-table-hover-bg: var(--cape-bg-hover);
+    --bs-table-hover-color: var(--cape-text-primary);
+}
+
+.table > thead > tr > th {
+    background-color: var(--cape-bg-elevated);
+    color: var(--cape-text-muted);
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--cape-border-strong);
+    padding: 0.58rem 0.65rem;
+    overflow-wrap: break-word;
+}
+
+.table > :not(caption) > * > td,
+.table > tbody > tr > th {
+    padding: 0.55rem 0.75rem;
+    vertical-align: middle;
+    border-color: var(--cape-border);
+}
+
+.table-sm > :not(caption) > * > td,
+.table-sm > :not(caption) > * > th {
+    padding: 0.38rem 0.6rem;
+}
+
+.table tbody tr > th {
+    font-weight: 600;
+    color: var(--cape-text-secondary);
+}
+
+/* Override aggressive word-break on ordinary words while wrapping long IOCs/paths safely */
+.table td {
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
+
+.table td code,
+.table td.text-break,
+.table td .text-break {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+@media (max-width: 991.98px) {
+    .table-responsive > .table:has(thead th:nth-child(8)) {
+        min-width: 1080px;
+    }
+}
+
+/* ---------- Forms & Controls ---------- */
+.form-control,
+.form-select {
+    background-color: var(--cape-bg-input);
+    color: var(--cape-text-primary);
+    border: 1px solid var(--cape-border-strong);
+    border-radius: var(--cape-radius-sm);
+    font-size: 0.875rem;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.form-control.bg-dark,
+.form-select.bg-dark {
+    background-color: var(--cape-bg-input) !important;
+    color: var(--cape-text-primary) !important;
+}
+
+.form-control::placeholder {
+    color: var(--cape-text-muted);
+    opacity: 0.85;
+}
+
+.form-control:focus,
+.form-select:focus {
+    background-color: var(--cape-bg-input);
+    color: var(--cape-text-primary);
+    border-color: var(--cape-accent);
+    box-shadow: 0 0 0 3px var(--cape-accent-subtle);
+}
+
+.input-group-text {
+    background-color: var(--cape-bg-elevated);
+    color: var(--cape-text-secondary);
+    border-color: var(--cape-border-strong);
+}
+
+.form-control[type="file"]::file-selector-button {
+    background-color: var(--cape-bg-elevated);
+    color: var(--cape-text-primary);
+    border-color: var(--cape-border-strong);
+}
+
+.form-control[type="file"]::file-selector-button:hover {
+    background-color: var(--cape-bg-hover);
+}
+
+/* ---------- Tabs & Segmented Pills ---------- */
+.nav-pills.bg-dark,
+.nav-pills {
+    --bs-nav-pills-border-radius: var(--cape-radius-sm);
+}
+
+.nav-pills.bg-dark {
+    background-color: var(--cape-bg-elevated) !important;
+    border: 1px solid var(--cape-border);
+    border-radius: 9px !important;
+    padding: 0.25rem !important;
+    gap: 0.2rem;
+}
+
+.nav-pills .nav-link {
+    color: var(--cape-text-secondary);
+    font-size: 0.84rem;
+    font-weight: 500;
+    padding: 0.45rem 0.8rem;
+    border-radius: var(--cape-radius-sm);
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.nav-pills .nav-link:hover {
+    color: var(--cape-text-primary);
+    background-color: var(--cape-nav-hover-bg);
+}
+
+.nav-pills .nav-link.active,
+.nav-pills .show > .nav-link {
+    background-color: var(--bs-primary);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: var(--cape-shadow-sm);
+}
+
+.nav-tabs {
+    border-bottom-color: var(--cape-border);
+}
+
+.nav-tabs .nav-link {
+    color: var(--cape-text-muted);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 0.55rem 0.9rem;
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+.nav-tabs .nav-link:hover {
+    color: var(--cape-text-primary);
+    border-bottom-color: var(--cape-border-strong);
+}
+
+.nav-tabs .nav-link.active {
+    background-color: transparent;
+    color: var(--cape-accent);
+    border-bottom-color: var(--cape-accent);
+    font-weight: 600;
+}
+
+/* ---------- Buttons, Badges, Alerts & Pagination ---------- */
+.btn {
+    border-radius: var(--cape-radius-sm);
+    font-weight: 500;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.btn-outline-secondary {
+    color: var(--cape-text-secondary);
+    border-color: var(--cape-border-strong);
+}
+
+.btn-outline-secondary:hover,
+.btn-outline-secondary.active {
+    background-color: var(--cape-bg-elevated);
+    border-color: var(--cape-border-strong);
+    color: var(--cape-text-primary);
+}
+
+.btn-outline-info {
+    --bs-btn-color: var(--cape-accent);
+    --bs-btn-border-color: var(--cape-accent-border);
+    --bs-btn-hover-color: var(--cape-text-primary);
+    --bs-btn-hover-bg: var(--cape-accent-subtle);
+    --bs-btn-hover-border-color: var(--cape-accent);
+    --bs-btn-active-color: #ffffff;
+    --bs-btn-active-bg: var(--cape-accent);
+    --bs-btn-active-border-color: var(--cape-accent);
+}
+
+[data-bs-theme="light"] .btn-outline-info {
+    --bs-btn-color: #0369a1;
+    --bs-btn-border-color: #93c5fd;
+    --bs-btn-hover-color: #0c4a6e;
+    --bs-btn-hover-bg: rgba(2, 132, 199, 0.10);
+    --bs-btn-hover-border-color: #0284c7;
+}
+
+.btn-link {
+    color: var(--cape-accent);
+}
+
+.btn-link:hover {
+    color: var(--cape-accent-hover);
+}
+
+.badge {
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    border-radius: 5px;
+    padding: 0.32em 0.58em;
+}
+
+.badge.bg-dark {
+    background-color: var(--cape-bg-elevated) !important;
+    color: var(--cape-text-secondary) !important;
+    border: 1px solid var(--cape-border);
+}
+
+.badge.bg-warning {
+    background-color: #f59e0b !important;
+    color: #111827 !important;
+}
+
+.badge.bg-info {
+    background-color: #38bdf8 !important;
+    color: #062134 !important;
+}
+
+[data-bs-theme="light"] .badge.bg-secondary {
+    background-color: #e2e8f0 !important;
+    color: #334155 !important;
+    border: 1px solid #cbd5e1;
+}
+
+.alert {
+    border-radius: var(--cape-radius-sm);
+}
+
+.alert-primary {
+    background-color: var(--cape-accent-subtle);
+    border: 1px solid var(--cape-accent-border);
+    color: var(--cape-text-primary);
+}
+
+.alert-info {
+    background-color: var(--cape-info-subtle);
+    border: 1px solid var(--cape-accent-border);
+    color: var(--cape-text-primary);
+}
+
+.alert-secondary {
+    background-color: var(--cape-bg-elevated);
+    border: 1px solid var(--cape-border);
+    color: var(--cape-text-primary);
+}
+
+.pagination {
+    gap: 0.25rem;
+    flex-wrap: wrap;
+}
+
+.pagination .page-link,
+.pagination .nav-link {
+    background-color: var(--cape-bg-surface) !important;
+    border: 1px solid var(--cape-border) !important;
+    border-radius: var(--cape-radius-sm) !important;
+    color: var(--cape-text-secondary) !important;
+    padding: 0.35rem 0.72rem;
+    font-size: 0.83rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.pagination .page-link:hover,
+.pagination .nav-link:hover {
+    background-color: var(--cape-bg-elevated) !important;
+    border-color: var(--cape-border-strong) !important;
+    color: var(--cape-text-primary) !important;
+}
+
+.pagination .page-item.active .page-link,
+.pagination .nav-item.active .nav-link,
+.page-link-active {
+    background-color: var(--cape-brand) !important;
+    border-color: var(--cape-brand) !important;
+    color: #ffffff !important;
+    font-weight: 600;
+}
+
+/* ---------- Reusable Copy Button & Toast Feedback ---------- */
+.cape-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.14rem 0.36rem;
+    margin-left: 0.25rem;
+    border: 1px solid var(--cape-border);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--cape-text-muted);
+    font-size: 0.72rem;
+    line-height: 1;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.cape-copy-btn:hover,
+.cape-copy-btn:focus-visible {
+    background-color: var(--cape-bg-elevated);
+    border-color: var(--cape-border-strong);
+    color: var(--cape-text-primary);
+}
+
+.cape-copy-btn.is-copied {
+    color: var(--cape-success);
+    border-color: var(--cape-success);
+    background-color: var(--cape-success-subtle);
+}
+
+.cape-toast-container {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 1090;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    pointer-events: none;
+}
+
+.cape-toast {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.9rem;
+    background-color: var(--cape-bg-elevated);
+    color: var(--cape-text-primary);
+    border: 1px solid var(--cape-border-strong);
+    border-radius: var(--cape-radius-sm);
+    box-shadow: var(--cape-shadow-md);
+    font-size: 0.82rem;
+    font-weight: 500;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.cape-toast.show {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+/* ---------- Light Mode Compatibility for Legacy Hardcoded Templates ----------
+   Allows all 177 templates using legacy dark utility classes (bg-dark, text-white,
+   text-white-50, btn-outline-light) to stay readable in light mode until Phases 2-5
+   migrate them to semantic Bootstrap 5.3 utilities. */
+[data-bs-theme="light"] .bg-dark:not(.badge) {
+    background-color: var(--cape-bg-surface) !important;
+}
+
+[data-bs-theme="light"] .text-white:not(.badge):not(.btn-primary):not(.btn-danger):not(.btn-success):not(.btn-secondary):not(.bg-danger):not(.bg-primary):not(.bg-success):not(.ti-pill-tag):not(.severity-critical):not(.severity-high):not(.severity-informational),
+[data-bs-theme="light"] .text-light:not(.badge):not(.btn-primary):not(.btn-danger):not(.btn-success) {
+    color: var(--cape-text-primary) !important;
+}
+
+[data-bs-theme="light"] .text-white-50 {
+    color: var(--cape-text-muted) !important;
+}
+
+[data-bs-theme="light"] .btn-outline-light {
+    color: var(--cape-text-secondary);
+    border-color: var(--cape-border-strong);
+    background-color: transparent;
+}
+
+[data-bs-theme="light"] .btn-outline-light:hover,
+[data-bs-theme="light"] .btn-outline-light.active {
+    color: var(--cape-text-primary);
+    background-color: var(--cape-bg-elevated);
+    border-color: var(--cape-border-strong);
+}
+
+[data-bs-theme="light"] .btn-close-white {
+    filter: none;
+}
+
+[data-bs-theme="light"] .text-info {
+    color: var(--cape-info) !important;
+}
+
+[data-bs-theme="light"] .text-warning {
+    color: var(--cape-warning) !important;
+}
+
+[data-bs-theme="light"] .text-success {
+    color: var(--cape-success) !important;
+}
+
+[data-bs-theme="light"] .text-danger {
+    color: var(--cape-danger) !important;
+}
+
+[data-bs-theme="light"] .stats-card {
+    background: var(--cape-bg-surface) !important;
+    border-color: var(--cape-border) !important;
+}
+
+[data-bs-theme="light"] .ext-svc-btn {
+    background-color: rgba(15, 23, 42, 0.04);
+    border-color: rgba(15, 23, 42, 0.14);
+    color: #0969da;
+}
+
+[data-bs-theme="light"] .ext-svc-btn:hover {
+    background-color: rgba(15, 23, 42, 0.08);
+    color: #0f172a;
+}
+
+/* ---------- Temporary BS4 -> BS5 Compatibility Shims ----------
+   Restores broken typography/layout on templates pending Phase 2-5 migration. */
+.font-weight-bold {
+    font-weight: 600 !important;
+}
+
+.text-monospace {
+    font-family: var(--bs-font-monospace) !important;
+}
+
+.btn-block {
+    display: block;
+    width: 100%;
+}
+
+.border-left {
+    border-left: 1px solid var(--cape-border) !important;
+}
+
+.border-right {
+    border-right: 1px solid var(--cape-border) !important;
+}

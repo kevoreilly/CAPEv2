@@ -1,0 +1,165 @@
+<div id="optionwindowshelp" class="collapse mt-2">
+    <div class="card card-body p-2">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <input type="text" class="form-control form-control-sm flex-grow-1" id="optionsSearch" placeholder="Search options... (click any option to insert)"
+                   onkeyup="filterTableOptions('optionsSearch', 'optionsHelpTabContent')" />
+            <small class="text-body-secondary">Syntax: <code>key=val,key2=val2</code></small>
+        </div>
+        <ul class="nav nav-tabs mb-2" id="optionsHelpTabs" role="tablist">
+            <li class="nav-item" role="presentation"><button class="nav-link active" id="cat-submission-tab" data-bs-toggle="tab" data-bs-target="#cat-submission" type="button" role="tab">Submission</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="cat-monitor-tab" data-bs-toggle="tab" data-bs-target="#cat-monitor" type="button" role="tab">Monitor</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="cat-hooks-tab" data-bs-toggle="tab" data-bs-target="#cat-hooks" type="button" role="tab">Hooks &amp; Logs</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="cat-dump-tab" data-bs-toggle="tab" data-bs-target="#cat-dump" type="button" role="tab">Dumping</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="cat-debug-tab" data-bs-toggle="tab" data-bs-target="#cat-debug" type="button" role="tab">Debug</button></li>
+        </ul>
+        <div class="tab-content mt-0" id="optionsHelpTabContent" data-cape-table="off" data-option-target="form_options">
+            <div class="tab-pane fade show active" id="cat-submission" role="tabpanel">
+                <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">filename</code></td><td>Rename the sample file</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">name</code></td><td>Force family extractor to run (e.g., name=trickbot)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">curdir</code></td><td>Execution directory (default %TEMP%)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">executiondir</code></td><td>Directory to launch file from (default %TEMP%)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">arguments</code></td><td>Arguments for the executable or exported function</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">appdata</code></td><td>Run executable from AppData instead of Temp</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">pwsh</code></td><td>Prefer PowerShell Core (pwsh.exe)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">free</code></td><td>Run without monitoring (disables many capabilities)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">ignore_size_check</code></td><td>Allow ignore file size (must be enabled in conf)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">check_shellcode</code></td><td>Disable shellcode check during package ID (check_shellcode=0)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">ignore_junk_filter</code></td><td>Force analysis of files otherwise skipped by the junk filter (e.g. .txt)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">function</code></td><td>Exported function/ordinal to execute (DLL)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">dllloader</code></td><td>Process loading the DLL (default rundll32.exe)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">file</code></td><td>Name of file to execute (Archive)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">password</code></td><td>Password for extraction/Office</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">startbrowser</code></td><td>Launch browser 30s into analysis</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">browserdelay</code></td><td>Seconds to wait before starting browser</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">url</code></td><td>URL for started browser</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">background_processes</code></td><td>Number of hidden background processes to launch (default 1, 0 disables, max 10)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">servicedesc</code></td><td>Service description (Service package)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">pre_script_args</code></td><td>Args for pre_script</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">during_script_args</code></td><td>Args for during_script</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">lang</code></td><td>Override system language (LCID)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">standalone</code></td><td>Run in standalone mode (no pipe)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">monitor</code></td><td>Inject monitor into PID/Explorer</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">shutdown-mutex</code></td><td>Mutex name for shutdown signal</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">terminate-event</code></td><td>Event name for termination signal</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">terminate-processes</code></td><td>Terminate processes on event</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">first-process</code></td><td>(Internal) First process in tree</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">startup-time</code></td><td>MS since system startup</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">recursion_depth</code></td><td>Depth of archive extraction (nested archives)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">max_executables</code></td><td>Limit of auto-executing archive members</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">extractor</code></td><td>Archive extraction backend (<code>auto</code>, <code>7z</code>, <code>winrar</code>, <code>zipfile</code>, <code>tarfile</code>, <code>rarfile</code>)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">json_config</code></td><td>Custom compound archive manifest filename (default <code>__configuration.json</code>)</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-pane fade" id="cat-monitor" role="tabpanel">
+                <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">no-stealth</code></td><td>Disable anti-anti-VM/sandbox tricks</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">force-sleepskip</code></td><td>1 = Skip all sleeps, 0 = Disable sleep skipping</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">serial</code></td><td>Spoof the system volume serial number</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">single-process</code></td><td>Limit monitoring to initial process only</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">interactive</code></td><td>Enable interactive desktop mode</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">referrer</code></td><td>Fake referrer for URL analysis</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">norefer</code></td><td>Disable fake referrer</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">file-of-interest</code></td><td>Specific file or URL being analyzed</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">pdf</code></td><td>Adobe Reader specific hooks/behavior</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">sysvol_ctimelow/high</code></td><td>Spoof creation time of system volume</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">fake-rdtsc</code></td><td>Enable fake RDTSC results</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">ntdll-protect</code></td><td>Enable write protection on ntdll.dll code</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">ntdll-unhook</code></td><td>Enable protection against ntdll unhooking</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">protected-pids</code></td><td>Enable protection for critical PIDs</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-pane fade" id="cat-hooks" role="tabpanel">
+                <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">full-logs</code></td><td>Disable log suppression</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">force-flush</code></td><td>1 = Flush after non-duplicate API, 2 = Force flush every log</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">buffer-max</code></td><td>Max size for log buffer</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">large-buffer-max</code></td><td>Max size for large log buffers</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">api-rate-cap</code></td><td>Limit rate of API logging</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">api-cap</code></td><td>Limit total number of API logs</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">hook-type</code></td><td>Hook type: direct, indirect, or safe (32-bit only)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">syscall</code></td><td>Enable syscall hooks (Win10+)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">disable-hook-content</code></td><td>1 = Remove payload of non-critical hooks, 2 = All hooks</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">exclude-apis</code></td><td>Colon-separated list of APIs to exclude from hooking</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">exclude-dlls</code></td><td>Colon-separated list of DLLs to exclude from hooking</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">unhook-apis</code></td><td>Dynamically unhook functions (colon-separated)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">unhook-on-terminate</code></td><td>Restore all hooked API original bytes to memory when the process terminates</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">coverage-modules</code></td><td>Colon-separated list of DLLs to include in monitoring (exclude from 'dll range' filtering)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">zerohook</code></td><td>Disable all hooks except essential</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">hook-protect</code></td><td>Enable write protection on hook pages</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">log-exceptions</code></td><td>Enable logging of exceptions</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-pane fade" id="cat-dump" role="tabpanel">
+                <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">procdump</code></td><td>Enable process memory dumping on exit/timeout</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">procmemdump</code></td><td>Enable full process memory dumping</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">dump-on-api</code></td><td>Dump calling module when specific APIs are called (colon-separated)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">dump-config-region</code></td><td>Dump memory regions suspected to contain C2 config</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">dump-crypto</code></td><td>Dump buffers from Crypto APIs</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">dump-keys</code></td><td>Dump keys from CryptImportKey</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">amsidump</code></td><td>Enable AMSI buffer dumping (Win10+)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">yarascan</code></td><td>Enable in-memory YARA scanning of process memory and JIT-compiled native code</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">yara-timeout</code></td><td>Timeout limit in milliseconds for in-memory YARA scanning (default: 60000)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">dumpsize</code></td><td>Maximum size in bytes allowed for a single raw memory dump</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">tlsdump</code></td><td>Enable dumping of TLS secrets</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">dropped-limit</code></td><td>Override default dropped file limit (100)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">compression</code></td><td>Enable CAPE's extraction of compressed payloads</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">extraction</code></td><td>Enable CAPE's extraction of payloads from within process</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">injection</code></td><td>Enable CAPE's capture of injected payloads</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">combo</code></td><td>Combine compression, injection, and extraction</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">unpacker</code></td><td>1 = Passive unpacking, 2 = Active unpacking</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">import-reconstruction</code></td><td>Attempt import reconstruction on dumps</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">store_memdump</code></td><td>Force STORE memdump (submit to analyzer directly)</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-pane fade" id="cat-debug" role="tabpanel">
+                <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">debugger</code></td><td>Enable internal debugger engine</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">debug</code></td><td>1 = Report critical exceptions, 2 = All exceptions</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">minproc</code></td><td>Run minimal processing modules and skip signatures</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">bp0...bp3</code></td><td>Hardware breakpoints (Address or Module:Export)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">bp</code></td><td>Software breakpoints (colon-separated addresses)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">break-on-return</code></td><td>Break on return from specific APIs</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">break-on-jit</code></td><td>Break on .NET JIT compiled native code</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">softbpmode</code></td><td>Execution mode behavior for software breakpoints</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">idbg</code></td><td>Enable interactive remote debugger interface / locks</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">base-on-api</code></td><td>Set base address for breakpoints based on API</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">file-offsets</code></td><td>Interpret breakpoints as file offsets</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">trace-all</code></td><td>Enable full execution tracing</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">depth</code></td><td>Trace depth limit (default 0)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">count</code></td><td>Trace instruction count limit (default 128)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">loop_detection</code></td><td>Enable loop detection (compress call logs)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">ttd</code></td><td>Time Travel Debugging (ttd=1)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">polarproxy</code></td><td>Run PolarProxy (TLS PCAP)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">mitmdump</code></td><td>Run mitmdump (TLS HAR)</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

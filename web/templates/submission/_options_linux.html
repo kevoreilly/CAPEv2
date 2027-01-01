@@ -1,0 +1,84 @@
+<div id="optionlinuxhelp" class="collapse mt-2">
+    <div class="card card-body p-2">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <input type="text" class="form-control form-control-sm flex-grow-1" id="linuxOptionsSearch" placeholder="Search Linux options... (click any option to insert)"
+                   onkeyup="filterTableOptions('linuxOptionsSearch', 'linuxOptionsHelpTabContent')" />
+            <small class="text-body-secondary">Syntax: <code>key=val,key2=val2</code></small>
+        </div>
+        <ul class="nav nav-tabs mb-2" id="linuxOptionsHelpTabs" role="tablist">
+            <li class="nav-item" role="presentation"><button class="nav-link active" id="lin-cat-submission-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-submission" type="button" role="tab">Submission</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="lin-cat-monitor-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-monitor" type="button" role="tab">Monitor</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="lin-cat-hooks-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-hooks" type="button" role="tab">Hooks &amp; Logs</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="lin-cat-dump-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-dump" type="button" role="tab">Dumping</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="lin-cat-debug-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-debug" type="button" role="tab">Debug</button></li>
+        </ul>
+        <div class="tab-content mt-0" id="linuxOptionsHelpTabContent" data-cape-table="off" data-option-target="form_lin_options">
+            <div class="tab-pane fade show active" id="lin-cat-submission" role="tabpanel">
+                <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">filename</code></td><td>Rename the sample file</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">file</code></td><td>When using the archive package, set the name of the file to execute</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">password</code></td><td>Password for archive extraction or password-protected Office documents</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">arguments</code></td><td>Arguments to be passed to the sample (or opened file)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">timeout</code></td><td>Analysis timeout (in seconds)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">enforce_timeout</code></td><td>Enforce the timeout even if the process finishes early</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">clock</code></td><td>Set the VM clock (YYYYMMDDhhmm or seconds since epoch)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">package</code></td><td>Analysis package to use</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">recursion_depth</code></td><td>Depth of archive extraction (nested archives)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">max_executables</code></td><td>Limit of auto-executing archive members</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">extractor</code></td><td>Archive extraction backend (<code>auto</code>, <code>7z</code>, <code>unrar</code>, <code>zipfile</code>, <code>tarfile</code>)</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-pane fade" id="lin-cat-monitor" role="tabpanel">
+                <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">free</code></td><td>Run analysis without the monitor (no behavioral analysis)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">simul_human</code></td><td>Simulate human interaction (mouse movements, clicks)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">human_click_interval</code></td><td>Interval between simulated clicks</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">human_mouse_speed</code></td><td>Speed of simulated mouse movements</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-pane fade" id="lin-cat-hooks" role="tabpanel">
+                <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">enable_syslog</code></td><td>Enable syslog capturing</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">syslog_port</code></td><td>Port for syslog capturing (default: 514)</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-pane fade" id="lin-cat-dump" role="tabpanel">
+                <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">procdump</code></td><td>Dump child process memory on spawn (default: 1; set 0 to disable)</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">memory</code></td><td>Dump full VM memory</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-pane fade" id="lin-cat-debug" role="tabpanel">
+                <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead><tr><th style="width: 30%;" class="text-end">Option</th><th>Description</th></tr></thead>
+                        <tbody>
+                            <tr><td class="text-end"><code class="cape-opt-insert">debug</code></td><td>Enable debugging features</td></tr>
+                            <tr><td class="text-end"><code class="cape-opt-insert">minproc</code></td><td>Run minimal processing modules and skip signatures</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

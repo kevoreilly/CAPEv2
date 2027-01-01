@@ -1,1215 +1,433 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="row justify-content-center">
-    <div class="col-lg-8">
-        <div class="card bg-dark shadow-sm border-secondary">
-            <div class="card-header border-secondary bg-transparent d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <h4 class="mb-0 text-white"><i class="fas fa-upload me-2 text-primary"></i>Submit for Analysis</h4>
-                {% if display_cape_version and cape_version %}
-                <span class="badge bg-secondary text-light" title="CAPE v{{ cape_version }}{% if cape_commit %} ({{ cape_commit }}){% endif %}">
-                    v{{ cape_version }}{% if cape_commit %} &middot; <a href="https://github.com/kevoreilly/CAPEv2/commit/{{ cape_commit }}" target="_blank" rel="noopener noreferrer" class="text-light text-decoration-none">{{ cape_commit|slice:":7" }}</a>{% endif %}
-                </span>
-                {% endif %}
+<div class="layout-centered">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h4 class="mb-0 fw-semibold"><i class="fas fa-upload me-2 text-primary"></i>Submit for Analysis</h4>
+        {% if display_cape_version and cape_version %}
+        <span class="badge bg-dark font-monospace" title="CAPE v{{ cape_version }}{% if cape_commit %} ({{ cape_commit }}){% endif %}">
+            v{{ cape_version }}{% if cape_commit %} &middot; <a href="https://github.com/kevoreilly/CAPEv2/commit/{{ cape_commit }}" target="_blank" rel="noopener noreferrer">{{ cape_commit|slice:":7" }}</a>{% endif %}
+        </span>
+        {% endif %}
+    </div>
+
+    <form id="submission-form" role="form" action="" method="post" enctype="multipart/form-data">
+        {% csrf_token %}
+        <input type="hidden" name="active_tab" id="active_tab" value="{% if resubmit %}resubmit{% else %}file{% endif %}" />
+
+        <div class="row g-3 align-items-start">
+            <!-- Left Column: Target Input & Advanced Options -->
+            <div class="col-lg-7">
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <!-- Mode Tabs -->
+                        <ul class="nav nav-pills nav-fill bg-dark rounded p-1 mb-3" id="submissionTabs" role="tablist">
+                            {% if resubmit %}
+                            <li class="nav-item">
+                                <a class="nav-link active" id="resubmit-tab" data-bs-toggle="pill" href="#resubmit" role="tab" aria-controls="resubmit" aria-selected="true">
+                                    <i class="fas fa-sync-alt me-1"></i>Resubmit
+                                </a>
+                            </li>
+                            {% else %}
+                            <li class="nav-item">
+                                <a class="nav-link active" id="file-tab" data-bs-toggle="pill" href="#file" role="tab" aria-controls="file" aria-selected="true">
+                                    <i class="fas fa-file me-1"></i>File(s)
+                                </a>
+                            </li>
+                            {% if config.downloading_service %}
+                            <li class="nav-item">
+                                <a class="nav-link" id="dl-service-tab" data-bs-toggle="pill" href="#downloading_service" role="tab" aria-controls="downloading_service" aria-selected="false">
+                                    <i class="fas fa-cloud-download-alt me-1"></i>Download
+                                </a>
+                            </li>
+                            {% endif %}
+                            {% if config.url_analysis %}
+                            <li class="nav-item">
+                                <a class="nav-link" id="url-tab" data-bs-toggle="pill" href="#url" role="tab" aria-controls="url" aria-selected="false">
+                                    <i class="fas fa-globe me-1"></i>URL
+                                </a>
+                            </li>
+                            {% endif %}
+                            {% if config.dlnexec %}
+                            <li class="nav-item">
+                                <a class="nav-link" id="dlnexec-tab" data-bs-toggle="pill" href="#dlurl" role="tab" aria-controls="dlurl" aria-selected="false">
+                                    <i class="fas fa-bolt me-1"></i>DL &amp; Exec
+                                </a>
+                            </li>
+                            {% endif %}
+                            <li class="nav-item">
+                                <a class="nav-link" id="pcap-tab" data-bs-toggle="pill" href="#pcap" role="tab" aria-controls="pcap" aria-selected="false">
+                                    <i class="fas fa-network-wired me-1"></i>PCAP
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a class="nav-link" id="static-tab" data-bs-toggle="pill" href="#static" role="tab" aria-controls="static" aria-selected="false">
+                                    <i class="fas fa-code me-1"></i>Static
+                                </a>
+                            </li>
+                            {% endif %}
+                        </ul>
+
+                        <!-- Input Panes -->
+                        <div class="tab-content mt-0" id="submissionTabContent">
+                            {% if resubmit %}
+                            <div class="tab-pane fade show active" id="resubmit" role="tabpanel">
+                                <label for="form_resubmission" class="form-label small text-body-secondary">Sample Hash</label>
+                                <input type="text" class="form-control font-monospace" id="form_resubmission" name="hash" value="{{resubmit}}" readonly />
+                            </div>
+                            {% else %}
+                            <div class="tab-pane fade show active" id="file" role="tabpanel">
+                                <div id="file-dropzone" class="cape-dropzone">
+                                    <div class="cape-dropzone-icon"><i class="fas fa-cloud-upload-alt"></i></div>
+                                    <div class="fw-semibold mb-1">Drop sample(s) here or click to browse</div>
+                                    <div class="small text-body-secondary mb-3">Supports multi-file upload and clipboard paste (<kbd>Ctrl+V</kbd>)</div>
+                                    <input type="file" class="form-control form-control-sm" id="sampleFile" name="sample" multiple />
+                                </div>
+                                <div id="selected-files-list" class="mt-3 d-none"></div>
+                            </div>
+
+                            {% if config.downloading_service %}
+                            <div class="tab-pane fade" id="downloading_service" role="tabpanel">
+                                <label for="form_downloading_service" class="form-label small text-body-secondary">Sample Hash(es)</label>
+                                <input type="text" class="form-control font-monospace" id="form_downloading_service" name="hashes" placeholder="Comma-separated MD5 / SHA1 / SHA256 hashes" disabled />
+                            </div>
+                            {% endif %}
+
+                            {% if config.url_analysis %}
+                            <div class="tab-pane fade" id="url" role="tabpanel">
+                                <label for="form_url" class="form-label small text-body-secondary">Target URL</label>
+                                <input type="text" class="form-control font-monospace" id="form_url" name="url" placeholder="https://example.com/payload" disabled />
+                            </div>
+                            {% endif %}
+
+                            {% if config.dlnexec %}
+                            <div class="tab-pane fade" id="dlurl" role="tabpanel">
+                                <label for="form_dlnexec" class="form-label small text-body-secondary">Download &amp; Execute URL</label>
+                                <input type="text" class="form-control font-monospace" id="form_dlnexec" name="dlnexec" placeholder="URL to download and execute sample from" disabled />
+                            </div>
+                            {% endif %}
+
+                            <div class="tab-pane fade" id="pcap" role="tabpanel">
+                                <label for="pcapFile" class="form-label small text-body-secondary">PCAP File(s)</label>
+                                <input type="file" class="form-control" id="pcapFile" name="pcap" multiple disabled />
+                            </div>
+
+                            <div class="tab-pane fade" id="static" role="tabpanel">
+                                <label for="staticFile" class="form-label small text-body-secondary">Static Analysis File(s)</label>
+                                <input type="file" class="form-control" id="staticFile" name="static" multiple disabled />
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <div id="precheck-existent-tasks">
+                    {% include "submission/_existent_tasks.html" %}
+                </div>
+
+                <!-- Advanced Parameters Card -->
+                <div class="card mb-3" id="non-pcap-2">
+                    <div class="card-header">
+                        <h5 class="mb-0"><i class="fas fa-sliders-h me-2 text-info"></i>Advanced Parameters &amp; Capabilities</h5>
+                    </div>
+                    <div class="card-body">
+                        <!-- Windows Options -->
+                        <div class="mb-3">
+                            <label for="form_options" class="form-label small text-body-secondary">Options</label>
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control font-monospace" id="form_options" name="options" placeholder="option1=val1,option2=val2" />
+                                <button class="btn btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#optionwindowshelp" title="Show options reference">
+                                    <i class="fas fa-book me-1"></i>Reference
+                                </button>
+                            </div>
+                            {% include "submission/_options_windows.html" %}
+                        </div>
+
+                        {% if config.linux_on_gui %}
+                        <div class="mb-3">
+                            <label for="form_lin_options" class="form-label small text-body-secondary">Linux Options</label>
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control font-monospace" id="form_lin_options" name="lin_options" placeholder="option1=val1,option2=val2" />
+                                <button class="btn btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#optionlinuxhelp" title="Show Linux options reference">
+                                    <i class="fas fa-book me-1"></i>Reference
+                                </button>
+                            </div>
+                            {% include "submission/_options_linux.html" %}
+                        </div>
+                        {% endif %}
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label for="clock" class="form-label small text-body-secondary">VM Clock</label>
+                                <input type="text" class="form-control form-control-sm font-monospace" id="clock" name="clock" placeholder="MM-DD-YYYY HH:mm:00" />
+                            </div>
+                            <div class="col-md-6">
+                                <label for="form_tags_tasks" class="form-label small text-body-secondary">Task Tags</label>
+                                <input type="text" class="form-control form-control-sm" id="form_tags_tasks" name="tags_tasks" placeholder="campaign,triage" />
+                            </div>
+                        </div>
+
+                        {% if config.pre_script %}
+                        <div class="mb-3">
+                            <label for="preScript" class="form-label small text-body-secondary">Pre-Execution Script</label>
+                            <input type="file" class="form-control form-control-sm" id="preScript" name="pre_script" />
+                        </div>
+                        {% endif %}
+
+                        {% if config.during_script %}
+                        <div class="mb-3">
+                            <label for="duringScript" class="form-label small text-body-secondary">During-Execution Script</label>
+                            <input type="file" class="form-control form-control-sm" id="duringScript" name="during_script" />
+                        </div>
+                        {% endif %}
+
+                        <div class="mb-3">
+                            <label for="form_custom" class="form-label small text-body-secondary">Custom Field</label>
+                            <input type="text" class="form-control form-control-sm" id="form_custom" name="custom" placeholder="Optional analyst metadata" />
+                        </div>
+
+                        <!-- Extended Capabilities -->
+                        <div class="border rounded">
+                            <button class="cape-collapse-trigger collapsed py-2 px-3" type="button" data-bs-toggle="collapse" data-bs-target="#extendedCheckboxes" aria-expanded="false" aria-controls="extendedCheckboxes">
+                                <span class="small"><i class="fas fa-toggle-on me-2 text-warning"></i>Extended Capabilities</span>
+                                <i class="fas fa-chevron-down cape-chevron"></i>
+                            </button>
+                            <div class="collapse border-top p-3" id="extendedCheckboxes">
+                                <div class="row g-2 small">
+                                    <div class="col-md-6">
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="process_dump" name="process_dump" />
+                                            <label class="form-check-label" for="process_dump">Disable process dumps</label>
+                                        </div>
+                                        {% if config.procmemory %}
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="process_memory" name="process_memory" />
+                                            <label class="form-check-label" for="process_memory">Full process memory dumps</label>
+                                        </div>
+                                        {% endif %}
+                                        {% if config.amsidump %}
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="amsidump" name="amsidump" />
+                                            <label class="form-check-label" for="amsidump">AMSI dumps <span class="text-body-secondary">(Win10+)</span></label>
+                                        </div>
+                                        {% endif %}
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="import_reconstruction" name="import_reconstruction" />
+                                            <label class="form-check-label" for="import_reconstruction">Import reconstruction</label>
+                                        </div>
+                                        {% if config.memory %}
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="memory" name="memory" />
+                                            <label class="form-check-label" for="memory">Full Memory Dump <span class="text-body-secondary">(Volatility)</span></label>
+                                        </div>
+                                        {% endif %}
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="enforce_timeout" name="enforce_timeout" />
+                                            <label class="form-check-label" for="enforce_timeout">Enforce Timeout</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="free" name="free" />
+                                            <label class="form-check-label" for="free">No monitoring</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-0">
+                                            <input type="checkbox" class="form-check-input" id="unpacker" name="unpacker" />
+                                            <label class="form-check-label" for="unpacker">Active Unpacking</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="syscall" name="syscall" checked />
+                                            <label class="form-check-label" for="syscall">Syscall hooks <span class="text-body-secondary">(Win10+)</span></label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="norefer" name="norefer" />
+                                            <label class="form-check-label" for="norefer">No Fake Referrer</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="nohuman" name="nohuman" />
+                                            <label class="form-check-label" for="nohuman">Disable interaction</label>
+                                        </div>
+                                        {% if config.interactive_desktop %}
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="interactive" name="interactive" />
+                                            <label class="form-check-label" for="interactive">Interactive Desktop</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="manual" name="manual" disabled />
+                                            <label class="form-check-label" for="manual">Manual Detonation</label>
+                                        </div>
+                                        {% endif %}
+                                        {% if config.kernel %}
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="kernel_analysis" name="kernel_analysis" />
+                                            <label class="form-check-label" for="kernel_analysis">Kernel Analysis (zer0m0n)</label>
+                                        </div>
+                                        {% endif %}
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="static_config" name="static" />
+                                            <label class="form-check-label" for="static_config">Try config extraction without VM</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-2">
+                                            <input type="checkbox" class="form-check-input" id="oldloader" name="oldloader" />
+                                            <label class="form-check-label" for="oldloader">Thread-based monitor</label>
+                                        </div>
+                                        <div class="form-check form-switch mb-0">
+                                            <input type="checkbox" class="form-check-input" id="screenshots_qr" name="screenshots_qr" />
+                                            <label class="form-check-label" for="screenshots_qr">QR URL extraction</label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
-            <div class="card-body">
-                <form id="submission-form" role="form" action="" method="post" enctype="multipart/form-data">
-                    {% csrf_token %}
-                    <input type="hidden" name="active_tab" id="active_tab" value="{% if resubmit %}resubmit{% else %}file{% endif %}" />
 
-                    <!-- Navigation Tabs -->
-                    <ul class="nav nav-pills nav-fill mb-4" id="submissionTabs" role="tablist">
-                        {% if resubmit %}
-                        <li class="nav-item">
-                            <a class="nav-link active" id="resubmit-tab" data-bs-toggle="pill" href="#resubmit"
-                                role="tab" aria-controls="resubmit" aria-selected="true">
-                                <i class="fas fa-sync-alt me-2"></i>Resubmission
-                            </a>
-                        </li>
-                        {% else %}
-                        <li class="nav-item">
-                            <a class="nav-link active" id="file-tab" data-bs-toggle="pill" href="#file" role="tab"
-                                aria-controls="file" aria-selected="true">
-                                <i class="fas fa-file me-2"></i>File(s)
-                            </a>
-                        </li>
-                        {% if config.downloading_service %}
-                        <li class="nav-item">
-                            <a class="nav-link" id="dl-service-tab" data-bs-toggle="pill" href="#downloading_service"
-                                role="tab" aria-controls="downloading_service" aria-selected="false">
-                                <i class="fas fa-cloud-download-alt me-2"></i>Download
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if config.url_analysis %}
-                        <li class="nav-item">
-                            <a class="nav-link" id="url-tab" data-bs-toggle="pill" href="#url" role="tab"
-                                aria-controls="url" aria-selected="false">
-                                <i class="fas fa-globe me-2"></i>URL
-                            </a>
-                        </li>
-                        {% endif %}
-                        {% if config.dlnexec %}
-                        <li class="nav-item">
-                            <a class="nav-link" id="dlnexec-tab" data-bs-toggle="pill" href="#dlurl" role="tab"
-                                aria-controls="dlurl" aria-selected="false">
-                                <i class="fas fa-bolt me-2"></i>DL & Exec
-                            </a>
-                        </li>
-                        {% endif %}
-                        <li class="nav-item">
-                            <a class="nav-link" id="pcap-tab" data-bs-toggle="pill" href="#pcap" role="tab"
-                                aria-controls="pcap" aria-selected="false">
-                                <i class="fas fa-network-wired me-2"></i>PCAP
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" id="static-tab" data-bs-toggle="pill" href="#static" role="tab"
-                                aria-controls="static" aria-selected="false">
-                                <i class="fas fa-code me-2"></i>Static
-                            </a>
-                        </li>
-                        {% endif %}
-                    </ul>
-
-                    <!-- Tab Content -->
-                    <div class="tab-content mb-3" id="submissionTabContent">
-                        {% if resubmit %}
-                        <div class="tab-pane fade show active" id="resubmit" role="tabpanel">
-                            <div class="mb-3">
-                                <label for="form_resubmission" class="visually-hidden">Hash</label>
-                                <input type="text" class="form-control border-secondary"
-                                    id="form_resubmission" name="hash" value="{{resubmit}}" readonly />
-                            </div>
-                        </div>
-                        {% else %}
-                        <!-- File Upload -->
-                        <div class="tab-pane fade show active" id="file" role="tabpanel">
-                            <div id="file-dropzone" class="border border-secondary rounded p-3 text-center bg-dark" style="border-style: dashed !important; cursor: pointer;">
-                                <div class="mb-2 text-white-50 small">
-                                    <i class="fas fa-cloud-upload-alt fa-lg me-2 text-info"></i>Drag &amp; drop sample(s) here, paste from clipboard (<kbd>Ctrl+V</kbd>), or browse below
-                                </div>
-                                <input type="file" class="form-control border-secondary" id="sampleFile"
-                                    name="sample" multiple />
-                            </div>
-                            <div id="selected-files-list" class="mt-2 d-none"></div>
-                        </div>
-
-                        <!-- Download Service -->
-                        {% if config.downloading_service %}
-                        <div class="tab-pane fade" id="downloading_service" role="tabpanel">
-                            <div class="mb-3">
-                                <input type="text" class="form-control border-secondary"
-                                    id="form_downloading_service" name="hashes"
-                                    placeholder="Enter comma separated hashes or just a hash" disabled />
-                            </div>
-                        </div>
-                        {% endif %}
-
-                        <!-- URL -->
-                        <div class="tab-pane fade" id="url" role="tabpanel">
-                            <div class="mb-3">
-                                <input type="text" class="form-control border-secondary"
-                                    id="form_url" name="url" placeholder="Enter URL to analyze" disabled />
-                            </div>
-                        </div>
-
-                        <!-- DL & Exec -->
-                        {% if config.dlnexec %}
-                        <div class="tab-pane fade" id="dlurl" role="tabpanel">
-                            <div class="mb-3">
-                                <input type="text" class="form-control border-secondary"
-                                    id="form_dlnexec" name="dlnexec" placeholder="Enter URL to download sample from" disabled />
-                            </div>
-                        </div>
-                        {% endif %}
-
-                        <!-- PCAP -->
-                        <div class="tab-pane fade" id="pcap" role="tabpanel">
-                            <input type="file" class="form-control border-secondary" id="pcapFile"
-                                name="pcap" multiple disabled />
-                        </div>
-
-                        <!-- Static -->
-                        <div class="tab-pane fade" id="static" role="tabpanel">
-                            <input type="file" class="form-control border-secondary" id="staticFile"
-                                name="static" multiple disabled />
-
-                        </div>
-                        {% endif %}
+            <!-- Right Column: Execution Config & Primary Submit CTA -->
+            <div class="col-lg-5">
+                <div class="card cape-submit-sticky">
+                    <div class="card-header">
+                        <h5 class="mb-0"><i class="fas fa-cogs me-2 text-primary"></i>Execution Configuration</h5>
                     </div>
+                    <div class="card-body">
+                        <div id="non-pcap-1">
+                            {% if resubmit %}
+                            <div class="mb-3">
+                                <label for="form_job_category" class="form-label small text-body-secondary">Task Category</label>
+                                <select class="form-select form-select-sm" id="form_job_category" name="job_category">
+                                    <option value="hash" selected>Resubmit</option>
+                                    <option value="sample">Files</option>
+                                    <option value="static">Static analysis</option>
+                                    <option value="pcap">Pcap</option>
+                                    <option value="dlnexec">Download and Execute</option>
+                                    <option value="vtdl">Virustotal Download</option>
+                                    <option value="bazaar">MalwareBazaar Download</option>
+                                </select>
+                            </div>
+                            {% endif %}
 
-                    <div id="precheck-existent-tasks">
-                        {% include "submission/_existent_tasks.html" %}
-                    </div>
+                            <div class="mb-3">
+                                <label for="form_package" class="form-label small text-body-secondary">Analysis Package</label>
+                                <select class="form-select form-select-sm" id="form_package" name="package">
+                                    <option value="" title="">Detect Automatically</option>
+                                    {% for package in packages %}
+                                    <option value="{{package.value}}" title="{{ package.description }}">{{package.name}} - {{package.summary}}</option>
+                                    {% endfor %}
+                                </select>
+                                <small id="package_description" class="form-text text-body-secondary d-block mt-1"></small>
+                            </div>
 
-                    <!-- Advanced Options Sections -->
-                    <div class="card border-secondary mb-3">
-                        <div class="card-header border-secondary bg-transparent">
-                            <h5 class="mb-0 text-white"><i class="fas fa-cogs me-2 text-primary"></i>Advanced Options
-                            </h5>
-                        </div>
-                        <div class="card-body">
-                            <!-- Non-PCAP Options Block 1 -->
-                            <div id="non-pcap-1">
+                            {% if not config.dist_master_storage_only %}
+                            <div class="mb-3">
+                                <label for="form_machine" class="form-label small text-body-secondary">Machine</label>
+                                <select class="form-select form-select-sm" id="form_machine" name="machine">
+                                    {% for id,label in machines %}
+                                    <option value="{{id}}">{{label}}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            {% endif %}
 
-                                {% if resubmit %}
-                                <div class="mb-3">
-                                    <label for="form_job_category" class="text-white-50">Task Category</label>
-                                    <select class="form-select border-secondary"
-                                        id="form_job_category" name="job_category">
-                                        <option value="hash" selected>Resubmit</option>
-                                        <option value="sample">Files</option>
-                                        <option value="static">Static analysis</option>
-                                        <option value="pcap">Pcap</option>
-                                        <option value="dlnexec">Download and Execute</option>
-                                        <option value="vtdl">Virustotal Download</option>
-                                        <option value="bazaar">MalwareBazaar Download</option>
-                                    </select>
+                            {% if config.tags and tags %}
+                            <div class="mb-3">
+                                <label for="form_tags" class="form-label small text-body-secondary">Machine Tags</label>
+                                <div class="input-group input-group-sm">
+                                    <input type="text" class="form-control" id="form_tags" name="tags" placeholder="tag1,tag2" />
+                                    <button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#tagshelp" title="Available tags">
+                                        <i class="fas fa-tags"></i>
+                                    </button>
                                 </div>
-                                {% endif %}
-
-                                <div class="mb-3">
-                                    <label for="form_package" class="text-white-50">Analysis Package</label>
-                                    <select class="form-select border-secondary" id="form_package"
-                                        name="package">
-                                        <option value="" title="">Detect Automatically</option>
-                                        {% for package in packages %}
-                                        <option value="{{package.value}}" title="{{ package.description }}">{{package.name}} - {{package.summary}}</option>
+                                <div id="tagshelp" class="collapse mt-2">
+                                    <div class="d-flex flex-wrap gap-1">
+                                        {% for tag in tags %}
+                                        <button type="button" class="cape-prefix-chip cape-tag-insert" data-tag="{{tag}}">{{tag}}</button>
                                         {% endfor %}
-                                    </select>
-                                    <small id="package_description" class="form-text text-white-50"></small>
-                                </div>
-
-                                {% if not config.dist_master_storage_only %}
-                                <div class="mb-3">
-                                    <label for="form_machine" class="text-white-50">Machine</label>
-                                    <select class="form-select border-secondary" id="form_machine"
-                                        name="machine">
-                                        {% for id,label in machines %}
-                                        <option value="{{id}}">{{label}}</option>
-                                        {% endfor %}
-                                    </select>
-                                </div>
-                                {% endif %}
-
-                                {% if config.tags and tags %}
-                                <div class="mb-3">
-                                    <label for="form_tags" class="text-white-50">Machine Tags</label>
-                                    <div class="input-group">
-                                        <input type="text" class="form-control border-secondary"
-                                            id="form_tags" name="tags" placeholder="tag1,tag2" />
-                                        <button class="btn btn-outline-info" type="button"
-                                            data-bs-toggle="collapse" data-bs-target="#tagshelp"><i
-                                                class="fas fa-info-circle"></i></button>
-                                    </div>
-                                    <div id="tagshelp" class="collapse mt-2">
-                                        <div class="card card-body p-2">
-                                            <small>Available tags: {% for tag in tags %}<code>{{tag}}</code>
-                                                {% endfor %}</small>
-                                        </div>
                                     </div>
                                 </div>
-                                {% endif %}
+                            </div>
+                            {% endif %}
 
-                                <div class="mb-3">
-                                    <label for="form_route" class="text-white-50">Network Routing</label>
-                                    <select class="form-select border-secondary" id="form_route"
-                                        name="route">
-                                        {% if internet != "none" %}
-                                        <option value="internet" {% if route == "internet" %} selected{% endif %}>Internet
-                                            (dirty line, {{ internet }})</option>
-                                        {% endif %}
-                                        {% if random_route %}
+                            <div class="mb-3">
+                                <label for="form_route" class="form-label small text-body-secondary">Network Routing</label>
+                                <select class="form-select form-select-sm" id="form_route" name="route">
+                                    {% if internet != "none" %}
+                                    <option value="internet" {% if route == "internet" %}selected{% endif %}>Internet (dirty line, {{ internet }})</option>
+                                    {% endif %}
+                                    {% if random_route %}
                                         {% if random_route.type == "SOCKS5" %}
-                                        <option value="{{ random_route.name }}" selected hidden>[RANDOM] {{
-                                            random_route.name }} -
-                                            {{ random_route.host }}:{{ random_route.port }} ({{ random_route.type }})
-                                        </option>
+                                        <option value="{{ random_route.name }}" selected hidden>[RANDOM] {{ random_route.name }} - {{ random_route.host }}:{{ random_route.port }} ({{ random_route.type }})</option>
                                         {% else %}
-                                        <option value="{{ vpn.name }}" selected hidden>[RANDOM] {{ vpn.description }}
-                                            ({{ vpn.interface }}, {{ vpn.type }})
-                                        </option>
+                                        <option value="{{ vpn.name }}" selected hidden>[RANDOM] {{ vpn.description }} ({{ vpn.interface }}, {{ vpn.type }})</option>
                                         {% endif %}
-                                        {% endif %}
-                                        {% if inetsim %}
-                                        <option value="inetsim">inetsim/fakenet-ng</option>
-                                        {% endif %}
-                                        {% if tor %}
-                                        <option value="tor">tor</option>
-                                        {% endif %}
-                                        {% for vpn in vpns %}
-                                        <option value="{{ vpn.name }}">{{ vpn.description }} ({{ vpn.interface }}, {{
-                                            vpn.type }})
-                                        </option>
-                                        {% endfor %}
-                                        {% for socks5 in socks5s %}
-                                        <option value="{{ socks5.name }}">{{ socks5.name }} - {{ socks5.host }}:{{
-                                            socks5.port }} ({{ socks5.type }})
-                                        </option>
-                                        {% endfor %}
-                                        {% if all_exitnodes %}
-                                        {% for route_name in all_exitnodes %}
-                                        <option value="{{ route_name }}">{{ route_name }} (Auto-pick)</option>
-                                        {% endfor %}
-                                        {% endif %}
-                                        {% if nexthop_enabled %}
-                                        <option value="nexthop" {% if route == "nexthop" %} selected{% endif %}>nexthop pool
-                                            (default policy)</option>
-                                        {% for gw in gateways %}
-                                        <option value="{{ gw.name }}" {% if route == gw.name %} selected{% endif %}>{{ gw.description }}
-                                            ({{ gw.name }}, nexthop gateway)</option>
-                                        {% endfor %}
-                                        {% endif %}
-                                        <option value="none" {% if route == "none" %} selected{% endif %}>Drop all VM
-                                            traffic</option>
-                                    </select>
-                                </div>
-                                <div class="mb-3">
-                                    <label for="form_timeout" class="text-white-50">Timeout (seconds)</label>
-                                    <input type="number" class="form-control border-secondary"
-                                        id="form_timeout" name="timeout" value="{{config.timeout}}" />
-                                </div>
-
-                                {% if config.linux_on_gui %}
-                                <!-- Linux Options Field -->
-                                <div class="mb-3">
-                                    <label for="form_lin_options" class="text-white-50">Linux Options</label>
-                                    <div class="input-group">
-                                        <input type="text" class="form-control bg-dark text-white border-secondary"
-                                               id="form_lin_options" name="lin_options" placeholder="option1=val1,option2=val2" />
-                                        <button class="btn btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#optionlinuxhelp"><i class="fas fa-info-circle"></i></button>
-                                    </div>
-                                    <div id="optionlinuxhelp" class="collapse mt-2">
-                                        <div class="card card-body bg-dark p-2 border-secondary">
-                                            <div class="mb-3">
-                                                <input type="text" class="form-control bg-dark text-white border-secondary" id="linuxOptionsSearch" placeholder="Search options..." onkeyup="filterTableOptions('linuxOptionsSearch', 'linuxOptionsHelpTabContent')">
-                                                <small class="text-white-50">Syntax: option1=val1,option2=val2</small>
-                                            </div>
-
-                                            <ul class="nav nav-tabs border-secondary mb-3" id="linuxOptionsHelpTabs" role="tablist">
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link active text-white-50" id="lin-cat-submission-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-submission" type="button" role="tab">Submission</button>
-                                                </li>
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link text-white-50" id="lin-cat-monitor-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-monitor" type="button" role="tab">Monitor</button>
-                                                </li>
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link text-white-50" id="lin-cat-hooks-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-hooks" type="button" role="tab">Hooks & Logs</button>
-                                                </li>
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link text-white-50" id="lin-cat-dump-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-dump" type="button" role="tab">Dumping</button>
-                                                </li>
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link text-white-50" id="lin-cat-debug-tab" data-bs-toggle="tab" data-bs-target="#lin-cat-debug" type="button" role="tab">Debug</button>
-                                                </li>
-                                            </ul>
-                                            <div class="tab-content" id="linuxOptionsHelpTabContent" data-cape-table="off">
-                                                <!-- Submission Options -->
-                                                <div class="tab-pane fade show active" id="lin-cat-submission" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>filename</code></td>
-                                                                    <td>Rename the sample file</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>file</code></td>
-                                                                    <td>When using the archive package, set the name of the file to execute</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>password</code></td>
-                                                                    <td>When using the archive package, set the password to use for extraction/decryption. Also used when analyzing password-protected Office documents.</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>arguments</code></td>
-                                                                    <td>Arguments to be passed to the sample (or opened file, if applicable)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>timeout</code></td>
-                                                                    <td>Analysis timeout (in seconds)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>enforce_timeout</code></td>
-                                                                    <td>Enforce the timeout even if the process finishes early</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>clock</code></td>
-                                                                    <td>Set the VM clock (YYYYMMDDhhmm or seconds since epoch)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>package</code></td>
-                                                                    <td>Analysis package to use</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>recursion_depth</code></td>
-                                                                    <td>Depth of archive extraction (nested archives)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>max_executables</code></td>
-                                                                    <td>Limit of auto-executing archive members</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>extractor</code></td>
-                                                                    <td>Archive extraction backend (<code>auto</code>, <code>7z</code>, <code>unrar</code>, <code>zipfile</code>, <code>tarfile</code>)</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                                <!-- Monitor Options -->
-                                                <div class="tab-pane fade" id="lin-cat-monitor" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>free</code></td>
-                                                                    <td>Run analysis without the monitor (no behavioral analysis)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>simul_human</code></td>
-                                                                    <td>Simulate human interaction (mouse movements, clicks)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>human_click_interval</code></td>
-                                                                    <td>Interval between simulated clicks</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>human_mouse_speed</code></td>
-                                                                    <td>Speed of simulated mouse movements</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                                <!-- Hooks & Logs Options -->
-                                                <div class="tab-pane fade" id="lin-cat-hooks" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>enable_syslog</code></td>
-                                                                    <td>Enable syslog capturing</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>syslog_port</code></td>
-                                                                    <td>Port for syslog capturing (default: 514)</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                                <!-- Dumping Options -->
-                                                <div class="tab-pane fade" id="lin-cat-dump" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>procdump</code></td>
-                                                                    <td>Dump child process memory on spawn (default: 1; set 0 to disable)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>memory</code></td>
-                                                                    <td>Dump full VM memory</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                                <!-- Debug Options -->
-                                                <div class="tab-pane fade" id="lin-cat-debug" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>debug</code></td>
-                                                                    <td>Enable debugging features</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>minproc</code></td>
-                                                                    <td>Run minimal processing modules and skip signatures</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                                {% endif %}
-
-                                <!-- Options Field -->
-                                <div class="mb-3">
-                                    <label for="form_options" class="text-white-50">Options</label>
-                                    <div class="input-group">
-                                        <input type="text" class="form-control border-secondary"
-                                               id="form_options" name="options" placeholder="option1=val1,option2=val2" />
-                                        <button class="btn btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#optionwindowshelp"><i class="fas fa-info-circle"></i></button>
-                                    </div>
-                                    <div id="optionwindowshelp" class="collapse mt-2">
-                                        <div class="card card-body bg-dark p-2 border-secondary">
-                                            <div class="mb-3">
-                                                <input type="text" class="form-control bg-dark text-white border-secondary" id="optionsSearch" placeholder="Search options..."
-                                                        onkeyup="filterTableOptions('optionsSearch', 'optionsHelpTabContent')" />
-                                                <small class="text-white-50">Syntax: option1=val1,option2=val2</small>
-                                            </div>
-                                            <ul class="nav nav-tabs border-secondary mb-3" id="optionsHelpTabs" role="tablist">
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link active text-white-50" id="cat-submission-tab" data-bs-toggle="tab" data-bs-target="#cat-submission" type="button" role="tab">Submission</button>
-                                                </li>
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link text-white-50" id="cat-monitor-tab" data-bs-toggle="tab" data-bs-target="#cat-monitor" type="button" role="tab">Monitor</button>
-                                                </li>
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link text-white-50" id="cat-hooks-tab" data-bs-toggle="tab" data-bs-target="#cat-hooks" type="button" role="tab">Hooks & Logs</button>
-                                                </li>
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link text-white-50" id="cat-dump-tab" data-bs-toggle="tab" data-bs-target="#cat-dump" type="button" role="tab">Dumping</button>
-                                                </li>
-                                                <li class="nav-item" role="presentation">
-                                                    <button class="nav-link text-white-50" id="cat-debug-tab" data-bs-toggle="tab" data-bs-target="#cat-debug" type="button" role="tab">Debug</button>
-                                                </li>
-                                            </ul>
-                                            <div class="tab-content" id="optionsHelpTabContent" data-cape-table="off">
-                                                <!-- Submission Options -->
-                                                <div class="tab-pane fade show active" id="cat-submission" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>filename</code></td>
-                                                                    <td>Rename the sample file</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>name</code></td>
-                                                                    <td>Force family extractor to run (e.g., name=trickbot)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>curdir</code></td>
-                                                                    <td>Execution directory (default %TEMP%)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>executiondir</code></td>
-                                                                    <td>Directory to launch file from (default %TEMP%)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>arguments</code></td>
-                                                                    <td>Arguments for the executable or exported function</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>appdata</code></td>
-                                                                    <td>Run executable from AppData instead of Temp</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>pwsh</code></td>
-                                                                    <td>Prefer PowerShell Core (pwsh.exe)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>free</code></td>
-                                                                    <td>Run without monitoring (disables many capabilities)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>ignore_size_check</code></td>
-                                                                    <td>Allow ignore file size (must be enabled in conf)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>check_shellcode</code></td>
-                                                                    <td>Disable shellcode check during package ID (check_shellcode=0)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>ignore_junk_filter</code></td>
-                                                                    <td>Force analysis of files otherwise skipped by the junk filter (e.g. .txt)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>function</code></td>
-                                                                    <td>Exported function/ordinal to execute (DLL)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>dllloader</code></td>
-                                                                    <td>Process loading the DLL (default rundll32.exe)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>file</code></td>
-                                                                    <td>Name of file to execute (Archive)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>password</code></td>
-                                                                    <td>Password for extraction/Office</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>startbrowser</code></td>
-                                                                    <td>Launch browser 30s into analysis</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>browserdelay</code></td>
-                                                                    <td>Seconds to wait before starting browser</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>url</code></td>
-                                                                    <td>URL for started browser</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>background_processes</code></td>
-                                                                    <td>Number of hidden background processes to launch (default 1, 0 disables, max 10)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>servicedesc</code></td>
-                                                                    <td>Service description (Service package)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>pre_script_args</code></td>
-                                                                    <td>Args for pre_script</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>during_script_args</code></td>
-                                                                    <td>Args for during_script</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>lang</code></td>
-                                                                    <td>Override system language (LCID)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>standalone</code></td>
-                                                                    <td>Run in standalone mode (no pipe)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>monitor</code></td>
-                                                                    <td>Inject monitor into PID/Explorer</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>shutdown-mutex</code></td>
-                                                                    <td>Mutex name for shutdown signal</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>terminate-event</code></td>
-                                                                    <td>Event name for termination signal</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>terminate-processes</code></td>
-                                                                    <td>Terminate processes on event</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>first-process</code></td>
-                                                                    <td>(Internal) First process in tree</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>startup-time</code></td>
-                                                                    <td>MS since system startup</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>recursion_depth</code></td>
-                                                                    <td>Depth of archive extraction (nested archives)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>max_executables</code></td>
-                                                                    <td>Limit of auto-executing archive members</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>extractor</code></td>
-                                                                    <td>Archive extraction backend (<code>auto</code>, <code>7z</code>, <code>winrar</code>, <code>zipfile</code>, <code>tarfile</code>, <code>rarfile</code>)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>json_config</code></td>
-                                                                    <td>Custom compound archive manifest filename (default <code>__configuration.json</code>)</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                                <!-- Monitor Options -->
-                                                <div class="tab-pane fade" id="cat-monitor" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>no-stealth</code></td>
-                                                                    <td>Disable anti-anti-VM/sandbox tricks</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>force-sleepskip</code></td>
-                                                                    <td>1 = Skip all sleeps, 0 = Disable sleep skipping</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>serial</code></td>
-                                                                    <td>Spoof the system volume serial number</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>single-process</code></td>
-                                                                    <td>Limit monitoring to initial process only</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>interactive</code></td>
-                                                                    <td>Enable interactive desktop mode</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>referrer</code></td>
-                                                                    <td>Fake referrer for URL analysis</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>norefer</code></td>
-                                                                    <td>Disable fake referrer</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>file-of-interest</code></td>
-                                                                    <td>Specific file or URL being analyzed</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>pdf</code></td>
-                                                                    <td>Adobe Reader specific hooks/behavior</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>sysvol_ctimelow/high</code></td>
-                                                                    <td>Spoof creation time of system volume</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>fake-rdtsc</code></td>
-                                                                    <td>Enable fake RDTSC results</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>ntdll-protect</code></td>
-                                                                    <td>Enable write protection on ntdll.dll code</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>ntdll-unhook</code></td>
-                                                                    <td>Enable protection against ntdll unhooking</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>protected-pids</code></td>
-                                                                    <td>Enable protection for critical PIDs</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                                <!-- Hooks & Logs -->
-                                                <div class="tab-pane fade" id="cat-hooks" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>full-logs</code></td>
-                                                                    <td>Disable log suppression</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>force-flush</code></td>
-                                                                    <td>1 = Flush after non-duplicate API, 2 = Force flush every log</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>buffer-max</code></td>
-                                                                    <td>Max size for log buffer</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>large-buffer-max</code></td>
-                                                                    <td>Max size for large log buffers</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>api-rate-cap</code></td>
-                                                                    <td>Limit rate of API logging</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>api-cap</code></td>
-                                                                    <td>Limit total number of API logs</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>hook-type</code></td>
-                                                                    <td>Hook type: direct, indirect, or safe (32-bit only)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>syscall</code></td>
-                                                                    <td>Enable syscall hooks (Win10+)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>disable-hook-content</code></td>
-                                                                    <td>1 = Remove payload of non-critical hooks, 2 = All hooks</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>exclude-apis</code></td>
-                                                                    <td>Colon-separated list of APIs to exclude from hooking</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>exclude-dlls</code></td>
-                                                                    <td>Colon-separated list of DLLs to exclude from hooking</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>unhook-apis</code></td>
-                                                                    <td>Dynamically unhook functions (colon-separated)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>unhook-on-terminate</code></td>
-                                                                    <td>Restore all hooked API original bytes to memory when the process terminates</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>coverage-modules</code></td>
-                                                                    <td>Colon-separated list of DLLs to include in monitoring (exclude from 'dll range' filtering)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>zerohook</code></td>
-                                                                    <td>Disable all hooks except essential</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>hook-protect</code></td>
-                                                                    <td>Enable write protection on hook pages</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>log-exceptions</code></td>
-                                                                    <td>Enable logging of exceptions</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                                <!-- Dumping -->
-                                                <div class="tab-pane fade" id="cat-dump" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>procdump</code></td>
-                                                                    <td>Enable process memory dumping on exit/timeout</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>procmemdump</code></td>
-                                                                    <td>Enable full process memory dumping</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>dump-on-api</code></td>
-                                                                    <td>Dump calling module when specific APIs are called (colon-separated)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>dump-config-region</code></td>
-                                                                    <td>Dump memory regions suspected to contain C2 config</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>dump-crypto</code></td>
-                                                                    <td>Dump buffers from Crypto APIs</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>dump-keys</code></td>
-                                                                    <td>Dump keys from CryptImportKey</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>amsidump</code></td>
-                                                                    <td>Enable AMSI buffer dumping (Win10+)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>yarascan</code></td>
-                                                                    <td>Enable in-memory YARA scanning of process memory and JIT-compiled native code</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>yara-timeout</code></td>
-                                                                    <td>Timeout limit in milliseconds for in-memory YARA scanning (default: 60000)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>dumpsize</code></td>
-                                                                    <td>Maximum size in bytes allowed for a single raw memory dump</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>tlsdump</code></td>
-                                                                    <td>Enable dumping of TLS secrets</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>dropped-limit</code></td>
-                                                                    <td>Override default dropped file limit (100)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>compression</code></td>
-                                                                    <td>Enable CAPE's extraction of compressed payloads</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>extraction</code></td>
-                                                                    <td>Enable CAPE's extraction of payloads from within process</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>injection</code></td>
-                                                                    <td>Enable CAPE's capture of injected payloads</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>combo</code></td>
-                                                                    <td>Combine compression, injection, and extraction</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>unpacker</code></td>
-                                                                    <td>1 = Passive unpacking, 2 = Active unpacking</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>import-reconstruction</code></td>
-                                                                    <td>Attempt import reconstruction on dumps</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>store_memdump</code></td>
-                                                                    <td>Force STORE memdump (submit to analyzer directly)</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                                <!-- Debug & Trace -->
-                                                <div class="tab-pane fade" id="cat-debug" role="tabpanel">
-                                                    <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                                                        <table class="table table-sm table-striped table-hover table-dark table-bordered mb-0">
-                                                            <thead>
-                                                                <tr>
-                                                                    <th style="width: 25%" class="text-end">Option</th>
-                                                                    <th>Description</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                <tr>
-                                                                    <td class="text-end"><code>debugger</code></td>
-                                                                    <td>Enable internal debugger engine</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>debug</code></td>
-                                                                    <td>1 = Report critical exceptions, 2 = All exceptions</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>minproc</code></td>
-                                                                    <td>Run minimal processing modules and skip signatures</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>bp0...bp3</code></td>
-                                                                    <td>Hardware breakpoints (Address or Module:Export)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>bp</code></td>
-                                                                    <td>Software breakpoints (colon-separated addresses)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>break-on-return</code></td>
-                                                                    <td>Break on return from specific APIs</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>break-on-jit</code></td>
-                                                                    <td>Break on .NET JIT compiled native code</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>softbpmode</code></td>
-                                                                    <td>Execution mode behavior for software breakpoints</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>idbg</code></td>
-                                                                    <td>Enable interactive remote debugger interface / locks</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>base-on-api</code></td>
-                                                                    <td>Set base address for breakpoints based on API</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>file-offsets</code></td>
-                                                                    <td>Interpret breakpoints as file offsets</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>trace-all</code></td>
-                                                                    <td>Enable full execution tracing</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>depth</code></td>
-                                                                    <td>Trace depth limit (default 0)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>count</code></td>
-                                                                    <td>Trace instruction count limit (default 128)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>loop_detection</code></td>
-                                                                    <td>Enable loop detection (compress call logs)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>ttd</code></td>
-                                                                    <td>Time Travel Debugging (ttd=1)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>polarproxy</code></td>
-                                                                    <td>Run PolarProxy (TLS PCAP)</td>
-                                                                </tr>
-                                                                <tr>
-                                                                    <td class="text-end"><code>mitmdump</code></td>
-                                                                    <td>Run mitmdump (TLS HAR)</td>
-                                                                </tr>
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="row g-3">
-                                <div class="col-md-6">
-                                    <label for="form_priority" class="text-white-50">Priority</label>
-                                    <select class="form-select border-secondary" id="form_priority"
-                                        name="priority">
-                                        <option value="1" data-color="#0dcaf0" style="color: #0dcaf0;">Low</option>
-                                        <option value="2" selected data-color="#ffc107" style="color: #ffc107;">Medium</option>
-                                        <option value="3" data-color="#dc3545" style="color: #dc3545;">High</option>
-                                    </select>
-                                </div>
-                                {% if config.tlp %}
-                                <div class="col-md-6">
-                                    <label for="form_tlp" class="text-white-50">TLP</label>
-                                    <select class="form-select border-secondary" id="form_tlp"
-                                        name="tlp">
-                                        <option value="" selected data-color="#ffffff" style="color: #ffffff;">White</option>
-                                        <option value="green" data-color="#198754" style="color: #198754;">Green</option>
-                                        <option value="amber" data-color="#ffc107" style="color: #ffc107;">Amber</option>
-                                        <option value="red" data-color="#dc3545" style="color: #dc3545;">Red</option>
-                                    </select>
-                                </div>
-                                {% endif %}
-                            </div>
-
-                            <div id="non-pcap-2">
-                                    <div class="row g-3 mt-1">
-                                        <div class="col-md-6">
-                                            <label for="clock" class="text-white-50">Clock</label>
-                                            <input type="text" class="form-control border-secondary"
-                                                   id="clock" name="clock" placeholder="MM-DD-YYYY HH:mm:00" />
-                                        </div>
-                                        <div class="col-md-6">
-                                            <label for="form_tags_tasks" class="text-white-50">Task Tags</label>
-                                            <input type="text" class="form-control border-secondary"
-                                                   id="form_tags_tasks" name="tags_tasks" />
-                                        </div>
-                                    </div>
-
-                                    {% if config.pre_script %}
-                                    <div class="mb-3 mt-3">
-                                        <label class="text-white-50">Pre-Execution Script</label>
-                                        <input type="file" class="form-control border-secondary"
-                                               id="preScript" name="pre_script" />
-                                    </div>
                                     {% endif %}
-
-                                    {% if config.during_script %}
-                                    <div class="mb-3">
-                                        <label class="text-white-50">During-Execution Script</label>
-                                        <input type="file" class="form-control border-secondary"
-                                               id="duringScript" name="during_script" />
-                                    </div>
+                                    {% if inetsim %}<option value="inetsim">inetsim/fakenet-ng</option>{% endif %}
+                                    {% if tor %}<option value="tor">tor</option>{% endif %}
+                                    {% for vpn in vpns %}<option value="{{ vpn.name }}">{{ vpn.description }} ({{ vpn.interface }}, {{ vpn.type }})</option>{% endfor %}
+                                    {% for socks5 in socks5s %}<option value="{{ socks5.name }}">{{ socks5.name }} - {{ socks5.host }}:{{ socks5.port }} ({{ socks5.type }})</option>{% endfor %}
+                                    {% if all_exitnodes %}{% for route_name in all_exitnodes %}<option value="{{ route_name }}">{{ route_name }} (Auto-pick)</option>{% endfor %}{% endif %}
+                                    {% if nexthop_enabled %}
+                                    <option value="nexthop" {% if route == "nexthop" %}selected{% endif %}>nexthop pool (default policy)</option>
+                                    {% for gw in gateways %}<option value="{{ gw.name }}" {% if route == gw.name %}selected{% endif %}>{{ gw.description }} ({{ gw.name }}, nexthop gateway)</option>{% endfor %}
                                     {% endif %}
-                                    <div class="mb-3">
-                                        <label for="form_custom" class="text-white-50">Custom Field</label>
-                                        <input type="text" class="form-control border-secondary"
-                                               id="form_custom" name="custom" />
-                                    </div>
-
-                                    <!-- Extended Checkboxes -->
-                                    <div class="mt-3">
-                                        <button class="btn btn-sm btn-outline-warning w-100" type="button"
-                                                data-bs-toggle="collapse" data-bs-target="#extendedCheckboxes">
-                                            Toggle Extended Capabilities
-                                        </button>
-                                        <div class="collapse mt-3" id="extendedCheckboxes">
-                                            <div class="row">
-                                                <div class="col-md-6">
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="process_dump"
-                                                               name="process_dump" />
-                                                        <label class="form-check-label" for="process_dump">Disable process
-                                                            dumps</label>
-                                                    </div>
-                                                    {% if config.procmemory %}
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="process_memory"
-                                                               name="process_memory" />
-                                                        <label class="form-check-label" for="process_memory">Full process
-                                                            memory dumps</label>
-                                                    </div>
-                                                    {% endif %}
-                                                    {% if config.amsidump %}
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="amsidump"
-                                                               name="amsidump" />
-                                                        <label class="form-check-label" for="amsidump">AMSI dumps <small
-                                                                   class="text-white-50">(Win10+)</small></label>
-                                                    </div>
-                                                    {% endif %}
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input"
-                                                               id="import_reconstruction" name="import_reconstruction" />
-                                                        <label class="form-check-label" for="import_reconstruction">Import
-                                                            reconstruction</label>
-                                                    </div>
-                                                    {% if config.memory %}
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="memory"
-                                                               name="memory" />
-                                                        <label class="form-check-label" for="memory">Full Memory Dump <small
-                                                                   class="text-white-50">(Volatility)</small></label>
-                                                    </div>
-                                                    {% endif %}
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="enforce_timeout"
-                                                               name="enforce_timeout" />
-                                                        <label class="form-check-label" for="enforce_timeout">Enforce
-                                                            Timeout</label>
-                                                    </div>
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="free"
-                                                               name="free" />
-                                                        <label class="form-check-label" for="free">No monitoring</label>
-                                                    </div>
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="unpacker"
-                                                               name="unpacker" />
-                                                        <label class="form-check-label" for="unpacker">Active
-                                                            Unpacking</label>
-                                                    </div>
-                                                </div>
-
-                                                <div class="col-md-6">
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="syscall"
-                                                               name="syscall" checked />
-                                                        <label class="form-check-label" for="syscall">Syscall hooks <small
-                                                                   class="text-white-50">(Win10+)</small></label>
-                                                    </div>
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="norefer"
-                                                               name="norefer" />
-                                                        <label class="form-check-label" for="norefer">No Fake
-                                                            Referrer</label>
-                                                    </div>
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="nohuman"
-                                                               name="nohuman" />
-                                                        <label class="form-check-label" for="nohuman">Disable
-                                                            interaction</label>
-                                                    </div>
-                                                    {% if config.interactive_desktop %}
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="interactive"
-                                                               name="interactive" />
-                                                        <label class="form-check-label" for="interactive">Interactive
-                                                            Desktop</label>
-                                                    </div>
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="manual"
-                                                               name="manual" disabled />
-                                                        <label class="form-check-label" for="manual">Manual
-                                                            Detonation</label>
-                                                    </div>
-                                                    {% endif %}
-                                                    {% if config.kernel %}
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="kernel_analysis"
-                                                               name="kernel_analysis" />
-                                                        <label class="form-check-label" for="kernel_analysis">Kernel
-                                                            Analysis (zer0m0n)</label>
-                                                    </div>
-                                                    {% endif %}
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="static_config" name="static" />
-                                                        <label class="form-check-label" for="static_config">Try to extract config without VM <small class="text-white-50">(Submit to VM if not extracted)</small></label>
-                                                    </div>
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="oldloader"
-                                                               name="oldloader" />
-                                                        <label class="form-check-label" for="oldloader">Thread-based
-                                                            monitor</label>
-                                                    </div>
-                                                    <div class="form-check mb-2">
-                                                        <input type="checkbox" class="form-check-input" id="screenshots_qr"
-                                                               name="screenshots_qr" />
-                                                        <label class="form-check-label" for="screenshots_qr">QR URL extraction <small class="text-white-50">(Extract and open URLs from QR codes in screenshots)</small></label>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
+                                    <option value="none" {% if route == "none" %}selected{% endif %}>Drop all VM traffic</option>
+                                </select>
                             </div>
 
-                            <div class="text-center mt-4">
-                                <button type="submit" id="submit-btn" class="btn btn-outline-info btn-lg px-5 shadow"><i
-                                        class="fas fa-microscope me-2"></i>Analyze</button>
+                            <div class="mb-3">
+                                <label for="form_timeout" class="form-label small text-body-secondary">Timeout (seconds)</label>
+                                <input type="number" class="form-control form-control-sm font-monospace" id="form_timeout" name="timeout" value="{{config.timeout}}" />
                             </div>
                         </div>
+
+                        <div class="row g-2 mb-4">
+                            <div class="{% if config.tlp %}col-6{% else %}col-12{% endif %}">
+                                <label for="form_priority" class="form-label small text-body-secondary">Priority</label>
+                                <select class="form-select form-select-sm" id="form_priority" name="priority">
+                                    <option value="1" data-color="#38bdf8">Low</option>
+                                    <option value="2" selected data-color="#f59e0b">Medium</option>
+                                    <option value="3" data-color="#f85149">High</option>
+                                </select>
+                            </div>
+                            {% if config.tlp %}
+                            <div class="col-6">
+                                <label for="form_tlp" class="form-label small text-body-secondary">TLP</label>
+                                <select class="form-select form-select-sm" id="form_tlp" name="tlp">
+                                    <option value="" selected>White</option>
+                                    <option value="green" data-color="#3fb950">Green</option>
+                                    <option value="amber" data-color="#f59e0b">Amber</option>
+                                    <option value="red" data-color="#f85149">Red</option>
+                                </select>
+                            </div>
+                            {% endif %}
+                        </div>
+
+                        <button type="submit" id="submit-btn" class="btn btn-primary btn-lg w-100">
+                            <i class="fas fa-microscope me-2"></i>Analyze
+                        </button>
                     </div>
-                </form>
+                </div>
             </div>
         </div>
-    </div>
+    </form>
 </div>
 
-<script type='text/javascript'>
+<script type="text/javascript">
     function filterTableOptions(searchInputId, tabContentId) {
         const input = document.getElementById(searchInputId);
-        const filter = input.value.toUpperCase();
+        const filter = (input ? input.value : "").toUpperCase();
         const tabContent = document.getElementById(tabContentId);
+        if (!tabContent) return;
         const tables = tabContent.getElementsByTagName("table");
 
         for (const table of tables) {
             const tbody = table.querySelector("tbody");
-            if (!tbody) {
-                continue;
-            }
+            if (!tbody) continue;
             for (const row of tbody.rows) {
                 const optionCell = row.cells[0];
                 const descriptionCell = row.cells[1];
                 if (optionCell && descriptionCell) {
                     const optionText = optionCell.textContent || optionCell.innerText;
                     const descriptionText = descriptionCell.textContent || descriptionCell.innerText;
-                    if (optionText.toUpperCase().includes(filter) || descriptionText.toUpperCase().includes(filter)) {
-                        row.style.display = "";
-                    } else {
-                        row.style.display = "none";
-                    }
+                    row.style.display = (optionText.toUpperCase().includes(filter) || descriptionText.toUpperCase().includes(filter)) ? "" : "none";
                 }
             }
         }
@@ -1224,9 +442,7 @@
     }
 
     async function computeFileSha256(file) {
-        if (!window.crypto || !window.crypto.subtle || file.size > 64 * 1024 * 1024) {
-            return null;
-        }
+        if (!window.crypto || !window.crypto.subtle || file.size > 64 * 1024 * 1024) return null;
         try {
             const buffer = await file.arrayBuffer();
             const digest = await window.crypto.subtle.digest('SHA-256', buffer);
@@ -1249,12 +465,8 @@
             const resp = await fetch(`${window.location.pathname}?${params.toString()}`, {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             });
-            if (resp.ok) {
-                container.innerHTML = await resp.text();
-            }
-        } catch (err) {
-            // Ignore transient network errors during optional precheck
-        }
+            if (resp.ok) container.innerHTML = await resp.text();
+        } catch (err) {}
     }
 
     async function renderSelectedFiles(fileInput) {
@@ -1277,21 +489,21 @@
             if (sha256) hashes.push(sha256);
             const escapedName = $('<div>').text(f.name).html();
             const hashBadge = sha256
-                ? `<span class="badge bg-secondary text-monospace ms-2" title="Client-side SHA-256">${sha256.slice(0, 16)}&hellip;</span>`
+                ? `<span class="badge bg-dark font-monospace ms-2" title="Client-side SHA-256">${sha256.slice(0, 16)}&hellip;</span>`
                 : '';
             itemsHtml.push(
-                `<div class="d-flex justify-content-between align-items-center py-1 px-2 border-bottom border-secondary small text-white">` +
-                `<div class="text-truncate"><i class="far fa-file-alt me-2 text-info"></i><span class="fw-bold">${escapedName}</span>${hashBadge}</div>` +
-                `<span class="text-white-50 ms-2 flex-shrink-0">${formatBytes(f.size)}</span>` +
+                `<div class="d-flex justify-content-between align-items-center py-2 px-3 border-bottom small">` +
+                `<div class="text-truncate"><i class="far fa-file-alt me-2 text-info"></i><span class="fw-semibold">${escapedName}</span>${hashBadge}</div>` +
+                `<span class="text-body-secondary font-monospace ms-2 flex-shrink-0">${formatBytes(f.size)}</span>` +
                 `</div>`
             );
         }
 
         listEl.innerHTML =
-            `<div class="card bg-dark border-secondary">` +
-            `<div class="card-header border-secondary py-1 px-2 d-flex justify-content-between align-items-center">` +
-            `<span class="small text-white-50">${files.length} file(s) selected</span>` +
-            `<button type="button" id="clear-selected-files" class="btn btn-sm btn-link text-danger p-0 text-decoration-none">Clear</button>` +
+            `<div class="card">` +
+            `<div class="card-header py-1 px-3 d-flex justify-content-between align-items-center">` +
+            `<span class="small text-body-secondary">${files.length} file(s) selected</span>` +
+            `<button type="button" id="clear-selected-files" class="btn btn-sm btn-link text-danger p-0">Clear</button>` +
             `</div>` +
             `<div class="card-body p-0">${itemsHtml.join('')}</div>` +
             `</div>`;
@@ -1310,9 +522,7 @@
     $(document).ready(function () {
         function syncActiveSubmissionTab(tabId) {
             const cleanId = (tabId || '').replace(/^#/, '');
-            if (cleanId) {
-                $('#active_tab').val(cleanId);
-            }
+            if (cleanId) $('#active_tab').val(cleanId);
             $('#submissionTabContent .tab-pane').each(function () {
                 const isPaneActive = $(this).attr('id') === cleanId;
                 $(this).find('input, select, textarea').prop('disabled', !isPaneActive);
@@ -1363,17 +573,44 @@
             syncActiveSubmissionTab(restoredTabId);
         }
 
-        // Tab visibility & active input gating
         $('a[data-bs-toggle="pill"]').on('shown.bs.tab', function (e) {
-            var tabId = $(e.target).attr('href');
-            syncActiveSubmissionTab(tabId);
+            syncActiveSubmissionTab($(e.target).attr('href'));
         });
 
         restoreSubmissionFormState();
 
-        // Reset submit button and tab state when navigating back (bfcache / history restore)
         window.addEventListener('pageshow', function () {
             restoreSubmissionFormState();
+        });
+
+        // Click-to-insert option chips from reference drawers
+        document.addEventListener('click', function (e) {
+            const opt = e.target.closest('.cape-opt-insert');
+            if (opt) {
+                const holder = opt.closest('[data-option-target]');
+                const inputId = holder ? holder.getAttribute('data-option-target') : 'form_options';
+                const input = document.getElementById(inputId);
+                if (input) {
+                    const key = opt.textContent.trim();
+                    const cur = input.value.trim();
+                    input.value = cur ? (cur.endsWith(',') ? cur + key + '=' : cur + ',' + key + '=') : (key + '=');
+                    input.focus();
+                }
+                return;
+            }
+            const tagChip = e.target.closest('.cape-tag-insert');
+            if (tagChip) {
+                const tagInput = document.getElementById('form_tags');
+                if (tagInput) {
+                    const tag = tagChip.getAttribute('data-tag');
+                    const existing = tagInput.value.split(',').map(s => s.trim()).filter(Boolean);
+                    if (!existing.includes(tag)) {
+                        existing.push(tag);
+                        tagInput.value = existing.join(',');
+                    }
+                    tagInput.focus();
+                }
+            }
         });
 
         // File dropzone drag-and-drop & paste support
@@ -1381,24 +618,20 @@
         const sampleInput = document.getElementById('sampleFile');
         if (dropzone && sampleInput) {
             dropzone.addEventListener('click', function (e) {
-                if (e.target !== sampleInput) {
-                    sampleInput.click();
-                }
+                if (e.target !== sampleInput) sampleInput.click();
             });
             ['dragenter', 'dragover'].forEach(evtName => {
                 dropzone.addEventListener(evtName, function (e) {
                     e.preventDefault();
                     e.stopPropagation();
-                    dropzone.classList.remove('border-secondary');
-                    dropzone.classList.add('border-info');
+                    dropzone.classList.add('is-dragover');
                 });
             });
             ['dragleave', 'drop'].forEach(evtName => {
                 dropzone.addEventListener(evtName, function (e) {
                     e.preventDefault();
                     e.stopPropagation();
-                    dropzone.classList.remove('border-info');
-                    dropzone.classList.add('border-secondary');
+                    dropzone.classList.remove('is-dragover');
                 });
             });
             dropzone.addEventListener('drop', function (e) {
@@ -1421,13 +654,11 @@
             });
         }
 
-        // Duplicate pre-check when typing SHA-256 in Download Service tab
         $('#form_downloading_service').on('change blur', function () {
             const raw = ($(this).val() || '').split(',').map(s => s.trim()).filter(Boolean);
             triggerPrecheckSha256(raw);
         });
 
-        // Double-submit protection & loading spinner
         $('#submission-form').on('submit', function (e) {
             const btn = document.getElementById('submit-btn');
             if (btn) {
@@ -1440,44 +671,25 @@
             }
         });
 
-        // Package description
         $('#form_package').change(function () {
-            let title = $('option:selected', this).attr('title');
-            $("#package_description").text(title);
+            $("#package_description").text($('option:selected', this).attr('title') || '');
         });
 
-        // Tooltips
-        $('[data-bs-toggle="tooltip"]').tooltip();
-
-        // Interactive/Manual Checkbox Sync
         const interactive = document.getElementById("interactive");
         const manual = document.getElementById("manual");
-
         if (interactive && manual) {
-            const syncManualCheckbox = () => {
+            interactive.addEventListener("change", () => {
                 manual.disabled = !interactive.checked;
-                if (!interactive.checked) {
-                    manual.checked = false;
-                }
-            };
-            interactive.addEventListener("change", syncManualCheckbox);
+                if (!interactive.checked) manual.checked = false;
+            });
         }
 
-        // Color sync for Priority and TLP
         function updateSelectColor(selectId) {
             const select = $(selectId);
-            const selectedOption = select.find('option:selected');
-            const color = selectedOption.data('color');
-            if (color) {
-                select.css('color', color);
-            }
+            const color = select.find('option:selected').data('color');
+            select.css('color', color || '');
         }
-
-        $('#form_priority, #form_tlp').on('change', function() {
-            updateSelectColor('#' + $(this).attr('id'));
-        });
-
-        // Initialize colors
+        $('#form_priority, #form_tlp').on('change', function () { updateSelectColor('#' + $(this).attr('id')); });
         updateSelectColor('#form_priority');
         updateSelectColor('#form_tlp');
     });

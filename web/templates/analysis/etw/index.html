@@ -2,13 +2,6 @@
 AJAX (load_files dispatcher → category="etw"). Sub-pills are per
 ETW source; only sources with at least one parseable record are
 present in `etw` so this template does not have to gate them.{% endcomment %}
-<style>
-.etw-table td { font-size: 0.85rem; vertical-align: middle; }
-.etw-table thead th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; color: rgba(255,255,255,0.6); }
-.etw-table tr.event-create { color: #ff8888; }
-.etw-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.amsi-preview pre { max-height: 200px; overflow: auto; background: #000; color: #ddd; padding: .5rem; border: 1px solid #444; }
-</style>
 
 <ul class="nav nav-pills nav-fill bg-dark rounded shadow-sm p-1 mb-3" id="etwTabs" role="tablist">
     {% if etw.dns %}

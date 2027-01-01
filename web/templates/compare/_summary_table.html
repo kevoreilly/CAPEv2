@@ -13,7 +13,7 @@
         <tbody>
             {% for record in records %}
                 <tr>
-                    <td class="text-center font-weight-bold">{{record.info.id}}</td>
+                    <td class="text-center fw-semibold">{{record.info.id}}</td>
                     <td class="text-truncate" title="{{record.target.file.name}}">{{record.target.file.name}}</td>
                     <td><span class="badge bg-dark">{{record.info.machine.label}}</span></td>
                     <td class="small">{{record.info.ended}}</td>

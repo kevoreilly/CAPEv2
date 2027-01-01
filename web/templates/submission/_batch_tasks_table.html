@@ -35,7 +35,7 @@
                 <tr>
                     <td class="fw-bold text-info">#{{ row.id }}</td>
                     <td class="text-break small" title="{{ row.full_target }}">{{ row.target }}</td>
-                    <td class="text-monospace small">
+                    <td class="font-monospace small">
                         {% if row.sha256 %}
                             <span title="{{ row.sha256 }}">{{ row.sha256|slice:":16" }}&hellip;</span>
                         {% else %}

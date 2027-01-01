@@ -24,7 +24,7 @@ function show_tab_dbg(id, callback) {
         <ul class="list-unstyled mb-0 ps-2" style="font-family: monospace; font-size: 0.8rem; line-height: 1.2;">
         {% for process in debugger.processtree|proctreetolist %}
             {% if process.startchildren %}
-            <ul class="ps-3 border-left border-secondary ms-1">
+            <ul class="ps-3 border-start border-secondary ms-1">
             {% elif process.endchildren %}
             </ul>
             {% else %}

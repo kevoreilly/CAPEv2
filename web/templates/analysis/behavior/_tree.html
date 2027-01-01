@@ -1,39 +1,39 @@
 {% load generic_tags %}
 {% load analysis_tags %}
 
-<div class="card bg-dark border-secondary mb-3">
-    <div class="card-header border-secondary">
-        <h5 class="mb-0 text-white"><i class="fas fa-sitemap me-2 text-info"></i> Process Tree</h5>
+<div class="card mb-3">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="fas fa-sitemap me-2 text-info"></i>Process Tree</h5>
     </div>
     <div class="card-body">
-        <ul class="list-unstyled mb-0" style="font-family: monospace;">
+        <ul class="list-unstyled cape-proc-tree mb-0">
         {% for process in behavior.processtree|proctreetolist %}
             {% if process.startchildren %}
-              <ul class="ps-4 border-left border-secondary ms-2">
+              <ul class="list-unstyled my-1">
             {% elif process.endchildren %}
               </ul>
             {% else %}
               <li class="mb-1">
-                <i class="text-white-50 me-1"></i>
-                <strong><a href="javascript:show_tab('process_{{process.pid}}');" class="text-white">{{process.name}}</a></strong>
-                <span class="text-white-50 ms-1">({{process.pid}})</span>
+                <i class="fas fa-angle-right text-body-secondary me-1"></i>
+                <strong><a href="javascript:show_tab('process_{{process.pid}}');">{{process.name}}</a></strong>
+                <span class="text-body-secondary ms-1">({{process.pid}})</span>
                 {% if process.commandline %}
-                    <span class="small ms-2">{{ process.commandline }}</span>
+                    <span class="small text-body-secondary ms-2 text-break">{{ process.commandline }}</span>
                 {% endif %}
                 {% if detections2pid|get_detection_by_pid:process.pid %}
                     <span class="badge bg-danger ms-2">{{ detections2pid|get_detection_by_pid:process.pid }}</span>
                 {% endif %}
                 {% if process.com_logical_parent_pid %}
-                <div class="text-warning-emphasis small mt-1 ms-1" style="border-left:2px dashed #ffc107;padding-left:6px;">
+                <div class="small mt-1 ms-3 ps-2 border-start border-warning">
                     <i class="fas fa-arrow-up me-1 text-warning"></i>
                     <span class="text-warning">COM-activated by</span>
-                    <a href="javascript:show_tab('process_{{ process.com_logical_parent_pid }}');" class="text-warning fw-bold">
+                    <a href="javascript:show_tab('process_{{ process.com_logical_parent_pid }}');" class="text-warning fw-semibold">
                         {{ process.com_logical_parent_name }} ({{ process.com_logical_parent_pid }})
                     </a>
                     {% if process.com_progid %}
-                    <span class="text-muted">via <code class="text-warning-emphasis">{{ process.com_progid }}</code></span>
+                    <span class="text-body-secondary">via <code>{{ process.com_progid }}</code></span>
                     {% elif process.com_clsid %}
-                    <span class="text-muted">via CLSID <code class="text-warning-emphasis">{{ process.com_clsid }}</code></span>
+                    <span class="text-body-secondary">via CLSID <code>{{ process.com_clsid }}</code></span>
                     {% endif %}
                 </div>
                 {% endif %}

@@ -5,38 +5,12 @@
 {% block content %}
 
 {% if messages %}
-<div style="display: flex;">
-    <ul class="messages">
-        {% for message in messages %}
-        <li class="alert alert-{{ message.tags }}">
-            {{ message }}
-        </li>
-        {% endfor %}
-    </ul>
+<div class="mb-3">
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags }}">{{ message }}</div>
+    {% endfor %}
 </div>
 {% endif %}
-
-<style>
-    /* Force the body to be a flexbox container on this page only */
-    body {
-        display: flex !important;
-        flex-direction: column !important;
-        min-height: 100vh !important;
-        margin: 0;
-    }
-
-    /* Target the main container that holds your content */
-    /* If your base.html uses a <main> tag or a specific div ID, use that selector */
-    main, .container, #content-wrapper {
-        flex: 1 0 auto;
-    }
-
-    /* Pin the footer to the bottom */
-    footer {
-        flex-shrink: 0;
-        margin-top: auto;
-    }
-</style>
 
 <div class="row mb-4 justify-content-center ">
     <div class="col-lg-4">
@@ -65,21 +39,19 @@
         <div  class="col-lg-10" style="margin: 0 auto; padding: 0 3rem;">
             {% if paging.show_session_next == "show" or paging.show_session_prev == "show" %}
             <nav aria-label="Page navigation" class="mb-3">
-                <ul class="pagination justify-content-center">
+                <ul class="pagination justify-content-center mb-0">
                     {% if paging.show_session_prev == "show" %}
-                    <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "audit_index" %}page /{{paging.prev_page}}/">&larr; Newer</a></li>
+                    <li class="page-item"><a class="page-link" href="{% url "audit_index" %}page/{{paging.prev_page}}/">&larr; Newer</a></li>
                     {% endif %}
                     {% if paging.sessions_page_range %}
                     {% for page in paging.sessions_page_range %}
-                    {% if page == paging.current_page %}
-                    <li class="nav-item active"><a class="nav-link bg-danger border-danger text-white">{{page}}</a></li>
-                    {% else %}
-                    <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "audit_index" %}page /{{page}}/">{{page}}</a></li>
-                    {% endif %}
+                    <li class="page-item{% if page == paging.current_page %} active{% endif %}">
+                        {% if page == paging.current_page %}<span class="page-link">{{page}}</span>{% else %}<a class="page-link" href="{% url "audit_index" %}page/{{page}}/">{{page}}</a>{% endif %}
+                    </li>
                     {% endfor %}
                     {% endif %}
                     {% if paging.show_session_next == "show" %}
-                    <li class="nav-item"><a class="nav-link bg-dark border-secondary text-white" href="{% url "audit_index" %}page /{{paging.next_page}}/">Older &rarr;</a></li>
+                    <li class="page-item"><a class="page-link" href="{% url "audit_index" %}page/{{paging.next_page}}/">Older &rarr;</a></li>
                     {% endif %}
                 </ul>
             </nav>
@@ -107,7 +79,7 @@
                             {% for session in sessions %}
                             <tr>
                                 <td>
-                                    <a href="{% url 'test_session' session.id %}" class="text-white font-weight-bold"><i class="fas fa-link me-1"></i> #{{ session.id }}</a>
+                                    <a href="{% url 'test_session' session.id %}" class="fw-semibold font-monospace"><i class="fas fa-link me-1"></i>#{{ session.id }}</a>
                                 </td>
 
 
@@ -290,14 +262,14 @@
                                     <input type="checkbox" name="selected_tests" value="{{ test.id }}" class="test-checkbox">
                                 </td>
                                 <td><strong>{{ test.name }}</strong></td>
-                                <td><span class="badge badge-secondary">{{ test.package }}</span></td>
+                                <td><span class="badge bg-secondary font-monospace">{{ test.package }}</span></td>
                                 <td>
                                     {% if "windows" in test.targets|lower %}
                                     <i class="fab fa-windows text-info me-2" title="Windows"></i>
                                     {% endif %}
 
                                     {% if "linux" in test.targets|lower %}
-                                    <i class="fab fa-linux text-dark" title="Linux"></i>
+                                    <i class="fab fa-linux text-body-secondary" title="Linux"></i>
                                     {% endif %}
 
                                 </td>
@@ -322,7 +294,7 @@
                             <tr>
                                 <td colspan="{{ colspan|default:6 }}" class="p-0 border-0">
                                     <div id="config-{{  test.id }}" class="collapse">
-                                        <div class="py-3 bg-light">
+                                        <div class="p-3 bg-body-tertiary">
                                             {% include "audit/partials/task_config.html" with test=test config_pretty=test.task_config_pretty colspan=5 %}
                                         </div>
                                     </div>

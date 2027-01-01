@@ -12,7 +12,7 @@
   {% if config %}
   <div class="table-responsive">
       <table class="table table-dark table-hover table-striped mb-0" style="table-layout: fixed;">
-        <thead class="thead-dark">
+        <thead>
           <tr>
             <th width="15%" class="border-top-0">API Node</th>
             <th width="10%" class="border-top-0 text-center">Enabled</th>
@@ -24,7 +24,7 @@
         <tbody>
           <!-- File Create -->
           <tr>
-            <td class="font-weight-bold">File Create</td>
+            <td class="fw-semibold">File Create</td>
             <td class="text-center">
                 {% if config.filecreate.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -55,7 +55,7 @@
 
           <!-- Download from file service -->
           <tr>
-            <td class="font-weight-bold">Download Service & Analyze</td>
+            <td class="fw-semibold">Download Service & Analyze</td>
             <td class="text-center">
                 {% if config.downloading_services.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -81,7 +81,7 @@
 
           <!-- URL Create -->
           <tr>
-            <td class="font-weight-bold">URL Create</td>
+            <td class="fw-semibold">URL Create</td>
             <td class="text-center">
                 {% if config.urlcreate.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -106,7 +106,7 @@
 
           <!-- DL n Exec -->
           <tr>
-            <td class="font-weight-bold">Download & Execute</td>
+            <td class="fw-semibold">Download & Execute</td>
             <td class="text-center">
                 {% if config.dlnexeccreate.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -131,7 +131,7 @@
 
           <!-- Static Extraction -->
           <tr>
-            <td class="font-weight-bold">Static Extraction</td>
+            <td class="fw-semibold">Static Extraction</td>
             <td class="text-center">
                 {% if config.staticextraction.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -156,7 +156,7 @@
 
             <!-- File View -->
             <tr>
-                <td class="font-weight-bold">File View</td>
+                <td class="fw-semibold">File View</td>
                 <td class="text-center">
                     {% if config.fileview.enabled %}
                     <span class="badge bg-success">Yes</span>
@@ -178,7 +178,7 @@ curl {{ config.api.url }}/apiv2/files/view/id/[sample id]/</pre>
 
           <!-- Basic Task Search -->
           <tr>
-            <td class="font-weight-bold">Basic Task Search</td>
+            <td class="fw-semibold">Basic Task Search</td>
             <td class="text-center">
                 {% if config.tasksearch.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -205,7 +205,7 @@ curl {{ config.api.url }}/apiv2/tasks/search/sha256/[sha256 hash]/</pre>
 
           <!-- Extended Task Search -->
           <tr>
-            <td class="font-weight-bold">Extended Task Search</td>
+            <td class="fw-semibold">Extended Task Search</td>
             <td class="text-center">
                 {% if config.extendedtasksearch.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -264,7 +264,7 @@ curl {{ config.api.url }}/apiv2/tasks/search/sha256/[sha256 hash]/</pre>
 
           <!-- Tasks List -->
           <tr>
-            <td class="font-weight-bold">Tasks List</td>
+            <td class="fw-semibold">Tasks List</td>
             <td class="text-center">
                 {% if config.tasklist.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -292,7 +292,7 @@ curl {{ config.api.url }}/apiv2/tasks/list/[limit]/[offset]/ (specify a limit of
 
           <!-- Task View -->
           <tr>
-            <td class="font-weight-bold">Task View</td>
+            <td class="fw-semibold">Task View</td>
             <td class="text-center">
                 {% if config.taskview.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -317,7 +317,7 @@ curl {{ config.api.url }}/apiv2/tasks/list/[limit]/[offset]/ (specify a limit of
 
           <!-- Reschedule Task -->
           <tr>
-            <td class="font-weight-bold">Reschedule Task</td>
+            <td class="fw-semibold">Reschedule Task</td>
             <td class="text-center">
                 {% if config.taskresched.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -342,7 +342,7 @@ curl {{ config.api.url }}/apiv2/tasks/list/[limit]/[offset]/ (specify a limit of
 
           <!-- Reprocess Task -->
           <tr>
-              <td class="font-weight-bold">Reprocess Task</td>
+              <td class="fw-semibold">Reprocess Task</td>
               <td class="text-center">
                   {% if config.taskreprocess.enabled %}
                       <span class="badge bg-success">Yes</span>
@@ -367,7 +367,7 @@ curl {{ config.api.url }}/apiv2/tasks/list/[limit]/[offset]/ (specify a limit of
 
           <!-- Delete Task -->
           <tr>
-            <td class="font-weight-bold">Delete Task</td>
+            <td class="fw-semibold">Delete Task</td>
             <td class="text-center">
                 {% if config.taskdelete.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -395,7 +395,7 @@ curl {{ config.api.url }}/apiv2/tasks/delete/[start_task_id]-[end_task_id]/[stat
 
           <!-- Task Status -->
           <tr>
-            <td class="font-weight-bold">Task Status</td>
+            <td class="fw-semibold">Task Status</td>
             <td class="text-center">
                 {% if config.taskstatus.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -420,7 +420,7 @@ curl {{ config.api.url }}/apiv2/tasks/delete/[start_task_id]-[end_task_id]/[stat
 
           <!-- Task Report -->
           <tr>
-            <td class="font-weight-bold">Task Report</td>
+            <td class="fw-semibold">Task Report</td>
             <td class="text-center">
                 {% if config.taskreport.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -449,7 +449,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/report/[task id]/[format]/zip/
 
           <!-- Task IOCs -->
           <tr>
-            <td class="font-weight-bold">Task IOCs</td>
+            <td class="fw-semibold">Task IOCs</td>
             <td class="text-center">
                 {% if config.taskiocs.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -475,7 +475,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/iocs/[task id]/detailed/</pre>
 
           <!-- Task Screenshots -->
           <tr>
-            <td class="font-weight-bold">Task Screenshots</td>
+            <td class="fw-semibold">Task Screenshots</td>
             <td class="text-center">
                 {% if config.taskscreenshot.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -501,7 +501,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/screenshot/[task id]/[screenshot numbe
 
           <!-- Task PCAP -->
           <tr>
-            <td class="font-weight-bold">Task PCAP</td>
+            <td class="fw-semibold">Task PCAP</td>
             <td class="text-center">
                 {% if config.taskpcap.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -526,7 +526,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/screenshot/[task id]/[screenshot numbe
 
           <!-- Task Dropped Files -->
           <tr>
-            <td class="font-weight-bold">Task Dropped Files</td>
+            <td class="fw-semibold">Task Dropped Files</td>
             <td class="text-center">
                 {% if config.taskdropped.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -551,7 +551,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/screenshot/[task id]/[screenshot numbe
 
           <!-- Task Self Extracted Files -->
           <tr>
-            <td class="font-weight-bold">Task Self Extracted Files</td>
+            <td class="fw-semibold">Task Self Extracted Files</td>
             <td class="text-center">
                 {% if config.taskselfextracted.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -577,7 +577,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/selfextracted/[task id]/[tool]/</pre>
 
           <!-- Task SuriFiles -->
           <tr>
-            <td class="font-weight-bold">Task SuriFiles</td>
+            <td class="fw-semibold">Task SuriFiles</td>
             <td class="text-center">
                 {% if config.tasksurifile.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -602,7 +602,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/selfextracted/[task id]/[tool]/</pre>
 
           <!-- Task Process Dump -->
           <tr>
-            <td class="font-weight-bold">Task Process Dump</td>
+            <td class="fw-semibold">Task Process Dump</td>
             <td class="text-center">
                 {% if config.taskprocmemory.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -628,7 +628,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/procmemory/[task id]/[pid]/</pre>
 
           <!-- Task Full Memory Dump -->
           <tr>
-            <td class="font-weight-bold">Task Full Memory Dump</td>
+            <td class="fw-semibold">Task Full Memory Dump</td>
             <td class="text-center">
                 {% if config.taskfullmemory.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -653,7 +653,7 @@ curl {{ config.api.url }}/apiv2/tasks/get/procmemory/[task id]/[pid]/</pre>
 
           <!-- Sample Download -->
           <tr>
-            <td class="font-weight-bold">Sample Download</td>
+            <td class="fw-semibold">Sample Download</td>
             <td class="text-center">
                 {% if config.sampledl.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -686,7 +686,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- Virtual Machine List -->
           <tr>
-            <td class="font-weight-bold">Virtual Machine List</td>
+            <td class="fw-semibold">Virtual Machine List</td>
             <td class="text-center">
                 {% if config.machinelist.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -711,7 +711,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- Virtual Machine View -->
           <tr>
-            <td class="font-weight-bold">Virtual Machine View</td>
+            <td class="fw-semibold">Virtual Machine View</td>
             <td class="text-center">
                 {% if config.machineview.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -736,7 +736,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- Get latest tasks IDs -->
           <tr>
-            <td class="font-weight-bold">Tasks Finished (Latest)</td>
+            <td class="fw-semibold">Tasks Finished (Latest)</td>
             <td class="text-center">
                 {% if config.tasks_latest.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -761,7 +761,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- CAPE Status -->
           <tr>
-            <td class="font-weight-bold">CAPE Status</td>
+            <td class="fw-semibold">CAPE Status</td>
             <td class="text-center">
                 {% if config.cuckoostatus.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -786,7 +786,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- Extracted Sample Config -->
           <tr>
-            <td class="font-weight-bold">Extracted Sample Config</td>
+            <td class="fw-semibold">Extracted Sample Config</td>
             <td class="text-center">
                 {% if config.capeconfig.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -811,7 +811,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- JS Log -->
           <tr>
-            <td class="font-weight-bold">JS Log</td>
+            <td class="fw-semibold">JS Log</td>
             <td class="text-center">
                 {% if config.taskjslog.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -836,7 +836,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- CAPE Payload Files -->
           <tr>
-            <td class="font-weight-bold">CAPE Payload Files</td>
+            <td class="fw-semibold">CAPE Payload Files</td>
             <td class="text-center">
                 {% if config.payloadfiles.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -861,7 +861,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- CAPE Procdump Files -->
           <tr>
-            <td class="font-weight-bold">CAPE Procdump Files</td>
+            <td class="fw-semibold">CAPE Procdump Files</td>
             <td class="text-center">
                 {% if config.procdumpfiles.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -886,7 +886,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- Statistics -->
           <tr>
-            <td class="font-weight-bold">Statistics</td>
+            <td class="fw-semibold">Statistics</td>
             <td class="text-center">
                 {% if config.statistics.enabled %}
                 <span class="badge bg-success">Yes</span>
@@ -911,7 +911,7 @@ curl {{ config.api.url }}/apiv2/files/get/sha256/[sha256 hash]/?encrypted=1</pre
 
           <!-- Mitmdump HAR Download -->
           <tr>
-            <td class="font-weight-bold">Mitmdump HAR</td>
+            <td class="fw-semibold">Mitmdump HAR</td>
             <td class="text-center">
                 {% if config.mitmdump.enabled %}
                 <span class="badge bg-success">Yes</span>

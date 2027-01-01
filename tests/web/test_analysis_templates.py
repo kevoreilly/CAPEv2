@@ -6,8 +6,8 @@ TEMPLATES_ROOT = pathlib.Path(__file__).resolve().parents[2] / "web" / "template
 STATIC_ROOT = pathlib.Path(__file__).resolve().parents[2] / "web" / "static"
 JQUERY_AJAX_RE = re.compile(r"(?:\$|jQuery)\.(?:ajax|get|post|getJSON|getScript)\b|\.load\s*\(")
 LEGACY_BS4_RE = re.compile(
-    r"\b(?:font-weight-(?:bold|normal|light)|text-monospace|text-(?:sm-|md-|lg-|xl-)?(?:left|right)|thead-dark|btn-block)\b"
-    r"|\bdata-(?:toggle|target|dismiss)="
+    r"\b(?:font-weight-(?:bold|normal|light|bolder|lighter)|text-monospace|text-(?:sm-|md-|lg-|xl-)?(?:left|right)|thead-(?:dark|light)|btn-block|sr-only|badge-(?:primary|secondary|success|danger|warning|info|light|dark|pill))\b"
+    r"|\bdata-(?:toggle|target|dismiss|placement)="
 )
 EXTERNAL_CSS_IMPORT_RE = re.compile(r"@import\s+url\(['\"]?https?://", re.IGNORECASE)
 FONT_URL_RE = re.compile(r'url\(["\']?\.\./webfonts/([^"\')]+)["\']?\)')
@@ -83,16 +83,28 @@ class TestWebShellModernization(unittest.TestCase):
         ):
             self.assertNotIn(removed, base_html, f"Legacy or report-only asset still in base.html: {removed}")
 
-    def test_shell_templates_have_no_legacy_bs4_classes(self):
-        for rel in ("base.html", "header.html", "footer.html"):
-            text = (TEMPLATES_ROOT / rel).read_text(encoding="utf-8")
-            match = LEGACY_BS4_RE.search(text)
-            self.assertIsNone(match, f"Deprecated BS4 attribute/class in {rel}: {match.group(0) if match else ''}")
+    def test_all_templates_have_no_legacy_bs4_classes(self):
+        offenders = []
+        for path in sorted(TEMPLATES_ROOT.rglob("*.html")):
+            text = path.read_text(encoding="utf-8")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                match = LEGACY_BS4_RE.search(line)
+                if match:
+                    offenders.append(f"{path.relative_to(TEMPLATES_ROOT)}:{lineno}: {match.group(0)}")
+        self.assertEqual(offenders, [], "Deprecated BS4 classes/attributes found:\n" + "\n".join(offenders))
 
         header_html = (TEMPLATES_ROOT / "header.html").read_text(encoding="utf-8")
         self.assertIn('class="navbar', header_html)
         self.assertIn('id="cape-theme-toggle"', header_html)
         self.assertIn('aria-current="page"', header_html)
+
+    def test_command_palette_and_shortcuts_wired(self):
+        base_html = (TEMPLATES_ROOT / "base.html").read_text(encoding="utf-8")
+        self.assertIn('id="capeCommandPalette"', base_html)
+        self.assertIn('id="cape-cmdk-input"', base_html)
+        shortcuts_js = (STATIC_ROOT / "js/cape-shortcuts.js").read_text(encoding="utf-8")
+        self.assertIn("openCommandPalette", shortcuts_js)
+        self.assertIn("capeCommandPalette", shortcuts_js)
 
     def test_report_template_gates_lightbox_on_screenshots(self):
         report_html = (TEMPLATES_ROOT / "analysis/report.html").read_text(encoding="utf-8")

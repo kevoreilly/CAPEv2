@@ -2,7 +2,7 @@
 	<div class="tab-pane fade" id="search" role="tabpanel">
         <div class="card bg-dark border-secondary mt-3">
             <div class="card-body">
-                <form id='search' class="form-inline justify-content-center" role="form" action="{% url "search_behavior" id %}" hx-post="{% url "search_behavior" id %}" hx-target="#search-results" hx-swap="innerHTML">
+                <form id='search' class="d-flex justify-content-center" role="form" action="{% url "search_behavior" id %}" hx-post="{% url "search_behavior" id %}" hx-target="#search-results" hx-swap="innerHTML">
                     {% csrf_token %}
                     <div class="col-12 col-md-8 col-lg-6 mx-auto">
                         <div class="input-group">

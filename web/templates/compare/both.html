@@ -23,7 +23,7 @@ $(function () {
 </div>
 
 <div class="row mb-4">
-    <div class="col-md-6 border-right border-secondary">
+    <div class="col-md-6 border-end border-secondary">
         <h4 class="text-center text-white mb-3"><i class="fas fa-file-alt me-2 text-info"></i> Analysis 1</h4>
         {% include "compare/_info.html" with record=left %}
     </div>
@@ -58,7 +58,7 @@ $(function () {
                     <div style="height: 300px; width: 60%; border: 1px solid #444;" class="bg-dark shadow-sm">
                         {% for cat in categories %}
                             {% with count=left_counts|get_item:cat|default:0 %}
-                                <div style="height: {{count}}%" class="{{cat}}" data-bs-toggle="tooltip" data-placement="right" title="{{count}}% {{cat}}"></div>
+                                <div style="height: {{count}}%" class="{{cat}}" data-bs-toggle="tooltip" data-bs-placement="right" title="{{count}}% {{cat}}"></div>
                             {% endwith %}
                         {% endfor %}
                     </div>
@@ -80,7 +80,7 @@ $(function () {
                                     {% with left_val=left_counts|get_item:cat|default:0 right_val=right_counts|get_item:cat|default:0 %}
                                         {% if left_val > 0 or right_val > 0 %}
                                             <tr>
-                                                <td class="text-start font-weight-bold">
+                                                <td class="text-start fw-semibold">
                                                     <span class="badge {{cat}} text-dark fw-bold me-2" style="width: 15px; height: 15px; display: inline-block; vertical-align: middle;"></span>
                                                     {{cat}}
                                                 </td>
@@ -100,7 +100,7 @@ $(function () {
                     <div style="height: 300px; width: 60%; border: 1px solid #444;" class="bg-dark shadow-sm">
                         {% for cat in categories %}
                             {% with count=right_counts|get_item:cat|default:0 %}
-                                <div style="height: {{count}}%" class="{{cat}}" data-bs-toggle="tooltip" data-placement="left" title="{{count}}% {{cat}}"></div>
+                                <div style="height: {{count}}%" class="{{cat}}" data-bs-toggle="tooltip" data-bs-placement="left" title="{{count}}% {{cat}}"></div>
                             {% endwith %}
                         {% endfor %}
                     </div>
@@ -269,8 +269,8 @@ $(function () {
                             {% if summary_diff.files %}
                             <div class="tab-pane fade" id="diff_compare_files">
                                 <div class="row">
-                                    <div class="col-md-6 border-right border-secondary">
-                                        <h6 class="text-info font-weight-bold mb-2"><i class="fas fa-file-alt me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
+                                    <div class="col-md-6 border-end border-secondary">
+                                        <h6 class="text-info fw-semibold mb-2"><i class="fas fa-file-alt me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with left_only=summary_diff.files.left_only %}
                                                 {% if left_only %}
@@ -280,7 +280,7 @@ $(function () {
                                         </div>
                                     </div>
                                     <div class="col-md-6">
-                                        <h6 class="text-warning font-weight-bold mb-2"><i class="fas fa-file-alt me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
+                                        <h6 class="text-warning fw-semibold mb-2"><i class="fas fa-file-alt me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with right_only=summary_diff.files.right_only %}
                                                 {% if right_only %}
@@ -296,8 +296,8 @@ $(function () {
                             {% if summary_diff.keys %}
                             <div class="tab-pane fade" id="diff_compare_keys">
                                 <div class="row">
-                                    <div class="col-md-6 border-right border-secondary">
-                                        <h6 class="text-info font-weight-bold mb-2"><i class="fas fa-key me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
+                                    <div class="col-md-6 border-end border-secondary">
+                                        <h6 class="text-info fw-semibold mb-2"><i class="fas fa-key me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with left_only=summary_diff.keys.left_only %}
                                                 {% if left_only %}
@@ -307,7 +307,7 @@ $(function () {
                                         </div>
                                     </div>
                                     <div class="col-md-6">
-                                        <h6 class="text-warning font-weight-bold mb-2"><i class="fas fa-key me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
+                                        <h6 class="text-warning fw-semibold mb-2"><i class="fas fa-key me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with right_only=summary_diff.keys.right_only %}
                                                 {% if right_only %}
@@ -323,8 +323,8 @@ $(function () {
                             {% if summary_diff.resolved_apis %}
                             <div class="tab-pane fade" id="diff_compare_resolved_apis">
                                 <div class="row">
-                                    <div class="col-md-6 border-right border-secondary">
-                                        <h6 class="text-info font-weight-bold mb-2"><i class="fas fa-code me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
+                                    <div class="col-md-6 border-end border-secondary">
+                                        <h6 class="text-info fw-semibold mb-2"><i class="fas fa-code me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with left_only=summary_diff.resolved_apis.left_only %}
                                                 {% if left_only %}
@@ -334,7 +334,7 @@ $(function () {
                                         </div>
                                     </div>
                                     <div class="col-md-6">
-                                        <h6 class="text-warning font-weight-bold mb-2"><i class="fas fa-code me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
+                                        <h6 class="text-warning fw-semibold mb-2"><i class="fas fa-code me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with right_only=summary_diff.resolved_apis.right_only %}
                                                 {% if right_only %}
@@ -350,8 +350,8 @@ $(function () {
                             {% if summary_diff.executed_commands %}
                             <div class="tab-pane fade" id="diff_compare_executed_commands">
                                 <div class="row">
-                                    <div class="col-md-6 border-right border-secondary">
-                                        <h6 class="text-info font-weight-bold mb-2"><i class="fas fa-terminal me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
+                                    <div class="col-md-6 border-end border-secondary">
+                                        <h6 class="text-info fw-semibold mb-2"><i class="fas fa-terminal me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with left_only=summary_diff.executed_commands.left_only %}
                                                 {% if left_only %}
@@ -361,7 +361,7 @@ $(function () {
                                         </div>
                                     </div>
                                     <div class="col-md-6">
-                                        <h6 class="text-warning font-weight-bold mb-2"><i class="fas fa-terminal me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
+                                        <h6 class="text-warning fw-semibold mb-2"><i class="fas fa-terminal me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with right_only=summary_diff.executed_commands.right_only %}
                                                 {% if right_only %}
@@ -377,8 +377,8 @@ $(function () {
                             {% if summary_diff.mutexes %}
                             <div class="tab-pane fade" id="diff_compare_mutexes">
                                 <div class="row">
-                                    <div class="col-md-6 border-right border-secondary">
-                                        <h6 class="text-info font-weight-bold mb-2"><i class="fas fa-lock me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
+                                    <div class="col-md-6 border-end border-secondary">
+                                        <h6 class="text-info fw-semibold mb-2"><i class="fas fa-lock me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with left_only=summary_diff.mutexes.left_only %}
                                                 {% if left_only %}
@@ -388,7 +388,7 @@ $(function () {
                                         </div>
                                     </div>
                                     <div class="col-md-6">
-                                        <h6 class="text-warning font-weight-bold mb-2"><i class="fas fa-lock me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
+                                        <h6 class="text-warning fw-semibold mb-2"><i class="fas fa-lock me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with right_only=summary_diff.mutexes.right_only %}
                                                 {% if right_only %}
@@ -404,8 +404,8 @@ $(function () {
                             {% if summary_diff.created_services %}
                             <div class="tab-pane fade" id="diff_compare_services">
                                 <div class="row">
-                                    <div class="col-md-6 border-right border-secondary">
-                                        <h6 class="text-info font-weight-bold mb-2"><i class="fas fa-cogs me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
+                                    <div class="col-md-6 border-end border-secondary">
+                                        <h6 class="text-info fw-semibold mb-2"><i class="fas fa-cogs me-1"></i> Only in Analysis 1 (#{{left.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with left_only=summary_diff.created_services.left_only %}
                                                 {% if left_only %}
@@ -415,7 +415,7 @@ $(function () {
                                         </div>
                                     </div>
                                     <div class="col-md-6">
-                                        <h6 class="text-warning font-weight-bold mb-2"><i class="fas fa-cogs me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
+                                        <h6 class="text-warning fw-semibold mb-2"><i class="fas fa-cogs me-1"></i> Only in Analysis 2 (#{{right.info.id}})</h6>
                                         <div class="card card-body bg-dark border-secondary text-white p-2" style="max-height: 500px; overflow-y: auto;">
                                             {% with right_only=summary_diff.created_services.right_only %}
                                                 {% if right_only %}

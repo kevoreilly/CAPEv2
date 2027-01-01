@@ -1652,25 +1652,347 @@ tr:hover .cape-hash-line .cape-copy-btn {
     color: #ffffff;
 }
 
-/* ---------- Temporary BS4 -> BS5 Compatibility Shims ----------
-   Restores broken typography/layout on templates pending Phase 2-5 migration. */
-.font-weight-bold {
-    font-weight: 600 !important;
+/* ---------- Phase 5: Command Palette, Dark-Native Categories, ETW & EventLogs ---------- */
+.cape-cmdk-dialog .modal-content {
+    overflow: hidden;
+    border: 1px solid var(--cape-border-strong);
 }
 
-.text-monospace {
-    font-family: var(--bs-font-monospace) !important;
+.cape-cmdk-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.85rem 1rem;
+    border-bottom: 1px solid var(--cape-border);
 }
 
-.btn-block {
-    display: block;
+.cape-cmdk-input {
     width: 100%;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--cape-text-primary);
+    font-size: 0.96rem;
 }
 
-.border-left {
-    border-left: 1px solid var(--cape-border) !important;
+.cape-cmdk-input::placeholder {
+    color: var(--cape-text-muted);
 }
 
-.border-right {
-    border-right: 1px solid var(--cape-border) !important;
+.cape-cmdk-list {
+    max-height: 340px;
+    overflow-y: auto;
+    padding: 0.45rem;
+}
+
+.cape-cmdk-group {
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--cape-text-muted);
+    padding: 0.4rem 0.65rem 0.2rem;
+}
+
+.cape-cmdk-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.5rem 0.7rem;
+    border: 0;
+    border-radius: var(--cape-radius-sm);
+    background: transparent;
+    color: var(--cape-text-secondary);
+    font-size: 0.855rem;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.cape-cmdk-item:hover,
+.cape-cmdk-item.is-active {
+    background-color: var(--cape-nav-active-bg);
+    color: var(--cape-text-primary);
+}
+
+.cape-cmdk-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.5rem 1rem;
+    border-top: 1px solid var(--cape-border);
+    background-color: var(--cape-bg-subtle);
+    font-size: 0.74rem;
+    color: var(--cape-text-muted);
+}
+
+/* ETW & EventLogs shared module styles (consolidated from inline <style> blocks) */
+.etw-table td {
+    font-size: 0.84rem;
+    vertical-align: middle;
+}
+
+.etw-table thead th {
+    font-size: 0.74rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--cape-text-muted);
+}
+
+.etw-table tr.event-create {
+    color: var(--cape-danger);
+}
+
+.etw-mono {
+    font-family: var(--bs-font-monospace);
+}
+
+.amsi-preview pre {
+    max-height: 220px;
+    overflow: auto;
+    background: var(--cape-bg-canvas);
+    color: var(--cape-text-primary);
+    padding: 0.6rem;
+    border: 1px solid var(--cape-border);
+    border-radius: var(--cape-radius-sm);
+}
+
+.severity-critical {
+    background-color: var(--cape-danger-subtle);
+    color: var(--cape-danger);
+    border: 1px solid rgba(248, 81, 73, 0.4);
+}
+
+.severity-high {
+    background-color: rgba(251, 146, 60, 0.16);
+    color: #fb923c;
+    border: 1px solid rgba(251, 146, 60, 0.4);
+}
+
+.severity-medium {
+    background-color: var(--cape-warning-subtle);
+    color: var(--cape-warning);
+    border: 1px solid rgba(227, 179, 65, 0.4);
+}
+
+.severity-low {
+    background-color: var(--cape-info-subtle);
+    color: var(--cape-info);
+    border: 1px solid var(--cape-accent-border);
+}
+
+.severity-informational {
+    background-color: var(--cape-bg-elevated);
+    color: var(--cape-text-secondary);
+    border: 1px solid var(--cape-border);
+}
+
+[data-bs-theme="light"] .severity-high {
+    color: #c2410c;
+    background-color: rgba(234, 88, 12, 0.12);
+    border-color: rgba(234, 88, 12, 0.35);
+}
+
+.sigma-card .card-header {
+    cursor: pointer;
+}
+
+.sigma-card .card-header:hover {
+    background-color: var(--cape-bg-hover);
+}
+
+.sysmon-table td {
+    max-width: 500px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sysmon-table td:hover {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.eventlogs-pagination .page-link,
+.evtx-channel-list .list-group-item {
+    cursor: pointer;
+}
+
+/* Process tree clean hierarchy */
+.cape-proc-tree {
+    font-family: var(--bs-font-monospace);
+    font-size: 0.84rem;
+}
+
+.cape-proc-tree ul {
+    border-left: 1px solid var(--cape-border-strong);
+    margin-left: 0.55rem;
+    padding-left: 1rem;
+}
+
+/* Dark/Light-native Behavior API table row tints (keeps compare graph bars solid) */
+.table tbody tr.filesystem,
+.table tbody tr.fs {
+    --cape-cat-accent: #f59e0b;
+    --cape-cat-tint: rgba(245, 158, 11, 0.11);
+}
+
+.table tbody tr.registry,
+.table tbody tr.kernel {
+    --cape-cat-accent: #f85149;
+    --cape-cat-tint: rgba(248, 81, 73, 0.11);
+}
+
+.table tbody tr.process,
+.table tbody tr.net {
+    --cape-cat-accent: #58a6ff;
+    --cape-cat-tint: rgba(88, 166, 255, 0.11);
+}
+
+.table tbody tr.threading,
+.table tbody tr.ipc {
+    --cape-cat-accent: #818cf8;
+    --cape-cat-tint: rgba(129, 140, 248, 0.11);
+}
+
+.table tbody tr.services,
+.table tbody tr.security {
+    --cape-cat-accent: #a78bfa;
+    --cape-cat-tint: rgba(167, 139, 250, 0.11);
+}
+
+.table tbody tr.device,
+.table tbody tr.drivers {
+    --cape-cat-accent: #94a3b8;
+    --cape-cat-tint: rgba(148, 163, 184, 0.11);
+}
+
+.table tbody tr.network,
+.table tbody tr.socket,
+.table tbody tr.mm {
+    --cape-cat-accent: #3fb950;
+    --cape-cat-tint: rgba(63, 185, 80, 0.11);
+}
+
+.table tbody tr.synchronization,
+.table tbody tr.io_uring,
+.table tbody tr.windows {
+    --cape-cat-accent: #e879f9;
+    --cape-cat-tint: rgba(232, 121, 249, 0.10);
+}
+
+.table tbody tr.browser,
+.table tbody tr.block {
+    --cape-cat-accent: #2dd4bf;
+    --cape-cat-tint: rgba(45, 212, 191, 0.11);
+}
+
+.table tbody tr.crypto,
+.table tbody tr.system {
+    --cape-cat-accent: #eab308;
+    --cape-cat-tint: rgba(234, 179, 8, 0.11);
+}
+
+.table tbody tr[class*="filesystem"] > td,
+.table tbody tr[class*="registry"] > td,
+.table tbody tr[class*="process"] > td,
+.table tbody tr[class*="threading"] > td,
+.table tbody tr[class*="services"] > td,
+.table tbody tr[class*="device"] > td,
+.table tbody tr[class*="network"] > td,
+.table tbody tr[class*="socket"] > td,
+.table tbody tr[class*="synchronization"] > td,
+.table tbody tr[class*="browser"] > td,
+.table tbody tr[class*="crypto"] > td,
+.table tbody tr[class*="kernel"] > td,
+.table tbody tr[class*="fs"] > td,
+.table tbody tr[class*="mm"] > td,
+.table tbody tr[class*="net"] > td,
+.table tbody tr[class*="ipc"] > td,
+.table tbody tr[class*="security"] > td,
+.table tbody tr[class*="drivers"] > td,
+.table tbody tr[class*="io_uring"] > td,
+.table tbody tr[class*="block"] > td,
+.table tbody tr[class*="system"] > td,
+.table tbody tr[class*="windows"] > td {
+    background-color: var(--cape-cat-tint, transparent) !important;
+    color: var(--cape-text-primary) !important;
+}
+
+.table tbody tr[class*="filesystem"] > td:first-child,
+.table tbody tr[class*="registry"] > td:first-child,
+.table tbody tr[class*="process"] > td:first-child,
+.table tbody tr[class*="threading"] > td:first-child,
+.table tbody tr[class*="services"] > td:first-child,
+.table tbody tr[class*="device"] > td:first-child,
+.table tbody tr[class*="network"] > td:first-child,
+.table tbody tr[class*="socket"] > td:first-child,
+.table tbody tr[class*="synchronization"] > td:first-child,
+.table tbody tr[class*="browser"] > td:first-child,
+.table tbody tr[class*="crypto"] > td:first-child,
+.table tbody tr[class*="kernel"] > td:first-child,
+.table tbody tr[class*="fs"] > td:first-child,
+.table tbody tr[class*="mm"] > td:first-child,
+.table tbody tr[class*="net"] > td:first-child,
+.table tbody tr[class*="ipc"] > td:first-child,
+.table tbody tr[class*="security"] > td:first-child,
+.table tbody tr[class*="drivers"] > td:first-child,
+.table tbody tr[class*="io_uring"] > td:first-child,
+.table tbody tr[class*="block"] > td:first-child,
+.table tbody tr[class*="system"] > td:first-child,
+.table tbody tr[class*="windows"] > td:first-child {
+    box-shadow: inset 3px 0 0 var(--cape-cat-accent, transparent);
+}
+
+/* Modern dark/light-native API category filter pills */
+.badge-filter {
+    background-color: var(--cape-bg-elevated) !important;
+    color: var(--cape-text-secondary) !important;
+    border: 1px solid var(--cape-border) !important;
+    font-size: 0.78rem;
+    font-weight: 500;
+    padding: 0.3rem 0.65rem;
+    border-radius: var(--cape-radius-sm) !important;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.badge-filter:hover {
+    color: var(--cape-text-primary) !important;
+    border-color: var(--cape-border-strong) !important;
+    background-color: var(--cape-bg-hover) !important;
+}
+
+.badge-filter.active {
+    font-weight: 600;
+    color: var(--cape-text-primary) !important;
+    border-color: var(--cape-accent) !important;
+    background-color: var(--cape-accent-subtle) !important;
+}
+
+.btn-cat-registry { border-left: 3px solid #f85149 !important; }
+.btn-cat-filesystem { border-left: 3px solid #f59e0b !important; }
+.btn-cat-network, .btn-cat-socket { border-left: 3px solid #3fb950 !important; }
+.btn-cat-process { border-left: 3px solid #58a6ff !important; }
+.btn-cat-threading { border-left: 3px solid #818cf8 !important; }
+.btn-cat-services { border-left: 3px solid #a78bfa !important; }
+.btn-cat-synchronization { border-left: 3px solid #e879f9 !important; }
+.btn-cat-crypto { border-left: 3px solid #eab308 !important; }
+.btn-cat-browser { border-left: 3px solid #2dd4bf !important; }
+.btn-cat-device { border-left: 3px solid #94a3b8 !important; }
+.btn-cat-all { border-left: 3px solid #3fb950 !important; }
+
+.cape-cat-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.35rem;
+}
+
+/* Keyboard navigation row highlight */
+.keyboard-active {
+    outline: 2px solid var(--cape-accent) !important;
+    outline-offset: -2px;
+    background-color: var(--cape-accent-subtle) !important;
 }

@@ -1,9 +1,9 @@
 {% if id %}
 	<div class="tab-pane" id="search">
-		<form id='search' class="form-inline" role="form" action="{% url "search_strace" id %}" hx-post="{% url "search_strace" id %}" hx-target="#search-results" hx-swap="innerHTML">
+		<form id='search' class="d-flex" role="form" action="{% url "search_strace" id %}" hx-post="{% url "search_strace" id %}" hx-target="#search-results" hx-swap="innerHTML">
 			{% csrf_token %}
-			<div class="form-group">
-				<label class="sr-only" for="form_search">Search term</label>
+			<div class="mb-2">
+				<label class="visually-hidden" for="form_search">Search term</label>
 				<input type="text" class="form-control" id="form_search" name="search" size=50 placeholder="Search term" />
 			</div>
 			<button type="submit" class="btn btn-secondary">Search</button>

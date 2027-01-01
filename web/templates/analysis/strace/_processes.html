@@ -12,13 +12,13 @@
         var out = "";
         out += "<li class=\"page-item" + alert_current_page(1, page) + "><a class=\"page-link\" href=\"#\">1</a></li>";
 
-        if (page - 5 > 5) out += "<li><span>...</span></li>";
+        if (page - 5 > 5) out += "<li class=\"page-item disabled\"><span class=\"page-link\">&hellip;</span></li>";
 
         for (i = Math.max(2, page - 5); i <= Math.min(pages - 1, page + 5); i++) {
             out += "<li class=\"page-item" + alert_current_page(i, page) + "><a class=\"page-link\" href=\"#\">" + i + "</a></li>";
         }
 
-        if (page + 5 < pages - 1) out += "<li><span>...</span></li>";
+        if (page + 5 < pages - 1) out += "<li class=\"page-item disabled\"><span class=\"page-link\">&hellip;</span></li>";
 
         if (pages > 1)
             out += "<li class=\"page-item" + alert_current_page(pages, page) + "><a class=\"page-link\" href=\"#\">" + pages + "</a></li>";
@@ -48,15 +48,9 @@
                 $("#process_" + pid + " div.calltable").html("Error loading data. Please reload the page and if the error persists contact us.");
             });
 
-        // add pagination if removed
-        $("#top_pagination").removeClass("d-none");
-        $("#bottom_pagination").removeClass("d-none");
-
-        // Reset font sizes
-        $(".badge").css("font-size", "100%");
-
-        // add font increase for current chunk
-        $("#badge_default_" + pid).css("font-size", "125%");
+        $("#process_" + pid + " .cape-proc-pagination").removeClass("d-none");
+        $("#process_" + pid + " .badge-filter").removeClass("active");
+        $("#badge_default_" + pid).addClass("active");
     }
     function show_tab(id, callback) {
         // First, see if tab is already active. If it is, just run the callback
@@ -109,11 +103,12 @@
             })
             .then(function (data) {
                 $("#process_" + pid + " div.calltable").html(data);
-                $("#process_" + pid + " div.pagination ul").html(paginationbar(0, 0));
-                $("#process_" + pid + " div.pagination a").click(function (e) {
+                $("#process_" + pid + " ul.pagination").html(paginationbar(0, 0));
+                $("#process_" + pid + " ul.pagination a").click(function (e) {
                     e.preventDefault();
                     var t = $(e.target);
-                    $(`#process_${pid} #top_pagination`)[0].scrollIntoView();
+                    var topNav = document.getElementById("top_pagination_" + pid);
+                    if (topNav) topNav.scrollIntoView();
                     load_chunk(pid, parseInt(t.text()));
                 });
             })
@@ -121,15 +116,9 @@
                 $("#process_" + pid + " div.calltable").html("Error loading data. Please reload the page and if the error persists contact us.");
             });
 
-        // remove pagination
-        $("#top_pagination").addClass("d-none");
-        $("#bottom_pagination").addClass("d-none");
-
-        // Reset font sizes
-        $(".badge").css("font-size", "100%");
-
-        // add font increase for current chunk
-        $("#badge_" + category + "_" + pid).css("font-size", "125%");
+        $("#process_" + pid + " .cape-proc-pagination").addClass("d-none");
+        $("#process_" + pid + " .badge-filter").removeClass("active");
+        $("#badge_" + category + "_" + pid).addClass("active");
     }
 </script>
 
@@ -154,28 +143,28 @@
 
             <div>
                 <div style="text-align: center; position:relative;">
-                    <div>
-                        <div id="currcategory" value="default"></div>
-                        <a id="badge_default_{{process.process_id}}" class="badge bg-primary default fs-1" role="button">default</a>
-                        <a id="badge_kernel_{{process.process_id}}" class="badge kernel" role="button" style="color:black;">kernel</a>
-                        <a id="badge_fs_{{process.process_id}}" class="badge fs" role="button" style="color:black;">fs</a>
-                        <a id="badge_mm_{{process.process_id}}" class="badge mm" role="button" style="color:black;">mm</a>
-                        <a id="badge_net_{{process.process_id}}" class="badge net" role="button" style="color:black;">net</a>
-                        <a id="badge_ipc_{{process.process_id}}" class="badge ipc" role="button" style="color:black;">ipc</a>
-                        <a id="badge_security_{{process.process_id}}" class="badge security" role="button" style="color:black;">security</a>
-                        <a id="badge_drivers_{{process.process_id}}" class="badge drivers" role="button" style="color:black;">drivers</a>
-                        <a id="badge_io_uring_{{process.process_id}}" class="badge io_uring" role="button" style="color:black;">io_uring</a>
-                        <a id="badge_crypto_{{process.process_id}}" class="badge crypto" role="button" style="color:black;">crypto</a>
-                        <a id="badge_block_{{process.process_id}}" class="badge block" role="button" style="color:black;">block</a>
-                        <a id="badge_all_{{process.process_id}}" class="badge text-dark bg-light all" role="button" style="color:black;">all</a>
-                        <div class="form-group" style="display:inline-block; padding-left: 10px">
-                            <div class="input-group">
-                                <label class="sr-only" for="form_search">API Filter</label>
-                                <input type="text" class="form-control rounded-left" id="apifilter_{{process.process_id}}" name="apifilter" size=35 placeholder="API(list) separated by ',' Precede with '!' for exclusion" />
-                                <button class="btn btn-outline-secondary rounded-right" id="search_button_{{process.process_id}}" type="button">
-                                    <i class="fas fa-search"></i>
-                                </button>
-                            </div>
+                    <div class="cape-cat-bar mb-3">
+                        <div id="currcategory_{{process.process_id}}" data-value="default"></div>
+                        <button id="badge_default_{{process.process_id}}" type="button" class="btn btn-sm badge-filter active">default</button>
+                        <button id="badge_kernel_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-registry badge-filter">kernel</button>
+                        <button id="badge_fs_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-filesystem badge-filter">fs</button>
+                        <button id="badge_mm_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-network badge-filter">mm</button>
+                        <button id="badge_net_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-process badge-filter">net</button>
+                        <button id="badge_ipc_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-threading badge-filter">ipc</button>
+                        <button id="badge_security_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-services badge-filter">security</button>
+                        <button id="badge_drivers_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-device badge-filter">drivers</button>
+                        <button id="badge_io_uring_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-synchronization badge-filter">io_uring</button>
+                        <button id="badge_crypto_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-crypto badge-filter">crypto</button>
+                        <button id="badge_block_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-browser badge-filter">block</button>
+                        <button id="badge_all_{{process.process_id}}" type="button" class="btn btn-sm btn-cat-all badge-filter">all</button>
+                    </div>
+                    <div class="col-12 col-md-8 col-lg-6 mx-auto mb-3">
+                        <div class="input-group input-group-sm">
+                            <label class="visually-hidden" for="apifilter_{{process.process_id}}">API Filter</label>
+                            <input type="text" class="form-control font-monospace" id="apifilter_{{process.process_id}}" name="apifilter" placeholder="API list separated by ',' (prefix '!' to exclude)" />
+                            <button class="btn btn-outline-info" id="search_button_{{process.process_id}}" type="button">
+                                <i class="fas fa-search"></i>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -220,14 +209,15 @@
             });
             </script>
 
-            <nav id="top_pagination" aria-label="Page navigation">
-                <ul class="pagination justify-content-center">
+            <nav id="top_pagination_{{process.process_id}}" aria-label="Page navigation" class="cape-proc-pagination mb-2">
+                <ul class="pagination justify-content-center mb-0">
                 </ul>
             </nav>
 
-            <nav aria-label="Page navigation">
-                <div class="calltable"></div>
-                <ul id="bottom_pagination" class="pagination justify-content-center pagination_{{process.process_id}}">
+            <div class="calltable table-responsive"></div>
+
+            <nav aria-label="Page navigation" class="cape-proc-pagination mt-2">
+                <ul id="bottom_pagination_{{process.process_id}}" class="pagination justify-content-center pagination_{{process.process_id}} mb-0">
                 </ul>
             </nav>
 

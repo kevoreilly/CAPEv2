@@ -52,8 +52,8 @@
                         <div class="card bg-dark border-bottom border-secondary m-3">
                             <div class="card-header p-0" id="heading{{family}}">
                                 <h2 class="mb-0">
-                                    <button class="btn btn-block text-start p-3 d-flex align-items-center justify-content-between text-decoration-none shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#{{family}}_config" aria-expanded="true" aria-controls="{{family}}_config">
-                                        <span class="text-white font-weight-bold"><i class="fas fa-bug me-2"></i> {{family}} Config</span>
+                                    <button class="btn w-100 text-start p-3 d-flex align-items-center justify-content-between text-decoration-none shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#{{family}}_config" aria-expanded="true" aria-controls="{{family}}_config">
+                                        <span class="text-white fw-semibold"><i class="fas fa-bug me-2"></i> {{family}} Config</span>
                                         <div class="d-flex align-items-center">
                                             <i class="fas fa-chevron-down m-1i"></i>
                                         </div>
@@ -77,14 +77,14 @@
                                                         {% for dict_item in value %}
                                                             {% for subkey, subvalue in dict_item.items %}
                                                                 <tr>
-                                                                    <td class="font-weight-bold text-info">{{ subkey }}</td>
+                                                                    <td class="fw-semibold text-info">{{ subkey }}</td>
                                                                     <td class="text-break">{% malware_config subvalue %}</td>
                                                                 </tr>
                                                             {% endfor %}
                                                         {% endfor %}
                                                     {% else %}
                                                         <tr>
-                                                            <td class="font-weight-bold text-info">{{ key }}</td>
+                                                            <td class="fw-semibold text-info">{{ key }}</td>
                                                             <td class="text-break">{% malware_config value %}</td>
                                                         </tr>
                                                     {% endif %}
@@ -97,7 +97,7 @@
                                                         <td class="bg-dark">
                                                             {% for hashes in config_block|get_item:"_associated_config_hashes" %}
                                                                 <div class="mb-2">
-                                                                    <a class="btn btn-sm btn-outline-light text-start text-monospace w-100" data-bs-toggle="collapse" href="#hashes-{{forloop.counter}}" role="button" aria-expanded="false">
+                                                                    <a class="btn btn-sm btn-outline-light text-start font-monospace w-100" data-bs-toggle="collapse" href="#hashes-{{forloop.counter}}" role="button" aria-expanded="false">
                                                                         <i class="fas fa-hashtag me-1"></i> {{ hashes.sha256 }}
                                                                     </a>
                                                                     <div class="collapse mt-1" id="hashes-{{forloop.counter}}">
@@ -106,7 +106,7 @@
                                                                                 {% with sorted_hashes=hashes|sort %}
                                                                                     {% for algo, value in sorted_hashes.items %}
                                                                                         <dt class="col-sm-2 text-end">{{ algo }}</dt>
-                                                                                        <dd class="col-sm-10 text-break text-monospace">{{ value }}</dd>
+                                                                                        <dd class="col-sm-10 text-break font-monospace">{{ value }}</dd>
                                                                                     {% endfor %}
                                                                                 {% endwith %}
                                                                             </dl>

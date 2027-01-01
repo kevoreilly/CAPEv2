@@ -24,7 +24,7 @@
                 {% for av, values in file.virustotal.scans.items %}
                 <div class="col-md-4 col-sm-6 mb-2">
                     <div class="d-flex justify-content-between align-items-center p-2 border rounded border-secondary bg-dark">
-                        <span class="text-white font-weight-bold">{{av}}</span>
+                        <span class="text-white fw-semibold">{{av}}</span>
                         {% if not values.result %}
                             <span class="badge bg-success">Clean</span>
                         {% else %}

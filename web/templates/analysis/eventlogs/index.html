@@ -1,18 +1,4 @@
-<style>
-.severity-critical { background-color: #dc3545; color: #fff; }
-.severity-high { background-color: #fd7e14; color: #fff; }
-.severity-medium { background-color: #ffc107; color: #212529; }
-.severity-low { background-color: #0dcaf0; color: #212529; }
-.severity-informational { background-color: #6c757d; color: #fff; }
-.sigma-card .card-header { cursor: pointer; }
-.sigma-card .card-header:hover { opacity: 0.9; }
-.sysmon-table td { max-width: 500px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sysmon-table td:hover { white-space: normal; word-break: break-all; }
-.eventlogs-pagination .page-link { cursor: pointer; }
-.evtx-channel-list .list-group-item { cursor: pointer; }
-</style>
-
-<ul class="nav nav-pills nav-fill bg-dark rounded shadow-sm p-1 mb-3" id="eventlogsTabs" role="tablist">
+<ul class="nav nav-pills nav-fill bg-dark rounded p-1 mb-3" id="eventlogsTabs" role="tablist">
     {% if eventlogs.sigma and eventlogs.sigma.detections %}
     <li class="nav-item">
         <a class="nav-link active" id="sigma-tab" href="#sigma_tab" data-bs-toggle="tab" role="tab" aria-controls="sigma_tab" aria-selected="true">

@@ -38,6 +38,24 @@
 
 <div id="cape-toast-container" class="cape-toast-container" aria-live="polite" aria-atomic="true"></div>
 
+<!-- Command Palette Modal (Ctrl+K / Cmd+K) -->
+<div class="modal fade cape-cmdk-dialog" id="capeCommandPalette" tabindex="-1" aria-label="Command palette" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="cape-cmdk-input-wrap">
+                <i class="fas fa-search text-info" aria-hidden="true"></i>
+                <input type="text" id="cape-cmdk-input" class="cape-cmdk-input" placeholder="Jump to task ID, switch tabs, or search analyses..." autocomplete="off">
+                <kbd>Esc</kbd>
+            </div>
+            <div id="cape-cmdk-list" class="cape-cmdk-list"></div>
+            <div class="cape-cmdk-footer">
+                <span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> navigate · <kbd>Enter</kbd> select</span>
+                <span>Type a task ID to jump directly</span>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Shortcuts Help Modal -->
 <div class="modal fade" id="shortcutsHelpModal" tabindex="-1" aria-labelledby="shortcutsHelpModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -50,7 +68,11 @@
             </div>
             <div class="modal-body p-4">
                 <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
-                    <span class="text-body-secondary">Focus global search</span>
+                    <span class="text-body-secondary">Open Command Palette</span>
+                    <span><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>&#8984;</kbd>+<kbd>K</kbd></span>
+                </div>
+                <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
+                    <span class="text-body-secondary">Focus search bar</span>
                     <kbd>/</kbd>
                 </div>
                 <div class="d-flex justify-content-between align-items-center py-2 border-bottom">

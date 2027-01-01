@@ -3,224 +3,176 @@
 
 {% block extra_head %}
 <script src="{{ STATIC_URL }}js/chart.min.js"></script>
-<style>
-    :root {
-        --card-bg: #1e1e1e;
-        --border-color: #333;
-        --accent-blue: #00bcd4;
-        --accent-red: #f44336;
-        --accent-green: #4caf50;
-        --accent-orange: #ff9800;
-    }
-    .stats-card {
-        background: var(--card-bg);
-        border: 1px solid var(--border-color);
-        border-radius: 12px;
-        transition: transform 0.2s, box-shadow 0.2s;
-    }
-    .stats-card:hover {
-        transform: translateY(-5px);
-        box-shadow: 0 10px 20px rgba(0,0,0,0.3);
-    }
-    .metric-value {
-        font-size: 2.5rem;
-        font-weight: 700;
-        margin-bottom: 0;
-    }
-    .metric-label {
-        font-size: 0.85rem;
-        text-transform: uppercase;
-        letter-spacing: 1px;
-        color: #888;
-    }
-    .chart-container {
-        position: relative;
-        height: 300px;
-        width: 100%;
-    }
-    .nav-tabs-custom .nav-link {
-        color: #888;
-        border: none;
-        border-bottom: 2px solid transparent;
-    }
-    .nav-tabs-custom .nav-link.active {
-        background: transparent;
-        color: var(--accent-blue);
-        border-bottom: 2px solid var(--accent-blue);
-    }
-</style>
 {% endblock %}
 
 {% block content %}
 {% if statistics %}
 
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h2 class="text-white mb-0"><i class="fas fa-chart-bar me-3 text-info"></i>Operations Dashboard</h2>
-    <div class="btn-group">
-        <a href="/statistics/1/" class="btn btn-outline-secondary btn-sm {% if days == 1 %}active{% endif %}">24h</a>
-        <a href="/statistics/7/" class="btn btn-outline-secondary btn-sm {% if days == 7 %}active{% endif %}">7d</a>
-        <a href="/statistics/30/" class="btn btn-outline-secondary btn-sm {% if days == 30 %}active{% endif %}">30d</a>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <h4 class="mb-0 fw-semibold"><i class="fas fa-chart-bar me-2 text-info"></i>Operations Dashboard</h4>
+    <div class="btn-group btn-group-sm" role="group" aria-label="Timeframe">
+        <a href="/statistics/1/" class="btn btn-outline-secondary{% if days == 1 %} active{% endif %}">24h</a>
+        <a href="/statistics/7/" class="btn btn-outline-secondary{% if days == 7 %} active{% endif %}">7d</a>
+        <a href="/statistics/30/" class="btn btn-outline-secondary{% if days == 30 %} active{% endif %}">30d</a>
     </div>
 </div>
 
 <!-- Hero Metrics -->
-<div class="row mb-4">
-    <div class="col-md-3">
-        <div class="stats-card p-4 text-center">
-            <div class="metric-label">Total Tasks</div>
-            <div class="metric-value text-white">{{statistics.total}}</div>
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-md-3">
+        <div class="cape-kpi-card">
+            <div class="cape-kpi-label">Total Tasks</div>
+            <div class="cape-kpi-value">{{ statistics.total }}</div>
         </div>
     </div>
-    <div class="col-md-3">
-        <div class="stats-card p-4 text-center">
-            <div class="metric-label">Daily Average</div>
-            <div class="metric-value text-info">{{statistics.average}}</div>
+    <div class="col-sm-6 col-md-3">
+        <div class="cape-kpi-card">
+            <div class="cape-kpi-label">Daily Average</div>
+            <div class="cape-kpi-value text-info">{{ statistics.average }}</div>
         </div>
     </div>
-    <div class="col-md-3">
-        <div class="stats-card p-4 text-center">
-            <div class="metric-label">Timeframe</div>
-            <div class="metric-value text-warning">{{days}} <small style="font-size: 1rem">Days</small></div>
+    <div class="col-sm-6 col-md-3">
+        <div class="cape-kpi-card">
+            <div class="cape-kpi-label">Timeframe</div>
+            <div class="cape-kpi-value text-warning">{{ days }} <span class="fs-6 fw-medium text-body-secondary">days</span></div>
         </div>
     </div>
-    <div class="col-md-3">
-        <div class="stats-card p-4 text-center">
-            <div class="metric-label">System Health</div>
-            <div class="metric-value text-success">100<small style="font-size: 1rem">%</small></div>
+    <div class="col-sm-6 col-md-3">
+        <div class="cape-kpi-card">
+            <div class="cape-kpi-label">Success Rate</div>
+            <div class="cape-kpi-value text-success" id="stats-success-rate">-</div>
         </div>
     </div>
 </div>
 
-<div class="row mb-4">
+<div class="row g-3 mb-4">
     <!-- Tasks Trend Chart -->
     <div class="col-lg-8">
-        <div class="stats-card p-4 h-100">
-            <h5 class="text-white mb-4"><i class="fas fa-chart-line me-2 text-primary"></i>Task Volume Trend</h5>
-            <div class="chart-container">
-                <canvas id="tasksChart"></canvas>
+        <div class="card h-100">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-chart-line me-2 text-primary"></i>Task Volume Trend</h5>
+            </div>
+            <div class="card-body">
+                <div class="cape-chart-box">
+                    <canvas id="tasksChart"></canvas>
+                </div>
             </div>
         </div>
     </div>
     <!-- Top Detections -->
     <div class="col-lg-4">
-        <div class="stats-card p-4 h-100">
-            <h5 class="text-white mb-4"><i class="fas fa-bug me-2 text-danger"></i>Top Detections</h5>
-            {% if statistics.detections %}
-            <div class="list-group list-group-flush bg-transparent">
-                {% for block in statistics.detections.items|slice:":5" %}
-                <a href="/analysis/search/detections:{{block.family}}" class="list-group-item bg-transparent text-light border-secondary d-flex justify-content-between align-items-center px-0">
-                    <span>{{block.family}}</span>
-                    <span class="badge bg-danger rounded-pill">{{block.total}}</span>
-                </a>
-                {% endfor %}
-            </div>
-            <div class="text-center mt-3">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-bug me-2 text-danger"></i>Top Detections</h5>
+                {% if statistics.detections %}
                 <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#allDetectionsModal">View All</button>
+                {% endif %}
             </div>
-            {% else %}
-            <p class="text-muted text-center mt-5">No detection data available</p>
-            {% endif %}
+            <div class="card-body">
+                {% if statistics.detections %}
+                <div class="list-group list-group-flush">
+                    {% for block in statistics.detections.items|slice:":6" %}
+                    <a href="/analysis/search/detections:{{block.family}}" class="list-group-item list-group-item-action bg-transparent d-flex justify-content-between align-items-center px-0">
+                        <span class="fw-medium">{{ block.family }}</span>
+                        <span class="badge cape-pill-danger font-monospace">{{ block.total }}</span>
+                    </a>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="text-body-secondary text-center my-5">No detection data available.</p>
+                {% endif %}
+            </div>
         </div>
     </div>
 </div>
 
-<div class="row mb-4">
+<div class="row g-3 mb-4">
     <!-- Top ASNs -->
-    <div class="col-lg-4 mb-4 mb-lg-0">
-        <div class="stats-card p-4 h-100">
-            <h5 class="text-white mb-4"><i class="fas fa-network-wired me-2 text-warning"></i>Top ASNs</h5>
-            {% if statistics.asns %}
-            <div class="chart-container" style="height: 250px;">
-                <canvas id="asnChart"></canvas>
+    <div class="col-lg-4">
+        <div class="card h-100">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-network-wired me-2 text-warning"></i>Top ASNs</h5>
             </div>
-            {% else %}
-            <p class="text-muted text-center mt-5">No ASN data available</p>
-            {% endif %}
+            <div class="card-body">
+                {% if statistics.asns %}
+                <div class="cape-chart-box" style="height: 250px;">
+                    <canvas id="asnChart"></canvas>
+                </div>
+                {% else %}
+                <p class="text-body-secondary text-center my-5">No ASN data available.</p>
+                {% endif %}
+            </div>
         </div>
     </div>
     <!-- Module Performance (Tabs) -->
     <div class="col-lg-8">
-        <div class="stats-card p-4 h-100">
-            <div class="d-flex justify-content-between align-items-center mb-4">
-                <h5 class="text-white mb-0"><i class="fas fa-cogs me-2 text-success"></i>Module Performance</h5>
-                <ul class="nav nav-tabs nav-tabs-custom border-0" id="performanceTabs" role="tablist">
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link active" id="processing-tab" data-bs-toggle="tab" data-bs-target="#processing" type="button">Processing</button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="signatures-tab" data-bs-toggle="tab" data-bs-target="#signatures" type="button">Signatures</button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="reporting-tab" data-bs-toggle="tab" data-bs-target="#reporting" type="button">Reporting</button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="custom-tab" data-bs-toggle="tab" data-bs-target="#custom" type="button">Custom</button>
-                    </li>
+        <div class="card h-100">
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2 pb-0">
+                <h5 class="mb-2"><i class="fas fa-cogs me-2 text-success"></i>Module Performance</h5>
+                <ul class="nav nav-tabs border-0" id="performanceTabs" role="tablist">
+                    <li class="nav-item" role="presentation"><button class="nav-link active" id="processing-tab" data-bs-toggle="tab" data-bs-target="#processing" type="button">Processing</button></li>
+                    <li class="nav-item" role="presentation"><button class="nav-link" id="signatures-tab" data-bs-toggle="tab" data-bs-target="#signatures" type="button">Signatures</button></li>
+                    <li class="nav-item" role="presentation"><button class="nav-link" id="reporting-tab" data-bs-toggle="tab" data-bs-target="#reporting" type="button">Reporting</button></li>
+                    <li class="nav-item" role="presentation"><button class="nav-link" id="custom-tab" data-bs-toggle="tab" data-bs-target="#custom" type="button">Custom</button></li>
                 </ul>
             </div>
-            <div class="tab-content" id="performanceTabsContent">
-                <div class="tab-pane fade show active" id="processing" role="tabpanel">
-                    <div class="table-responsive">
-                        <table class="table table-dark table-hover mb-0">
-                            <thead>
-                                <tr><th>Module</th><th class="text-end">Total (s)</th><th class="text-end">Runs</th><th class="text-end">Avg (s)</th></tr>
-                            </thead>
-                            <tbody>
-                                {% for name, time in statistics.processing.items %}
-                                    {% if forloop.counter <= 8 %}
-                                    <tr><td>{{name}}</td><td class="text-end">{{time.total}}</td><td class="text-end">{{time.runs}}</td><td class="text-end">{{time.average}}</td></tr>
-                                    {% endif %}
-                                {% endfor %}
-                            </tbody>
-                        </table>
+            <div class="card-body p-0">
+                <div class="tab-content mt-0" id="performanceTabsContent">
+                    <div class="tab-pane fade show active" id="processing" role="tabpanel">
+                        <div class="table-responsive">
+                            <table class="table table-hover mb-0">
+                                <thead><tr><th>Module</th><th class="text-end">Total (s)</th><th class="text-end">Runs</th><th class="text-end">Avg (s)</th></tr></thead>
+                                <tbody>
+                                    {% for name, time in statistics.processing.items %}
+                                        {% if forloop.counter <= 8 %}
+                                        <tr><td class="font-monospace small">{{name}}</td><td class="text-end font-monospace">{{time.total}}</td><td class="text-end font-monospace">{{time.runs}}</td><td class="text-end font-monospace">{{time.average}}</td></tr>
+                                        {% endif %}
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
-                </div>
-                <div class="tab-pane fade" id="signatures" role="tabpanel">
-                    <div class="table-responsive">
-                        <table class="table table-dark table-hover mb-0">
-                            <thead>
-                                <tr><th>Module</th><th class="text-end">Total (s)</th><th class="text-end">Runs</th><th class="text-end">Avg (s)</th></tr>
-                            </thead>
-                            <tbody>
-                                {% for name, time in statistics.signatures.items %}
-                                    {% if forloop.counter <= 8 %}
-                                    <tr><td>{{name}}</td><td class="text-end">{{time.total}}</td><td class="text-end">{{time.runs}}</td><td class="text-end">{{time.average}}</td></tr>
-                                    {% endif %}
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                    <div class="tab-pane fade" id="signatures" role="tabpanel">
+                        <div class="table-responsive">
+                            <table class="table table-hover mb-0">
+                                <thead><tr><th>Module</th><th class="text-end">Total (s)</th><th class="text-end">Runs</th><th class="text-end">Avg (s)</th></tr></thead>
+                                <tbody>
+                                    {% for name, time in statistics.signatures.items %}
+                                        {% if forloop.counter <= 8 %}
+                                        <tr><td class="font-monospace small">{{name}}</td><td class="text-end font-monospace">{{time.total}}</td><td class="text-end font-monospace">{{time.runs}}</td><td class="text-end font-monospace">{{time.average}}</td></tr>
+                                        {% endif %}
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
-                </div>
-                <div class="tab-pane fade" id="reporting" role="tabpanel">
-                    <div class="table-responsive">
-                        <table class="table table-dark table-hover mb-0">
-                            <thead>
-                                <tr><th>Module</th><th class="text-end">Total (s)</th><th class="text-end">Runs</th><th class="text-end">Avg (s)</th></tr>
-                            </thead>
-                            <tbody>
-                                {% for name, time in statistics.reporting.items %}
-                                    {% if forloop.counter <= 8 %}
-                                    <tr><td>{{name}}</td><td class="text-end">{{time.total}}</td><td class="text-end">{{time.runs}}</td><td class="text-end">{{time.average}}</td></tr>
-                                    {% endif %}
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                    <div class="tab-pane fade" id="reporting" role="tabpanel">
+                        <div class="table-responsive">
+                            <table class="table table-hover mb-0">
+                                <thead><tr><th>Module</th><th class="text-end">Total (s)</th><th class="text-end">Runs</th><th class="text-end">Avg (s)</th></tr></thead>
+                                <tbody>
+                                    {% for name, time in statistics.reporting.items %}
+                                        {% if forloop.counter <= 8 %}
+                                        <tr><td class="font-monospace small">{{name}}</td><td class="text-end font-monospace">{{time.total}}</td><td class="text-end font-monospace">{{time.runs}}</td><td class="text-end font-monospace">{{time.average}}</td></tr>
+                                        {% endif %}
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
-                </div>
-                <div class="tab-pane fade" id="custom" role="tabpanel">
-                    <div class="table-responsive">
-                        <table class="table table-dark table-hover mb-0">
-                            <thead>
-                                <tr><th>Name</th><th class="text-end">Total (m)</th><th class="text-end">Runs</th><th class="text-end">Ext</th><th class="text-end">Avg (m)</th></tr>
-                            </thead>
-                            <tbody>
-                                {% for name, time in statistics.custom_statistics.items %}
-                                    {% if forloop.counter <= 8 %}
-                                    <tr><td>{{name}}</td><td class="text-end">{{time.total}}</td><td class="text-end">{{time.runs}}</td><td class="text-end">{{time.successful}}</td><td class="text-end">{{time.average}}</td></tr>
-                                    {% endif %}
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                    <div class="tab-pane fade" id="custom" role="tabpanel">
+                        <div class="table-responsive">
+                            <table class="table table-hover mb-0">
+                                <thead><tr><th>Name</th><th class="text-end">Total (m)</th><th class="text-end">Runs</th><th class="text-end">Ext</th><th class="text-end">Avg (m)</th></tr></thead>
+                                <tbody>
+                                    {% for name, time in statistics.custom_statistics.items %}
+                                        {% if forloop.counter <= 8 %}
+                                        <tr><td class="font-monospace small">{{name}}</td><td class="text-end font-monospace">{{time.total}}</td><td class="text-end font-monospace">{{time.runs}}</td><td class="text-end font-monospace">{{time.successful}}</td><td class="text-end font-monospace">{{time.average}}</td></tr>
+                                        {% endif %}
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -228,36 +180,34 @@
     </div>
 </div>
 
-<div class="row">
+<div class="row g-3">
     <!-- Tasks Table (Detailed) -->
-    <div class="col-lg-5 mb-4">
-        <div class="stats-card p-4 h-100">
-            <h5 class="text-white mb-4"><i class="fas fa-list me-2 text-info"></i>Task History</h5>
+    <div class="col-lg-5">
+        <div class="card h-100">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-list me-2 text-info"></i>Task History</h5>
+            </div>
             <div class="table-responsive">
-                <table class="table table-dark table-sm table-hover mb-0" style="font-size: 0.9rem;">
+                <table class="table table-sm table-hover mb-0">
                     <thead>
                     <tr>
-                        <th class="border-0">Day</th>
-                        <th class="text-end border-0">Add</th>
-                        <th class="text-end border-0">Rep</th>
-                        <th class="text-end border-0">Fail</th>
-                        <th class="text-end border-0">SR</th>
+                        <th>Day</th>
+                        <th class="text-end">Added</th>
+                        <th class="text-end">Reported</th>
+                        <th class="text-end">Failed</th>
+                        <th class="text-end">SR</th>
                     </tr>
                     </thead>
                     <tbody>
                     {% for day, block in statistics.tasks.items|slice:":7" %}
                         <tr>
-                            <td class="text-white-50">{{day}}</td>
-                            <td class="text-end">{{block.added}}</td>
-                            <td class="text-end"><span class="text-success">{{block.reported}}</span></td>
-                            <td class="text-end"><span class="text-danger">{{block.failed}}</span></td>
-                            <td class="text-end fw-bold">
+                            <td class="text-body-secondary font-monospace">{{day}}</td>
+                            <td class="text-end font-monospace">{{block.added}}</td>
+                            <td class="text-end font-monospace text-success">{{block.reported}}</td>
+                            <td class="text-end font-monospace text-danger">{{block.failed}}</td>
+                            <td class="text-end font-monospace fw-semibold">
                                 {% with total=block.reported|add:block.failed %}
-                                {% if total > 0 %}
-                                    {% widthratio block.reported total 100 %}%
-                                {% else %}
-                                    0%
-                                {% endif %}
+                                {% if total > 0 %}{% widthratio block.reported total 100 %}%{% else %}0%{% endif %}
                                 {% endwith %}
                             </td>
                         </tr>
@@ -269,50 +219,54 @@
     </div>
 
     <!-- Cluster Details -->
-    <div class="col-lg-7 mb-4">
+    <div class="col-lg-7">
         {% if statistics.distributed_tasks %}
-        <div class="stats-card p-4 h-100">
-            <h5 class="text-white mb-4"><i class="fas fa-server me-2 text-primary"></i>Cluster Distribution</h5>
-            <div class="row g-2">
-                {% for day, block in statistics.distributed_tasks.items|slice:":4" %}
-                <div class="col-md-6 mb-2">
-                    <div class="p-2 border border-secondary rounded" style="background: rgba(255,255,255,0.02)">
-                        <div class="small text-info border-bottom border-secondary pb-1 mb-2 fw-bold">{{day}}</div>
-                        {% for name, tasks in block.items %}
-                        <div class="d-flex justify-content-between align-items-center mb-1 small">
-                            <span class="text-white-50">{{name}}</span>
-                            <span class="badge bg-primary rounded-pill" style="font-size: 0.7rem;">{{tasks}}</span>
+        <div class="card h-100">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-server me-2 text-primary"></i>Cluster Distribution</h5>
+            </div>
+            <div class="card-body">
+                <div class="row g-2">
+                    {% for day, block in statistics.distributed_tasks.items|slice:":4" %}
+                    <div class="col-md-6">
+                        <div class="p-2 border rounded">
+                            <div class="small text-info border-bottom pb-1 mb-2 fw-semibold font-monospace">{{day}}</div>
+                            {% for name, tasks in block.items %}
+                            <div class="d-flex justify-content-between align-items-center mb-1 small">
+                                <span class="text-body-secondary">{{name}}</span>
+                                <span class="badge cape-pill-info font-monospace">{{tasks}}</span>
+                            </div>
+                            {% endfor %}
                         </div>
-                        {% endfor %}
                     </div>
+                    {% endfor %}
                 </div>
-                {% endfor %}
             </div>
         </div>
         {% else %}
-        <div class="stats-card p-4 h-100 d-flex flex-column justify-content-center align-items-center">
-            <i class="fas fa-network-wired fa-3x text-secondary mb-3"></i>
-            <p class="text-muted">No Cluster Distribution Data</p>
+        <div class="card h-100 d-flex flex-column justify-content-center align-items-center py-5 text-body-secondary">
+            <i class="fas fa-network-wired fa-2x mb-2 opacity-50"></i>
+            <p class="mb-0 small">No cluster distribution data available.</p>
         </div>
         {% endif %}
     </div>
 </div>
 
 <!-- Detections Modal -->
-<div class="modal fade" id="allDetectionsModal" tabindex="-1">
+<div class="modal fade" id="allDetectionsModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered">
-        <div class="modal-content bg-dark text-white border-secondary">
-            <div class="modal-header border-secondary">
+        <div class="modal-content">
+            <div class="modal-header">
                 <h5 class="modal-title">All Detections</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
-                <div class="row">
+                <div class="row g-2">
                 {% for block in statistics.detections.items %}
-                    <div class="col-md-4 mb-3">
-                        <a href="/analysis/search/detections:{{block.family}}" class="btn btn-outline-secondary w-100 text-start d-flex justify-content-between align-items-center">
-                            {{block.family}}
-                            <span class="badge bg-danger">{{block.total}}</span>
+                    <div class="col-md-4">
+                        <a href="/analysis/search/detections:{{block.family}}" class="btn btn-sm btn-outline-secondary w-100 text-start d-flex justify-content-between align-items-center">
+                            <span class="text-truncate">{{block.family}}</span>
+                            <span class="badge cape-pill-danger font-monospace">{{block.total}}</span>
                         </a>
                     </div>
                 {% endfor %}
@@ -322,81 +276,105 @@
     </div>
 </div>
 {% endif %}
-
-{% block extra_scripts %}
-<script>
-    // Tasks Chart
-    const tasksCtx = document.getElementById('tasksChart').getContext('2d');
-    new Chart(tasksCtx, {
-        type: 'line',
-        data: {
-            labels: [{% for day, block in statistics.tasks.items %}"{{day}}",{% endfor %}].reverse(),
-            datasets: [
-                {
-                    label: 'Added',
-                    data: [{% for day, block in statistics.tasks.items %}{{block.added}},{% endfor %}].reverse(),
-                    borderColor: '#00bcd4',
-                    backgroundColor: 'rgba(0, 188, 212, 0.1)',
-                    fill: true,
-                    tension: 0.4
-                },
-                {
-                    label: 'Reported',
-                    data: [{% for day, block in statistics.tasks.items %}{{block.reported}},{% endfor %}].reverse(),
-                    borderColor: '#4caf50',
-                    backgroundColor: 'rgba(76, 175, 80, 0.1)',
-                    fill: true,
-                    tension: 0.4
-                },
-                {
-                    label: 'Failed',
-                    data: [{% for day, block in statistics.tasks.items %}{{block.failed}},{% endfor %}].reverse(),
-                    borderColor: '#f44336',
-                    backgroundColor: 'rgba(244, 67, 54, 0.1)',
-                    fill: true,
-                    tension: 0.4
-                }
-            ]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: { labels: { color: '#fff' } }
-            },
-            scales: {
-                y: { grid: { color: '#333' }, ticks: { color: '#888' } },
-                x: { grid: { display: false }, ticks: { color: '#888' } }
-            }
-        }
-    });
-
-    // ASN Chart
-    {% if statistics.asns %}
-    const asnCtx = document.getElementById('asnChart').getContext('2d');
-    new Chart(asnCtx, {
-        type: 'doughnut',
-        data: {
-            labels: [{% for block in statistics.asns|slice:":5" %}"{{block.asn}}",{% endfor %}],
-            datasets: [{
-                data: [{% for block in statistics.asns|slice:":5" %}{{block.total}},{% endfor %}],
-                backgroundColor: ['#ff9800', '#00bcd4', '#4caf50', '#f44336', '#9c27b0'],
-                borderWidth: 0
-            }]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    position: 'bottom',
-                    labels: { color: '#fff', boxWidth: 12 }
-                }
-            }
-        }
-    });
-    {% endif %}
-</script>
 {% endblock %}
 
+{% block extra_scripts %}
+{% if statistics %}
+<script>
+(function () {
+    function chartColors() {
+        var cs = getComputedStyle(document.documentElement);
+        return {
+            text: cs.getPropertyValue('--cape-text-secondary').trim() || '#b1bac4',
+            muted: cs.getPropertyValue('--cape-text-muted').trim() || '#8b949e',
+            grid: cs.getPropertyValue('--cape-border').trim() || 'rgba(240,246,252,0.1)',
+        };
+    }
+
+    var reportedArr = [{% for day, block in statistics.tasks.items %}{{block.reported|default:0}},{% endfor %}].reverse();
+    var failedArr = [{% for day, block in statistics.tasks.items %}{{block.failed|default:0}},{% endfor %}].reverse();
+    var addedArr = [{% for day, block in statistics.tasks.items %}{{block.added|default:0}},{% endfor %}].reverse();
+    var dayLabels = [{% for day, block in statistics.tasks.items %}"{{day}}",{% endfor %}].reverse();
+
+    // Compute real timeframe success rate
+    var sumRep = reportedArr.reduce(function (a, b) { return a + b; }, 0);
+    var sumFail = failedArr.reduce(function (a, b) { return a + b; }, 0);
+    var srEl = document.getElementById('stats-success-rate');
+    if (srEl) {
+        if (sumRep + sumFail > 0) {
+            var pct = ((sumRep / (sumRep + sumFail)) * 100).toFixed(1);
+            srEl.innerHTML = pct + '<span class="fs-6 fw-medium text-body-secondary">%</span>';
+        } else {
+            srEl.textContent = 'N/A';
+        }
+    }
+
+    var colors = chartColors();
+    var charts = [];
+
+    var tasksCanvas = document.getElementById('tasksChart');
+    if (tasksCanvas) {
+        charts.push(new Chart(tasksCanvas.getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: dayLabels,
+                datasets: [
+                    { label: 'Added', data: addedArr, borderColor: '#58a6ff', backgroundColor: 'rgba(88, 166, 255, 0.12)', fill: true, tension: 0.35 },
+                    { label: 'Reported', data: reportedArr, borderColor: '#3fb950', backgroundColor: 'rgba(63, 185, 80, 0.12)', fill: true, tension: 0.35 },
+                    { label: 'Failed', data: failedArr, borderColor: '#f85149', backgroundColor: 'rgba(248, 81, 73, 0.12)', fill: true, tension: 0.35 }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: colors.text } } },
+                scales: {
+                    y: { grid: { color: colors.grid }, ticks: { color: colors.muted } },
+                    x: { grid: { display: false }, ticks: { color: colors.muted } }
+                }
+            }
+        }));
+    }
+
+    {% if statistics.asns %}
+    var asnCanvas = document.getElementById('asnChart');
+    if (asnCanvas) {
+        charts.push(new Chart(asnCanvas.getContext('2d'), {
+            type: 'doughnut',
+            data: {
+                labels: [{% for block in statistics.asns|slice:":5" %}"{{block.asn}}",{% endfor %}],
+                datasets: [{
+                    data: [{% for block in statistics.asns|slice:":5" %}{{block.total}},{% endfor %}],
+                    backgroundColor: ['#f59e0b', '#38bdf8', '#3fb950', '#f85149', '#a78bfa'],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom', labels: { color: colors.text, boxWidth: 12 } } }
+            }
+        }));
+    }
+    {% endif %}
+
+    document.addEventListener('cape:themechange', function () {
+        var next = chartColors();
+        charts.forEach(function (ch) {
+            if (ch.options.plugins && ch.options.plugins.legend) {
+                ch.options.plugins.legend.labels.color = next.text;
+            }
+            if (ch.options.scales) {
+                if (ch.options.scales.x) ch.options.scales.x.ticks.color = next.muted;
+                if (ch.options.scales.y) {
+                    ch.options.scales.y.ticks.color = next.muted;
+                    ch.options.scales.y.grid.color = next.grid;
+                }
+            }
+            ch.update();
+        });
+    });
+})();
+</script>
+{% endif %}
 {% endblock %}

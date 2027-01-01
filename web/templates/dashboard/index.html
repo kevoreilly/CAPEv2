@@ -1,89 +1,98 @@
 {% extends "base.html" %}
 {% block content %}
+<div class="layout-centered">
 
-{% if report.top_detections %}
-<div class="card bg-dark text-white mb-4 shadow-sm border-secondary">
-    <div class="card-header border-secondary bg-transparent">
-        <h5 class="mb-0"><i class="fas fa-bug me-2 text-danger"></i> Top Detections</h5>
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-lg-3">
+        <div class="cape-kpi-card">
+            <div class="cape-kpi-label"><i class="fas fa-tasks me-1 text-primary"></i>Total Tasks</div>
+            <div class="cape-kpi-value text-primary">{{ report.total_tasks }}</div>
+        </div>
     </div>
-    <div class="card-body">
-        <div class="d-flex flex-wrap justify-content-center align-items-center">
-            {% for block in report.top_detections %}
-            <a href="/analysis/search/detections:{{block.family}}"
-                class="btn btn-outline-secondary m-2 d-flex align-items-center text-light" style="border-color: #444;">
-                <span class="badge bg-danger me-2 p-2">{{block.total}}</span>
-                <span class="font-weight-bold" style="font-size: 1rem;"> {{block.family}}</span>
-            </a>
-            {% endfor %}
+    <div class="col-sm-6 col-lg-3">
+        <div class="cape-kpi-card">
+            <div class="cape-kpi-label"><i class="fas fa-vial me-1 text-success"></i>Unique Samples</div>
+            <div class="cape-kpi-value text-success">{{ report.total_samples }}</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <div class="cape-kpi-card">
+            <div class="cape-kpi-label"><i class="fas fa-stopwatch me-1 text-info"></i>Throughput / Hour</div>
+            <div class="cape-kpi-value text-info">{{ report.estimate_hour|default:"0" }}</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+        <div class="cape-kpi-card">
+            <div class="cape-kpi-label"><i class="fas fa-calendar-day me-1 text-warning"></i>Throughput / Day</div>
+            <div class="cape-kpi-value text-warning">{{ report.estimate_day|default:"0" }}</div>
         </div>
     </div>
 </div>
-{% endif %}
 
-<div class="row mt-4 mb-4">
-    <div class="col-12">
-        <div class="alert alert-primary shadow-sm d-flex align-items-center justify-content-center" style="border: none; color: white;">
-            <i class="fas fa-stopwatch me-3" style="font-size: 1.5rem;"></i>
-            <div class="text-center" style="font-size: 1.1rem;">
-                Estimating ~<b>{{report.estimate_hour}}</b> analysis per hour, <b>{{report.estimate_day}}</b> per day.
+<div class="row g-3">
+    {% if report.top_detections %}
+    <div class="col-lg-7">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-bug me-2 text-danger"></i>Top Detections</h5>
+                <span class="badge bg-dark">{{ report.top_detections|length }} families</span>
+            </div>
+            <div class="card-body">
+                <div class="d-flex flex-wrap gap-2">
+                    {% for block in report.top_detections %}
+                    <a href="/analysis/search/detections:{{block.family}}"
+                       class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2">
+                        <span class="fw-semibold">{{ block.family }}</span>
+                        <span class="badge cape-pill-danger font-monospace">{{ block.total }}</span>
+                    </a>
+                    {% endfor %}
+                </div>
             </div>
         </div>
     </div>
-</div>
+    {% endif %}
 
-<div class="row mb-4">
-    <div class="col-md-6 mx-auto">
-        <div class="row">
-            <div class="col-md-6 mb-3">
-                <div class="card text-white bg-dark h-100 shadow-sm border-secondary">
-                    <div class="card-body text-center d-flex flex-column justify-content-center align-items-center p-4">
-                        <h2 class="font-weight-bold text-primary mb-0">{{report.total_tasks}}</h2>
-                        <small class="text-white-50 text-uppercase letter-spacing-1">Tasks</small>
-                        <i class="fas fa-tasks fa-lg text-white-50 mt-2"></i>
+    <div class="{% if report.top_detections %}col-lg-5{% else %}col-lg-8 mx-auto{% endif %}">
+        <div class="card h-100">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-chart-bar me-2 text-info"></i>Analysis States</h5>
+            </div>
+            <div class="card-body">
+                {% if report.states_count %}
+                <div class="d-flex flex-column gap-3" id="dashboard-states">
+                {% for state, count in report.states_count.items %}
+                    <div class="dashboard-state-row" data-count="{{ count }}">
+                        <div class="d-flex justify-content-between align-items-center mb-1 small">
+                            <span class="fw-medium">{{ state|title }}</span>
+                            <span class="font-monospace fw-semibold text-body-secondary">{{ count }}</span>
+                        </div>
+                        <div class="cape-state-track">
+                            <div class="cape-state-fill{% if 'fail' in state %} bg-danger{% elif state == 'reported' %} bg-success{% elif state == 'running' or state == 'pending' %} bg-warning{% endif %}" style="width: 0%;"></div>
+                        </div>
                     </div>
+                {% endfor %}
                 </div>
-            </div>
-            <div class="col-md-6 mb-3">
-                <div class="card text-white bg-dark h-100 shadow-sm border-secondary">
-                    <div class="card-body text-center d-flex flex-column justify-content-center align-items-center p-4">
-                        <h2 class="font-weight-bold text-success mb-0">{{report.total_samples}}</h2>
-                        <small class="text-white-50 text-uppercase letter-spacing-1">Samples</small>
-                        <i class="fas fa-vial fa-lg text-white-50 mt-2"></i>
-                    </div>
-                </div>
+                <script>
+                (function () {
+                    var rows = document.querySelectorAll('#dashboard-states .dashboard-state-row');
+                    var total = 0;
+                    rows.forEach(function (r) { total += parseInt(r.getAttribute('data-count'), 10) || 0; });
+                    if (!total) return;
+                    rows.forEach(function (r) {
+                        var c = parseInt(r.getAttribute('data-count'), 10) || 0;
+                        var pct = Math.max(c > 0 ? 2 : 0, Math.round((c / total) * 100));
+                        var fill = r.querySelector('.cape-state-fill');
+                        if (fill) fill.style.width = pct + '%';
+                    });
+                })();
+                </script>
+                {% else %}
+                <p class="text-body-secondary text-center mb-0">No analysis state data available.</p>
+                {% endif %}
             </div>
         </div>
     </div>
 </div>
 
-<div class="row">
-    <div class="col-md-6 mx-auto">
-        <div class="card bg-dark text-white shadow-sm border-secondary mb-5">
-            <div class="card-header border-secondary bg-transparent text-center">
-                <h5 class="mb-0"><i class="fas fa-chart-bar me-2 text-info"></i> Analysis States</h5>
-            </div>
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-dark table-hover table-striped mb-0">
-                        <thead class="thead-dark">
-                        <tr>
-                            <th class="text-uppercase border-top-0 text-end pe-4" width="50%">Count</th>
-                            <th class="text-uppercase border-top-0 ps-4" width="50%">State</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        {% for state, count in report.states_count.items %}
-                            <tr>
-                                <td class="text-end pe-4 border-secondary font-weight-bold text-primary">{{count}}</td>
-                                <td class="ps-4 border-secondary">{{state|title}}</td>
-                            </tr>
-                        {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
 </div>
-
 {% endblock %}

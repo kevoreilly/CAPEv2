@@ -1322,6 +1322,31 @@ kbd {
     border: 1px solid var(--cape-accent-border);
 }
 
+/* Status column badges preserve Bootstrap bg-* classes while matching dark/light pills */
+.cape-col-status .badge.bg-danger {
+    background-color: var(--cape-danger-subtle) !important;
+    color: var(--cape-danger) !important;
+    border: 1px solid rgba(248, 81, 73, 0.35);
+}
+
+.cape-col-status .badge.bg-warning {
+    background-color: var(--cape-warning-subtle) !important;
+    color: var(--cape-warning) !important;
+    border: 1px solid rgba(227, 179, 65, 0.38);
+}
+
+.cape-col-status .badge.bg-success {
+    background-color: var(--cape-success-subtle) !important;
+    color: var(--cape-success) !important;
+    border: 1px solid rgba(63, 185, 80, 0.35);
+}
+
+.cape-col-status .badge.bg-info {
+    background-color: var(--cape-info-subtle) !important;
+    color: var(--cape-info) !important;
+    border: 1px solid var(--cape-accent-border);
+}
+
 /* Key-value file info table */
 .cape-kv-table > tbody > tr > th {
     width: 175px;
@@ -1369,6 +1394,143 @@ kbd {
     width: 100%;
     height: 148px;
     object-fit: cover;
+}
+
+/* ---------- Phase 3: Task Lists, KPI Cards, Search Chips & Statistics ---------- */
+.cape-kpi-card {
+    background-color: var(--cape-bg-surface);
+    border: 1px solid var(--cape-border);
+    border-radius: var(--cape-radius-md);
+    padding: 1.15rem 1.25rem;
+    box-shadow: var(--cape-shadow-sm);
+    height: 100%;
+    transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.cape-kpi-card:hover {
+    border-color: var(--cape-border-strong);
+    transform: translateY(-2px);
+    box-shadow: var(--cape-shadow-md);
+}
+
+.cape-kpi-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--cape-text-muted);
+    margin-bottom: 0.35rem;
+}
+
+.cape-kpi-value {
+    font-size: 1.9rem;
+    font-weight: 700;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    color: var(--cape-text-primary);
+}
+
+.cape-chart-box {
+    position: relative;
+    height: 290px;
+    width: 100%;
+}
+
+/* Task table cell ergonomics */
+.cape-task-table .cape-col-id {
+    width: 72px;
+    white-space: nowrap;
+}
+
+.cape-task-table .cape-col-time {
+    width: 138px;
+    white-space: nowrap;
+}
+
+.cape-task-table .cape-col-pkg {
+    width: 82px;
+    white-space: nowrap;
+}
+
+.cape-task-table .cape-col-name {
+    max-width: 280px;
+}
+
+.cape-task-table .cape-col-hash {
+    max-width: 250px;
+}
+
+.cape-task-table .cape-col-status {
+    white-space: nowrap;
+}
+
+.cape-hash-line {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    min-width: 0;
+}
+
+.cape-hash-line .cape-hash-val {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.cape-hash-line .cape-copy-btn {
+    opacity: 0;
+    flex-shrink: 0;
+}
+
+.cape-hash-line:hover .cape-copy-btn,
+.cape-hash-line:focus-within .cape-copy-btn,
+tr:hover .cape-hash-line .cape-copy-btn {
+    opacity: 1;
+}
+
+/* Search syntax quick-insert chips */
+.cape-prefix-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.35rem;
+}
+
+.cape-prefix-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.52rem;
+    border-radius: 999px;
+    border: 1px solid var(--cape-border);
+    background-color: var(--cape-bg-elevated);
+    color: var(--cape-text-secondary);
+    font-family: var(--bs-font-monospace);
+    font-size: 0.74rem;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.cape-prefix-chip:hover {
+    border-color: var(--cape-accent-border);
+    background-color: var(--cape-accent-subtle);
+    color: var(--cape-accent);
+}
+
+/* Dashboard state proportion bar */
+.cape-state-track {
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--cape-bg-elevated);
+    overflow: hidden;
+}
+
+.cape-state-fill {
+    height: 100%;
+    border-radius: 999px;
+    background-color: var(--cape-accent);
+    transition: width 0.25s ease;
 }
 
 /* ---------- Temporary BS4 -> BS5 Compatibility Shims ----------

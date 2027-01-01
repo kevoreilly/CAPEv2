@@ -1533,6 +1533,125 @@ tr:hover .cape-hash-line .cape-copy-btn {
     transition: width 0.25s ease;
 }
 
+/* ---------- Phase 4: Submission Workbench, Dropzone & Status Stepper ---------- */
+.cape-dropzone {
+    border: 2px dashed var(--cape-border-strong);
+    border-radius: var(--cape-radius-md);
+    background-color: var(--cape-bg-subtle);
+    padding: 1.75rem 1.25rem;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.cape-dropzone:hover,
+.cape-dropzone.is-dragover {
+    border-color: var(--cape-accent);
+    background-color: var(--cape-accent-subtle);
+}
+
+.cape-dropzone-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--cape-accent-subtle);
+    color: var(--cape-accent);
+    font-size: 1.2rem;
+    margin-bottom: 0.65rem;
+}
+
+.cape-opt-insert {
+    cursor: pointer;
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    background-color: var(--cape-bg-elevated);
+    border: 1px solid var(--cape-border);
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.cape-opt-insert:hover {
+    border-color: var(--cape-accent-border);
+    background-color: var(--cape-accent-subtle);
+}
+
+.cape-submit-sticky {
+    position: sticky;
+    top: calc(var(--cape-navbar-height) + 1rem);
+}
+
+@media (max-width: 991.98px) {
+    .cape-submit-sticky {
+        position: static;
+    }
+}
+
+/* Status pipeline pulse & stepper */
+.status-pulse {
+    width: 34px;
+    height: 34px;
+    background-color: var(--cape-accent);
+    border-radius: 50%;
+    position: relative;
+    animation: cape-pulse 2s infinite ease-in-out;
+}
+
+.status-pulse-lg {
+    width: 56px;
+    height: 56px;
+}
+
+@keyframes cape-pulse {
+    0% { transform: scale(0.86); box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.55); }
+    70% { transform: scale(1); box-shadow: 0 0 0 12px rgba(88, 166, 255, 0); }
+    100% { transform: scale(0.86); box-shadow: 0 0 0 0 rgba(88, 166, 255, 0); }
+}
+
+.animate-pulse {
+    animation: cape-pulse 2s infinite ease-in-out;
+}
+
+.x-small {
+    font-size: 0.68rem;
+}
+
+.cape-stepper {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    position: relative;
+    text-align: center;
+}
+
+.cape-stepper::before {
+    content: "";
+    position: absolute;
+    top: 13px;
+    left: 12.5%;
+    right: 12.5%;
+    height: 2px;
+    background-color: var(--cape-border-strong);
+    z-index: 0;
+}
+
+.cape-stepper-step {
+    position: relative;
+    z-index: 1;
+}
+
+.cape-stepper-dot {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    margin: 0 auto 0.35rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.68rem;
+    color: #ffffff;
+}
+
 /* ---------- Temporary BS4 -> BS5 Compatibility Shims ----------
    Restores broken typography/layout on templates pending Phase 2-5 migration. */
 .font-weight-bold {

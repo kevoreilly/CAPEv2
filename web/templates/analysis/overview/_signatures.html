@@ -2,177 +2,168 @@
 
 {% if analysis.signatures %}
 <section id="signatures" class="mb-4">
-    <div class="card bg-dark border-secondary">
-        <div class="card-header border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <h5 class="mb-0 text-white"><i class="fas fa-file-signature me-2 text-warning"></i> Signatures</h5>
+    <div class="card">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <h5 class="mb-0"><i class="fas fa-file-signature me-2 text-warning"></i>Signatures</h5>
             <div class="btn-group btn-group-sm" role="group" aria-label="Filter signatures by severity">
-                <button type="button" class="btn btn-outline-light active" data-severity-filter="all">
-                    All <span class="badge bg-secondary ms-1" data-severity-count="all">{{ analysis.signatures|length }}</span>
+                <button type="button" class="btn btn-outline-secondary active" data-severity-filter="all">
+                    All <span class="badge bg-dark ms-1" data-severity-count="all">{{ analysis.signatures|length }}</span>
                 </button>
                 <button type="button" class="btn btn-outline-danger" data-severity-filter="3">
-                    <i class="fas fa-biohazard me-1"></i>High <span class="badge bg-secondary ms-1" data-severity-count="3">0</span>
+                    <i class="fas fa-biohazard me-1"></i>High <span class="badge bg-dark ms-1" data-severity-count="3">0</span>
                 </button>
                 <button type="button" class="btn btn-outline-warning" data-severity-filter="2">
-                    <i class="fas fa-exclamation-triangle me-1"></i>Medium <span class="badge bg-secondary ms-1" data-severity-count="2">0</span>
+                    <i class="fas fa-exclamation-triangle me-1"></i>Medium <span class="badge bg-dark ms-1" data-severity-count="2">0</span>
                 </button>
                 <button type="button" class="btn btn-outline-success" data-severity-filter="1">
-                    <i class="fas fa-info-circle me-1"></i>Low <span class="badge bg-secondary ms-1" data-severity-count="1">0</span>
+                    <i class="fas fa-info-circle me-1"></i>Low <span class="badge bg-dark ms-1" data-severity-count="1">0</span>
                 </button>
             </div>
         </div>
         <div class="card-body">
-            {% if analysis.signatures %}
-                                <div class="list-group" id="signatures-list">
-                                {% for signature in analysis.signatures %}
-                                    <div class="signature-item" data-severity="{% if signature.severity >= 3 %}3{% elif signature.severity == 2 %}2{% else %}1{% endif %}">
-                    <a href="#signature_collapse_{{signature.name}}" class="list-group-item list-group-item-action py-1 text-dark
-                        {% if signature.severity >= 3 %}list-group-item-danger{% elif signature.severity == 2 %}list-group-item-warning{% elif signature.severity == 1 %}list-group-item-success{% else %}list-group-item-info{% endif %}"
-                        data-bs-toggle="collapse" aria-expanded="false" aria-controls="signature_collapse_{{signature.name}}">
-                                        <div class="d-flex w-100">
-                                            <div class="mb-1 text-dark w-100">
-                                                {% if signature.severity <= 1 %}
-                                                    <i class="fas fa-info-circle me-2 text-dark"></i>
-                                                {% elif signature.severity == 2 %}
-                                                    <i class="fas fa-exclamation-triangle me-2 text-dark"></i>
-                                                {% elif signature.severity >= 3 %}
-                                                    <i class="fas fa-biohazard me-2 text-dark"></i>
+            <div class="cape-sig-list" id="signatures-list">
+                {% for signature in analysis.signatures %}
+                <div class="signature-item" data-severity="{% if signature.severity >= 3 %}3{% elif signature.severity == 2 %}2{% else %}1{% endif %}">
+                    <a href="#signature_collapse_{{signature.name}}" class="cape-sig-trigger" data-bs-toggle="collapse" aria-expanded="false" aria-controls="signature_collapse_{{signature.name}}">
+                        <i class="fas fa-chevron-right cape-sig-chevron" aria-hidden="true"></i>
+                        {% if signature.severity >= 3 %}
+                            <span class="badge cape-pill-danger flex-shrink-0"><i class="fas fa-biohazard me-1"></i>High</span>
+                        {% elif signature.severity == 2 %}
+                            <span class="badge cape-pill-warning flex-shrink-0"><i class="fas fa-exclamation-triangle me-1"></i>Med</span>
+                        {% else %}
+                            <span class="badge cape-pill-success flex-shrink-0"><i class="fas fa-info-circle me-1"></i>Low</span>
+                        {% endif %}
+                        <span class="flex-grow-1">{{ signature.description }}</span>
+                        <span class="text-body-secondary font-monospace small d-none d-md-inline">{{ signature.name }}</span>
+                    </a>
+                    <div class="collapse" id="signature_collapse_{{signature.name}}">
+                        <div class="cape-sig-body">
+                            {% if signature.data %}
+                                <div class="d-flex flex-column gap-1 small mb-2">
+                                {% for sign in signature.data %}
+                                    {% for key, value in sign.items %}
+                                        <div><span class="text-info fw-semibold">{{ key }}:</span> <span class="font-monospace text-break">{{ value }}</span></div>
+                                    {% endfor %}
+                                {% endfor %}
+                                </div>
+                            {% elif signature.new_data %}
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-striped mb-0" style="table-layout: fixed;">
+                                        <tbody>
+                                            {% for match in signature.new_data %}
+                                                {% if match.process.process_name %}
+                                                    <tr class="table-active fw-semibold"><td colspan="9"><i class="fas fa-microchip me-1 text-info"></i>Process: {{ match.process.process_name }} ({{ match.process.process_id }})</td></tr>
                                                 {% endif %}
-                                                {{signature.description}}
-                                            </div>
-                                        </div>
-                                    </a>
-                                    <div class="collapse" id="signature_collapse_{{signature.name}}">
-                                        <div class="card card-body bg-dark text-white mt-1">
-                                            {% if signature.data %}
-                                                <div class="mb-3">
-                                                {% for sign in signature.data %}
-                                                    {% for key, value in sign.items %}
-                                                        <div class="mb-1"><strong class="text-light">{{key}}:</strong> {{value}}</div>
-                                                    {% endfor %}
-                                                {% endfor %}
-                                                </div>
-                                            {% else %}
-                                                <div class="table-responsive">
-                                                    <table class="table table-dark table-sm table-striped mb-0" style="table-layout: fixed;">
-                                                        <tbody>
-                                                            {% for match in signature.new_data %}
-                                                                {% if match.process.process_name %}
-                                                                    <tr class="bg-info text-dark fw-bold"><td colspan="9">Process: {{match.process.process_name}} ({{match.process.process_id}})</td></tr>
+                                                {% for sign in match.signs %}
+                                                    <tr>
+                                                        {% if sign.type == 'api' %}
+                                                            {% include "analysis/behavior/_api_call.html" with call=sign.value %}
+                                                            <td class="text-end">
+                                                                <a href="#" class="call-link btn btn-sm btn-outline-secondary" data-pid="{{ match.process.process_id }}" data-cid="{{ sign.value.id }}" title="Jump to API call">
+                                                                    <i class="fas fa-arrow-circle-right"></i>
+                                                                </a>
+                                                            </td>
+                                                        {% else %}
+                                                            <td colspan="2" class="text-body-secondary text-uppercase small fw-semibold">{{ sign.type }}</td>
+                                                            <td colspan="7" class="font-monospace small">
+                                                                {% if sign.value|is_dict %}
+                                                                    {% for key, value in sign.value.items %}
+                                                                        <span class="text-info fw-semibold">{{ key }}:</span>
+                                                                        <span>{{ value }}</span><br />
+                                                                    {% endfor %}
+                                                                {% else %}
+                                                                    {{ sign.value }}
                                                                 {% endif %}
-                                                                {% for sign in match.signs %}
-                                                                    <tr>
-                                                                        {% if sign.type == 'api' %}
-                                                                            {% include "analysis/behavior/_api_call.html" with call=sign.value %}
-                                                                            <td class="text-end">
-                                                                                <a href='#' class='call-link btn btn-sm btn-outline-light' data-pid='{{match.process.process_id}}' data-cid='{{sign.value.id}}'>
-                                                                                    <i class="fas fa-arrow-circle-right"></i>
-                                                                                </a>
-                                                                            </td>
-                                                                        {% else %}
-                                                                            <td colspan="2" class="text-white-50 text-uppercase small fw-bold">{{sign.type}}</td>
-                                                                            <td colspan="7">
-                                                                                {% if sign.value|is_dict %}
-                                                                                    {% for key, value in  sign.value.items %}
-                                                                                        <span class='text-info fw-bold'>{{key}}:</span>
-                                                                                        <span>{{value}}</span><br />
-                                                                                    {% endfor %}
-                                                                                {% else %}
-                                                                                    {{sign.value}}
-                                                                                {% endif %}
-                                                                            </td>
-                                                                        {% endif %}
-                                                                    </tr>
-                                                                {% endfor %}
-                                                            {% endfor %}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                            {% endif %}
-                                            {% if signature.calls %}
-                                                <div id="signature-calls_{{signature.name}}" class="mt-3"></div>
-                                                {% with data_id="signature-calls-data_"|add:signature.name %}
-                                                    {{ signature.calls | json_script:data_id }}
-                                                    <script type="text/javascript">
-                                                        (function() {
-                                                            var collapseEl = document.getElementById("signature_collapse_{{signature.name}}");
-                                                            if (!collapseEl) return;
-                                                            collapseEl.addEventListener("show.bs.collapse", function() {
-                                                                fetch("{% url "signature-calls" task_id=analysis.info.id %}", {
-                                                                    method: "POST",
-                                                                    headers: {
-                                                                        "Content-Type": "application/json",
-                                                                        "X-Requested-With": "XMLHttpRequest"
-                                                                    },
-                                                                    body: document.getElementById("{{data_id}}").textContent
-                                                                })
-                                                                    .then(function(response) {
-                                                                        if (!response.ok) {
-                                                                            throw new Error("HTTP " + response.status);
-                                                                        }
-                                                                        return response.text();
-                                                                    })
-                                                                    .then(function(responseText) {
-                                                                        var target = document.getElementById("signature-calls_{{signature.name}}");
-                                                                        if (target) {
-                                                                            target.innerHTML = responseText;
-                                                                        }
-                                                                    })
-                                                                    .catch(function() {});
-                                                            }, { once: true });
-                                                        })();
-                                                    </script>
-                                                {% endwith %}
-                                            {% endif %}
-                                        </div>
-                                    </div>
-                                    </div>
+                                                            </td>
+                                                        {% endif %}
+                                                    </tr>
+                                                {% endfor %}
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            {% else %}
+                                <span class="text-body-secondary small">No additional indicator data recorded for this signature.</span>
+                            {% endif %}
+                            {% if signature.calls %}
+                                <div id="signature-calls_{{signature.name}}" class="mt-2"></div>
+                                {% with data_id="signature-calls-data_"|add:signature.name %}
+                                    {{ signature.calls | json_script:data_id }}
+                                    <script type="text/javascript">
+                                        (function() {
+                                            var collapseEl = document.getElementById("signature_collapse_{{signature.name}}");
+                                            if (!collapseEl) return;
+                                            collapseEl.addEventListener("show.bs.collapse", function() {
+                                                fetch("{% url "signature-calls" task_id=analysis.info.id %}", {
+                                                    method: "POST",
+                                                    headers: {
+                                                        "Content-Type": "application/json",
+                                                        "X-Requested-With": "XMLHttpRequest"
+                                                    },
+                                                    body: document.getElementById("{{data_id}}").textContent
+                                                })
+                                                    .then(function(response) {
+                                                        if (!response.ok) {
+                                                            throw new Error("HTTP " + response.status);
+                                                        }
+                                                        return response.text();
+                                                    })
+                                                    .then(function(responseText) {
+                                                        var target = document.getElementById("signature-calls_{{signature.name}}");
+                                                        if (target) {
+                                                            target.innerHTML = responseText;
+                                                        }
+                                                    })
+                                                    .catch(function() {});
+                                            }, { once: true });
+                                        })();
+                                    </script>
+                                {% endwith %}
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
                 {% endfor %}
-                </div>
-                <div id="signatures-filter-empty" class="p-3 text-center text-white-50 d-none">
-                    <p class="mb-0">No signatures match the selected severity.</p>
-                </div>
-                <script type="text/javascript">
-                    (function() {
-                        var section = document.getElementById("signatures");
-                        if (!section) return;
-                        var items = section.querySelectorAll(".signature-item");
-                        var counts = {"1": 0, "2": 0, "3": 0, "all": items.length};
-                        items.forEach(function(item) {
-                            var sev = item.getAttribute("data-severity");
-                            if (counts.hasOwnProperty(sev)) {
-                                counts[sev] += 1;
+            </div>
+            <div id="signatures-filter-empty" class="p-3 text-center text-body-secondary d-none">
+                <p class="mb-0">No signatures match the selected severity.</p>
+            </div>
+            <script type="text/javascript">
+                (function() {
+                    var section = document.getElementById("signatures");
+                    if (!section) return;
+                    var items = section.querySelectorAll(".signature-item");
+                    var counts = {"1": 0, "2": 0, "3": 0, "all": items.length};
+                    items.forEach(function(item) {
+                        var sev = item.getAttribute("data-severity");
+                        if (Object.prototype.hasOwnProperty.call(counts, sev)) {
+                            counts[sev] += 1;
+                        }
+                    });
+                    ["all", "3", "2", "1"].forEach(function(key) {
+                        var badge = section.querySelector('[data-severity-count="' + key + '"]');
+                        if (badge) badge.textContent = counts[key];
+                    });
+                    var buttons = section.querySelectorAll("[data-severity-filter]");
+                    var emptyNotice = document.getElementById("signatures-filter-empty");
+                    buttons.forEach(function(btn) {
+                        btn.addEventListener("click", function() {
+                            var filter = btn.getAttribute("data-severity-filter");
+                            buttons.forEach(function(b) { b.classList.remove("active"); });
+                            btn.classList.add("active");
+                            var visible = 0;
+                            items.forEach(function(item) {
+                                var matches = (filter === "all" || item.getAttribute("data-severity") === filter);
+                                item.classList.toggle("d-none", !matches);
+                                if (matches) visible += 1;
+                            });
+                            if (emptyNotice) {
+                                emptyNotice.classList.toggle("d-none", visible > 0);
                             }
                         });
-                        ["all", "3", "2", "1"].forEach(function(key) {
-                            var badge = section.querySelector('[data-severity-count="' + key + '"]');
-                            if (badge) badge.textContent = counts[key];
-                        });
-                        var buttons = section.querySelectorAll("[data-severity-filter]");
-                        var emptyNotice = document.getElementById("signatures-filter-empty");
-                        buttons.forEach(function(btn) {
-                            btn.addEventListener("click", function() {
-                                var filter = btn.getAttribute("data-severity-filter");
-                                buttons.forEach(function(b) { b.classList.remove("active"); });
-                                btn.classList.add("active");
-                                var visible = 0;
-                                items.forEach(function(item) {
-                                    var matches = (filter === "all" || item.getAttribute("data-severity") === filter);
-                                    item.classList.toggle("d-none", !matches);
-                                    if (matches) visible += 1;
-                                });
-                                if (emptyNotice) {
-                                    emptyNotice.classList.toggle("d-none", visible > 0);
-                                }
-                            });
-                        });
-                    })();
-                </script>
-            {% else %}
-                <div class="p-3 text-center text-white-50">
-                    <i class="fas fa-check-circle fa-2x mb-2"></i>
-                    <p class="mb-0">No suspicious signatures detected.</p>
-                </div>
-            {% endif %}
+                    });
+                })();
+            </script>
         </div>
     </div>
 </section>

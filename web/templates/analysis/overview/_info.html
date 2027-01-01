@@ -1,174 +1,185 @@
 <section id="information" class="mb-4">
 
-    <!-- Detections Badge Container -->
-    {% if analysis.detections %}
-        <div class="text-center mb-3">
-            <h5 class="d-inline-block me-2 text-white-50 font-weight-bold">Detection(s):</h5>
-            {% for block in analysis.detections %}
-                <a href="/analysis/search/detections:{{block.family}}" class="badge bg-danger p-2 mb-1" data-bs-toggle="tooltip" data-placement="top" data-bs-html="true" title="{% for subblock in block.details %}{% for k,v in subblock.items %}{{k}}{% if v %} -> {{v}}<br>{% endif %}{% endfor %}{% endfor %}">
-                    {{block.family}}
-                </a>
-            {% endfor %}
-        </div>
-    {% endif %}
-
-    <!-- Malstatus Badge Container -->
-    {% if config.malscore and analysis.malstatus %}
-        <div class="text-center mb-3">
-            <h5 class="d-inline-block me-2 font-weight-bold">Status:</h5>
-            {% if analysis.malstatus == "Malicious" %}
-                <span class="badge bg-danger p-2">{{analysis.malstatus}}</span>
-            {% elif analysis.malstatus == "Suspicious" %}
-                <span class="badge bg-warning p-2">{{analysis.malstatus}}</span>
-            {% elif analysis.malstatus == "Clean" %}
-                <span class="badge bg-success p-2">{{analysis.malstatus}}</span>
-            {% else %}
-                <span class="badge bg-dark p-2">{{analysis.malstatus}}</span>
-            {% endif %}
-        </div>
-    {% endif %}
-
-    <!-- Threat Intelligence (directly under Detection / Status) -->
+    <!-- Threat Intelligence (directly at top of Overview) -->
     {% include "analysis/overview/_threat_intel.html" %}
 
-    <!-- Analysis Details Card -->
-    <div class="card bg-dark border-secondary mb-3">
-        <div class="card-header border-secondary d-flex justify-content-between align-items-center">
-            <h5 class="mb-0 text-white"><i class="fas fa-info-circle me-2 text-info"></i> Analysis Details</h5>
-            {% if settings.REPROCESS_TASKS %}
-                <div>
-                    <a class="btn btn-sm btn-secondary" href="{% url "reprocess_tasks" id %}" role="button" data-bs-toggle="tooltip" title="Reprocess Task">
-                      <i class="fas fa-redo"></i>
-                    </a>
-                </div>
-            {% endif %}
-        </div>
-        <div class="table-responsive">
-            <table class="table table-dark table-striped mb-0">
-                <thead>
-                    <tr>
-                        <th>Category</th>
-                        <th>Package</th>
-                        <th>Started</th>
-                        <th>Completed</th>
-                        <th>Duration</th>
-                        {% if settings.WEB_AUTHENTICATION and config.display_submitter and analysis.info.submitter_username %}<th>Submitter</th>{% endif %}
-                        {% if analysis.info.tags_tasks %}<th>Task Tags</th>{% endif %}
-                        {% if analysis.info.options %}<th>Options</th>{% endif %}
-                        {% if user.is_staff and analysis.distributed %}<th>Distributed</th>{% endif %}
-                        {% if analysis.debug.log or analysis.process_log %}<th>Logs</th>{% endif %}
-                        {% if analysis.debug.pre_script_log %}<th>Pre Script</th>{% endif %}
-                        {% if analysis.debug.during_script_log %}<th>During Script</th>{% endif %}
-                        {% if analysis.js_log.processes %}<th>JS Log</th>{% endif %}
-                        {% if config.malscore and analysis.malscore %}<th>MalScore</th>{% endif %}
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td><span class="badge bg-info">{{analysis.info.category|upper}}</span></td>
-                        <td>{{analysis.info.package}}</td>
-                        <td class="text-nowrap">{{analysis.info.started}}</td>
-                        <td class="text-nowrap">{{analysis.info.ended}}</td>
-                        <td>{{analysis.info.duration}}s</td>
-                        {% if settings.WEB_AUTHENTICATION and config.display_submitter and analysis.info.submitter_username %}
-                            <td><span class="badge bg-secondary"><i class="fas fa-user me-1"></i>{{analysis.info.submitter_username}}</span></td>
-                        {% endif %}
-                        {% if analysis.info.tags_tasks %}
-                            <td>{% for t in analysis.info.tags_tasks|split_csv %}<span class="badge bg-danger me-1">{{t}}</span>{% endfor %}</td>
-                        {% endif %}
+    <!-- Analysis & Machine Details Row -->
+    <div class="row g-3 mb-3">
+        <div class="{% if analysis.info.machine and analysis.info.machine.name %}col-xl-7{% else %}col-12{% endif %}">
+            <div class="card h-100">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h5 class="mb-0"><i class="fas fa-info-circle me-2 text-info"></i>Analysis Details</h5>
+                    <div class="d-flex flex-wrap align-items-center gap-1">
                         {% if analysis.info.options %}
-                            <td><button class="btn btn-sm btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#options_collapse">View</button></td>
+                            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#options_collapse">Options</button>
                         {% endif %}
-                        {% if user.is_staff and analysis.distributed %}
-                            <td>{{analysis.distributed.name}} <small class="text-white-50">({{analysis.distributed.task_id}})</small></td>
+                        {% if analysis.debug.log %}
+                            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#info-log">Analysis Log</button>
                         {% endif %}
-                        {% if analysis.debug.log or analysis.process_log %}
-                        <td>
-                            <div class="btn-group btn-group-sm">
-                                {% if analysis.debug.log %}
-                                <button class="btn btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#info-log">Analysis</button>
-                                {% endif %}
-                                {% if analysis.process_log %}
-                                <button class="btn btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#process-log">Process</button>
-                                {% endif %}
-                            </div>
-                        </td>
+                        {% if analysis.process_log %}
+                            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#process-log">Process Log</button>
                         {% endif %}
                         {% if analysis.debug.pre_script_log %}
-                            <td><button class="btn btn-sm btn-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#info-pre-script-log">View</button></td>
+                            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#info-pre-script-log">Pre Script</button>
                         {% endif %}
                         {% if analysis.debug.during_script_log %}
-                            <td><button class="btn btn-sm btn-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#info-during-script-log">View</button></td>
+                            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#info-during-script-log">During Script</button>
                         {% endif %}
                         {% if analysis.js_log.processes %}
-                            <td><button class="btn btn-sm btn-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#info-js-log">View</button></td>
+                            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#info-js-log">JS Log</button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="cape-meta-grid">
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Category</div>
+                            <div class="cape-meta-value"><span class="badge cape-pill-info">{{ analysis.info.category|upper }}</span></div>
+                        </div>
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Package</div>
+                            <div class="cape-meta-value font-monospace">{{ analysis.info.package|default:"-" }}</div>
+                        </div>
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Duration</div>
+                            <div class="cape-meta-value font-monospace">{{ analysis.info.duration }}s</div>
+                        </div>
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Started</div>
+                            <div class="cape-meta-value font-monospace small">{{ analysis.info.started }}</div>
+                        </div>
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Completed</div>
+                            <div class="cape-meta-value font-monospace small">{{ analysis.info.ended }}</div>
+                        </div>
+                        {% if settings.WEB_AUTHENTICATION and config.display_submitter and analysis.info.submitter_username %}
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Submitter</div>
+                            <div class="cape-meta-value"><span class="badge bg-secondary"><i class="fas fa-user me-1"></i>{{ analysis.info.submitter_username }}</span></div>
+                        </div>
+                        {% endif %}
+                        {% if analysis.info.tags_tasks %}
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Task Tags</div>
+                            <div class="cape-meta-value d-flex flex-wrap gap-1">
+                                {% for t in analysis.info.tags_tasks|split_csv %}<span class="badge cape-pill-danger">{{ t }}</span>{% endfor %}
+                            </div>
+                        </div>
+                        {% endif %}
+                        {% if user.is_staff and analysis.distributed %}
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Distributed Node</div>
+                            <div class="cape-meta-value font-monospace small">{{ analysis.distributed.name }} <span class="text-body-secondary">(#{{ analysis.distributed.task_id }})</span></div>
+                        </div>
                         {% endif %}
                         {% if config.malscore and analysis.malscore %}
-                        <td>
-                            {% if analysis.malscore > 6.0 %}
-                               <span class="badge bg-danger">{{analysis.malscore|floatformat:1}}</span>
-                            {% elif analysis.malscore > 2.0 %}
-                                <span class="badge bg-warning">{{analysis.malscore|floatformat:1}}</span>
-                            {% else %}
-                                <span class="badge bg-success">{{analysis.malscore|floatformat:1}}</span>
-                            {% endif %}
-                        </td>
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">MalScore</div>
+                            <div class="cape-meta-value">
+                                {% if analysis.malscore > 6.0 %}
+                                    <span class="badge cape-pill-danger">{{ analysis.malscore|floatformat:1 }}</span>
+                                {% elif analysis.malscore > 2.0 %}
+                                    <span class="badge cape-pill-warning">{{ analysis.malscore|floatformat:1 }}</span>
+                                {% else %}
+                                    <span class="badge cape-pill-success">{{ analysis.malscore|floatformat:1 }}</span>
+                                {% endif %}
+                            </div>
+                        </div>
                         {% endif %}
-                    </tr>
+                    </div>
+
                     {% if reports_exist %}
-                        <tr>
-                            {% if config.jsondump and reports_exist.json or config.reporthtml and reports_exist.html or config.reporthtmlsummary and reports_exist.htmlsummary or config.reportpdf and reports_exist.pdf or config.maec41 and reports_exist.maec or config.maec5 and reports_exist.maec5 or config.mmdef and reports_exist.metadata or config.misp and reports_exist.misp or config.litereport and reports_exist.litereport or config.navigator and reports_exist.navigator or config.cents and reports_exist.cents %}
-                            <th class="align-middle">Reports</th>
-                            <td colspan="10">
-                                {% if config.jsondump and reports_exist.json %}
-                                <a href="{% url "filereport" analysis.info.id "json" %}" class="btn btn-sm btn-outline-light m-1"><i class="fas fa-code me-1"></i> JSON</a>
-                                {% endif %}
-                                {% if config.reporthtml and reports_exist.html %}
-                                <a href="{% url "filereport" analysis.info.id "html" %}" class="btn btn-sm btn-outline-light m-1"><i class="fab fa-html5 me-1"></i> HTML</a>
-                                {% endif %}
-                                {% if config.reporthtmlsummary and reports_exist.htmlsummary %}
-                                <a href="{% url "filereport" analysis.info.id "htmlsummary" %}" class="btn btn-sm btn-outline-light m-1"><i class="fas fa-file-invoice me-1"></i> HTML Summary</a>
-                                {% endif %}
-                                {% if config.reportpdf and reports_exist.pdf %}
-                                <a href="{% url "filereport" analysis.info.id "pdf" %}" class="btn btn-sm btn-outline-light m-1"><i class="fas fa-file-pdf me-1"></i> PDF</a>
-                                {% endif %}
-                                {% if config.maec41 and reports_exist.maec %}
-                                <a href="{% url "filereport" analysis.info.id "maec" %}" class="btn btn-sm btn-outline-light m-1">MAEC</a>
-                                {% endif %}
-                                {% if config.maec5 and reports_exist.maec5 %}
-                                <a href="{% url "filereport" analysis.info.id "maec5" %}" class="btn btn-sm btn-outline-light m-1">MAEC5</a>
-                                {% endif %}
-                                {% if config.mmdef and reports_exist.metadata %}
-                                <a href="{% url "filereport" analysis.info.id "metadata" %}" class="btn btn-sm btn-outline-light m-1">Metadata</a>
-                                {% endif %}
-                                {% if config.misp and reports_exist.misp %}
-                                <a href="{% url "filereport" analysis.info.id "misp" %}" class="btn btn-sm btn-outline-light m-1">MISP</a>
-                                {% endif %}
-                                {% if config.litereport and reports_exist.litereport %}
-                                <a href="{% url "filereport" analysis.info.id "litereport" %}" class="btn btn-sm btn-outline-light m-1">Lite</a>
-                                {% endif %}
-                                {% if config.navigator and reports_exist.navigator %}
-                                <a href="{% url "filereport" analysis.info.id "navigator" %}" class="btn btn-sm btn-outline-light m-1">ATT&amp;CK Navigator</a>
-                                {% endif %}
-                                {% if config.cents and reports_exist.cents %}
-                                <a href="{% url "filereport" analysis.info.id "cents" %}" class="btn btn-sm btn-outline-light m-1">CENTS</a>
-                                {% endif %}
-                            </td>
+                        {% if config.jsondump and reports_exist.json or config.reporthtml and reports_exist.html or config.reporthtmlsummary and reports_exist.htmlsummary or config.reportpdf and reports_exist.pdf or config.maec41 and reports_exist.maec or config.maec5 and reports_exist.maec5 or config.mmdef and reports_exist.metadata or config.misp and reports_exist.misp or config.litereport and reports_exist.litereport or config.navigator and reports_exist.navigator or config.cents and reports_exist.cents %}
+                        <div class="mt-3 pt-3 border-top d-flex flex-wrap align-items-center gap-1">
+                            <span class="cape-meta-label mb-0 me-2">Reports:</span>
+                            {% if config.jsondump and reports_exist.json %}
+                                <a href="{% url "filereport" analysis.info.id "json" %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-code me-1"></i>JSON</a>
                             {% endif %}
-                        </tr>
+                            {% if config.reporthtml and reports_exist.html %}
+                                <a href="{% url "filereport" analysis.info.id "html" %}" class="btn btn-sm btn-outline-secondary"><i class="fab fa-html5 me-1"></i>HTML</a>
+                            {% endif %}
+                            {% if config.reporthtmlsummary and reports_exist.htmlsummary %}
+                                <a href="{% url "filereport" analysis.info.id "htmlsummary" %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-file-invoice me-1"></i>HTML Summary</a>
+                            {% endif %}
+                            {% if config.reportpdf and reports_exist.pdf %}
+                                <a href="{% url "filereport" analysis.info.id "pdf" %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-file-pdf me-1"></i>PDF</a>
+                            {% endif %}
+                            {% if config.maec41 and reports_exist.maec %}
+                                <a href="{% url "filereport" analysis.info.id "maec" %}" class="btn btn-sm btn-outline-secondary">MAEC</a>
+                            {% endif %}
+                            {% if config.maec5 and reports_exist.maec5 %}
+                                <a href="{% url "filereport" analysis.info.id "maec5" %}" class="btn btn-sm btn-outline-secondary">MAEC5</a>
+                            {% endif %}
+                            {% if config.mmdef and reports_exist.metadata %}
+                                <a href="{% url "filereport" analysis.info.id "metadata" %}" class="btn btn-sm btn-outline-secondary">Metadata</a>
+                            {% endif %}
+                            {% if config.misp and reports_exist.misp %}
+                                <a href="{% url "filereport" analysis.info.id "misp" %}" class="btn btn-sm btn-outline-secondary">MISP</a>
+                            {% endif %}
+                            {% if config.litereport and reports_exist.litereport %}
+                                <a href="{% url "filereport" analysis.info.id "litereport" %}" class="btn btn-sm btn-outline-secondary">Lite</a>
+                            {% endif %}
+                            {% if config.navigator and reports_exist.navigator %}
+                                <a href="{% url "filereport" analysis.info.id "navigator" %}" class="btn btn-sm btn-outline-secondary">ATT&amp;CK Navigator</a>
+                            {% endif %}
+                            {% if config.cents and reports_exist.cents %}
+                                <a href="{% url "filereport" analysis.info.id "cents" %}" class="btn btn-sm btn-outline-secondary">CENTS</a>
+                            {% endif %}
+                        </div>
+                        {% endif %}
                     {% endif %}
-                </tbody>
-            </table>
+                </div>
+            </div>
         </div>
+
+        {% if analysis.info.machine and analysis.info.machine.name %}
+        <div class="col-xl-5" id="machine">
+            <div class="card h-100">
+                <div class="card-header">
+                    <h5 class="mb-0"><i class="fas fa-desktop me-2 text-info"></i>Machine Information</h5>
+                </div>
+                <div class="card-body">
+                    <div class="cape-meta-grid">
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Name</div>
+                            <div class="cape-meta-value font-monospace">{{ analysis.info.machine.name }}</div>
+                        </div>
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Label</div>
+                            <div class="cape-meta-value"><span class="badge bg-dark font-monospace">{{ analysis.info.machine.label }}</span></div>
+                        </div>
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Manager</div>
+                            <div class="cape-meta-value">{{ analysis.info.machine.manager }}</div>
+                        </div>
+                        {% if analysis.info.route %}
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Route</div>
+                            <div class="cape-meta-value"><code>{{ analysis.info.route }}</code></div>
+                        </div>
+                        {% endif %}
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Started On</div>
+                            <div class="cape-meta-value font-monospace small">{{ analysis.info.machine.started_on }}</div>
+                        </div>
+                        <div class="cape-meta-item">
+                            <div class="cape-meta-label">Shutdown On</div>
+                            <div class="cape-meta-value font-monospace small">{{ analysis.info.machine.shutdown_on }}</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
     </div>
 
     <!-- Collapsible Sections -->
     {% if analysis.debug.errors %}
-        <div class="alert alert-warning">
-            <h6 class="alert-heading font-weight-bold">Analysis Errors/Warnings:</h6>
-            <ul class="mb-0 ps-3">
+        <div class="alert alert-warning mb-3">
+            <h6 class="alert-heading fw-semibold mb-1"><i class="fas fa-exclamation-triangle me-2"></i>Analysis Errors / Warnings</h6>
+            <ul class="mb-0 ps-3 small">
             {% for error in analysis.debug.errors %}
-                <li>{{error}}</li>
+                <li>{{ error }}</li>
             {% endfor %}
             </ul>
         </div>
@@ -176,38 +187,39 @@
 
     {% if analysis.info.options %}
         <div id="options_collapse" class="collapse mb-3">
-            <div class="card card-body bg-dark text-white border-secondary">
-                <h6 class="card-title text-white-50">Options</h6>
-                <pre class="mb-0 text-light small">{% for key, val in analysis.info.options.items %}{{ key }}={{ val }}<br>{% endfor %}</pre>
+            <div class="card card-body">
+                <div class="cape-meta-label mb-2">Task Options</div>
+                <pre class="mb-0 small">{% for key, val in analysis.info.options.items %}{{ key }}={{ val }}
+{% endfor %}</pre>
             </div>
         </div>
     {% endif %}
 
     <div id="info-log" class="collapse mb-3">
-        <div class="card card-body bg-dark text-white border-secondary">
-            <h6 class="card-title text-white-50">Analysis Log</h6>
-            <pre class="mb-0 small" style="overflow-y: auto;">{{analysis.debug.log}}</pre>
+        <div class="card card-body">
+            <div class="cape-meta-label mb-2">Analysis Log</div>
+            <pre class="mb-0 small" style="max-height: 420px; overflow-y: auto;">{{ analysis.debug.log }}</pre>
         </div>
     </div>
 
     <div id="process-log" class="collapse mb-3">
-        <div class="card card-body bg-dark text-white border-secondary">
-            <h6 class="card-title text-white-50">Process Log</h6>
-            <pre class="mb-0 small" style="overflow-y: auto;">{{analysis.process_log}}</pre>
+        <div class="card card-body">
+            <div class="cape-meta-label mb-2">Process Log</div>
+            <pre class="mb-0 small" style="max-height: 420px; overflow-y: auto;">{{ analysis.process_log }}</pre>
         </div>
     </div>
 
     <div id="info-pre-script-log" class="collapse mb-3">
-        <div class="card card-body bg-dark text-white border-secondary">
-            <h6 class="card-title text-white-50">Pre-Script Log</h6>
-            <pre class="mb-0 small">{{analysis.debug.pre_script_log}}</pre>
+        <div class="card card-body">
+            <div class="cape-meta-label mb-2">Pre-Script Log</div>
+            <pre class="mb-0 small" style="max-height: 420px; overflow-y: auto;">{{ analysis.debug.pre_script_log }}</pre>
         </div>
     </div>
 
     <div id="info-during-script-log" class="collapse mb-3">
-        <div class="card card-body bg-dark text-white border-secondary">
-            <h6 class="card-title text-white-50">During-Script Log</h6>
-            <pre class="mb-0 small">{{analysis.debug.during_script_log}}</pre>
+        <div class="card card-body">
+            <div class="cape-meta-label mb-2">During-Script Log</div>
+            <pre class="mb-0 small" style="max-height: 420px; overflow-y: auto;">{{ analysis.debug.during_script_log }}</pre>
         </div>
     </div>
 
@@ -216,40 +228,3 @@
     {% endif %}
 
 </section>
-
-<!-- Machine Details Card -->
-{% if analysis.info.machine and analysis.info.machine.name %}
-    <section id="machine" class="mb-4">
-        <div class="card bg-dark border-secondary">
-            <div class="card-header border-secondary">
-                <h5 class="mb-0 text-white"><i class="fas fa-desktop me-2 text-info"></i> Machine Information</h5>
-            </div>
-            <div class="table-responsive">
-                <table class="table table-dark table-striped mb-0">
-                    <thead>
-                        <tr>
-                            <th>Name</th>
-                            <th>Label</th>
-                            <th>Manager</th>
-                            <th>Started On</th>
-                            <th>Shutdown On</th>
-                            {% if analysis.info.route %}<th>Route</th>{% endif %}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <td>{{analysis.info.machine.name}}</td>
-                            <td><span class="badge bg-dark">{{analysis.info.machine.label}}</span></td>
-                            <td>{{analysis.info.machine.manager}}</td>
-                            <td class="text-nowrap">{{analysis.info.machine.started_on}}</td>
-                            <td class="text-nowrap">{{analysis.info.machine.shutdown_on}}</td>
-                            {% if analysis.info.route %}
-                                <td><code>{{analysis.info.route}}</code></td>
-                            {% endif %}
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </section>
-{% endif %}

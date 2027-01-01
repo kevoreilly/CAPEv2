@@ -3,13 +3,19 @@
 <div class="dynamic-layout-target layout-centered">
 {% if procdump|length > 0 %}
     {% if settings.ZIPPED_DOWNLOAD_ALL and tab_name in 'dropped,procdump,CAPE' %}
-        <center><a href="{% url 'file' tab_name|add:'zipall' id '1' %}" class="btn btn-secondary btn-sm" data-bs-toggle="tooltip" title="Download password-protected file archive with all files"><span class="fas fa-file-archive"></span> <span class="fas fa-download"></span> Download All Files</a></center>
-        </br>
+        <div class="text-center mb-3">
+            <a href="{% url 'file' tab_name|add:'zipall' id '1' %}" class="btn btn-outline-info btn-sm" data-bs-toggle="tooltip" title="Download password-protected file archive with all files">
+                <i class="fas fa-file-archive me-1"></i>Download All Files
+            </a>
+        </div>
     {% endif %}
     {% for file in procdump|sort_dumps %}
         {% include "analysis/generic/_file_info.html" %}
     {% endfor %}
 {% else %}
-    <div class="alert alert-secondary"><b>Sorry!</b> No process dumps.</div>
+    <div class="alert alert-secondary text-center">
+        <i class="fas fa-database fa-2x mb-2 opacity-50 d-block"></i>
+        <p class="mb-0">No process dumps available.</p>
+    </div>
 {% endif %}
 </div>

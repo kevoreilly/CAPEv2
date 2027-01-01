@@ -7,89 +7,90 @@
 <!-- Malware Configuration -->
 {% if analysis.malware_conf %}
     <section id="malware-config" class="mb-4">
-        <div class="card bg-dark border-secondary">
-            <div class="card-header border-secondary">
-                <h5 class="mb-0 text-white"><i class="fas fa-cogs me-2 text-danger"></i> Malware Configuration</h5>
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-cogs me-2 text-danger"></i>Malware Configuration</h5>
             </div>
-            <div class="card-body p-0">
+            <div class="card-body d-flex flex-column gap-3">
                 <div class="accordion" id="malwareConfAccordion">
                 {% for config_block in analysis.malware_conf %}
                     {% for family, config in config_block.items %}
                         {% if family|slice:":1" != "_" %}
-                            <div class="card bg-dark border-bottom border-secondary m-3">
+                            <div class="card mb-2">
                                 <div class="card-header p-0" id="heading{{family}}">
-                                    <h2 class="mb-0">
-                                        <button class="btn btn-block text-start p-3 d-flex align-items-center justify-content-between text-decoration-none shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#{{family}}_config" aria-expanded="true" aria-controls="{{family}}_config">
-                                            <span class="text-white font-weight-bold"><i class="fas fa-bug me-2"></i> {{family}} Config</span>
-                                            <div class="d-flex align-items-center">
-                                                {% if analysis.info.has_cents_rules %}
-                                                    <a class="btn btn-sm btn-outline-info me-3" href="{% url "filereport" analysis.info.id "cents" %}"><i class="fas fa-download me-1"></i> CENTS Rules</a>
-                                                {% endif %}
-                                                <i class="fas fa-chevron-down m-1i"></i>
-                                            </div>
-                                        </button>
-                                    </h2>
+                                    <button class="cape-collapse-trigger" type="button" data-bs-toggle="collapse" data-bs-target="#{{family}}_config" aria-expanded="true" aria-controls="{{family}}_config">
+                                        <span><i class="fas fa-bug me-2 text-danger"></i>{{ family }} Config</span>
+                                        <span class="d-flex align-items-center gap-2">
+                                            {% if analysis.info.has_cents_rules %}
+                                                <a class="btn btn-sm btn-outline-info" href="{% url "filereport" analysis.info.id "cents" %}" onclick="event.stopPropagation();"><i class="fas fa-download me-1"></i>CENTS Rules</a>
+                                            {% endif %}
+                                            <i class="fas fa-chevron-down cape-chevron"></i>
+                                        </span>
+                                    </button>
                                 </div>
 
                                 <div id="{{family}}_config" class="collapse show" aria-labelledby="heading{{family}}" data-bs-parent="#malwareConfAccordion">
-                                    <div class="card-body bg-dark text-white">
-                                        <div class="table-responsive">
-                                            <table class="table table-dark table-striped table-bordered mb-0" style="table-layout: fixed;">
-                                                <thead>
-                                                    <tr>
-                                                        <th style="width: 20%;">Type</th>
-                                                        <th>Value</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    {% for key, value in config.items %}
-                                                        {% if key == "raw" %}
-                                                            {% for dict_item in value %}
-                                                                {% for subkey, subvalue in dict_item.items %}
-                                                                    <tr>
-                                                                        <td class="font-weight-bold text-info">{{ subkey }}</td>
-                                                                        <td class="text-break">{% malware_config subvalue %}</td>
-                                                                    </tr>
-                                                                {% endfor %}
+                                    <div class="table-responsive">
+                                        <table class="table table-striped mb-0" style="table-layout: fixed;">
+                                            <thead>
+                                                <tr>
+                                                    <th style="width: 22%;">Field</th>
+                                                    <th>Value</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for key, value in config.items %}
+                                                    {% if key == "raw" %}
+                                                        {% for dict_item in value %}
+                                                            {% for subkey, subvalue in dict_item.items %}
+                                                                <tr>
+                                                                    <td class="fw-semibold text-info">{{ subkey }}</td>
+                                                                    <td class="font-monospace text-break">{% malware_config subvalue %}</td>
+                                                                </tr>
                                                             {% endfor %}
-                                                        {% else %}
-                                                            <tr>
-                                                                <td class="font-weight-bold text-info">{{ key }}</td>
-                                                                <td class="text-break">{% malware_config value %}</td>
-                                                            </tr>
-                                                        {% endif %}
-                                                    {% endfor %}
-                                                </tbody>
-                                                {% if config_block|get_item:"_associated_config_hashes" %}
-                                                    <tfoot>
+                                                        {% endfor %}
+                                                    {% else %}
                                                         <tr>
-                                                            <th class="bg-dark text-white">Extracted From</th>
-                                                            <td class="bg-dark">
-                                                                {% for hashes in config_block|get_item:"_associated_config_hashes" %}
-                                                                    <div class="mb-2">
-                                                                        <a class="btn btn-sm btn-outline-light text-start text-monospace w-100" data-bs-toggle="collapse" href="#hashes-{{forloop.counter}}" role="button" aria-expanded="false">
-                                                                            <i class="fas fa-hashtag me-1"></i> {{ hashes.sha256 }}
+                                                            <td class="fw-semibold text-info">{{ key }}</td>
+                                                            <td class="font-monospace text-break">{% malware_config value %}</td>
+                                                        </tr>
+                                                    {% endif %}
+                                                {% endfor %}
+                                            </tbody>
+                                            {% if config_block|get_item:"_associated_config_hashes" %}
+                                                <tfoot>
+                                                    <tr>
+                                                        <th>Extracted From</th>
+                                                        <td>
+                                                            {% for hashes in config_block|get_item:"_associated_config_hashes" %}
+                                                                <div class="mb-2">
+                                                                    <div class="d-flex align-items-center gap-1">
+                                                                        <a class="btn btn-sm btn-outline-secondary text-start font-monospace flex-grow-1 text-truncate" data-bs-toggle="collapse" href="#hashes-{{forloop.counter}}" role="button" aria-expanded="false">
+                                                                            <i class="fas fa-hashtag me-1"></i>{{ hashes.sha256 }}
                                                                         </a>
-                                                                        <div class="collapse mt-1" id="hashes-{{forloop.counter}}">
-                                                                            <div class="card card-body bg-dark p-2">
-                                                                                <dl class="row mb-0 small">
-                                                                                    {% with sorted_hashes=hashes|sort %}
-                                                                                        {% for algo, value in sorted_hashes.items %}
-                                                                                            <dt class="col-sm-2 text-end">{{ algo }}</dt>
-                                                                                            <dd class="col-sm-10 text-break text-monospace">{{ value }}</dd>
-                                                                                        {% endfor %}
-                                                                                    {% endwith %}
-                                                                                </dl>
-                                                                            </div>
+                                                                        <button type="button" class="cape-copy-btn" data-copy="{{ hashes.sha256 }}" data-copy-label="SHA256 copied" title="Copy SHA256" aria-label="Copy SHA256">
+                                                                            <i class="far fa-copy"></i>
+                                                                        </button>
+                                                                    </div>
+                                                                    <div class="collapse mt-1" id="hashes-{{forloop.counter}}">
+                                                                        <div class="card card-body p-2">
+                                                                            <dl class="row mb-0 small">
+                                                                                {% with sorted_hashes=hashes|sort %}
+                                                                                    {% for algo, value in sorted_hashes.items %}
+                                                                                        <dt class="col-sm-2 text-sm-end text-body-secondary">{{ algo }}</dt>
+                                                                                        <dd class="col-sm-10 text-break font-monospace mb-1">{{ value }}</dd>
+                                                                                    {% endfor %}
+                                                                                {% endwith %}
+                                                                            </dl>
                                                                         </div>
                                                                     </div>
-                                                                {% endfor %}
-                                                            </td>
-                                                        </tr>
-                                                    </tfoot>
-                                                {% endif %}
-                                            </table>
-                                        </div>
+                                                                </div>
+                                                            {% endfor %}
+                                                        </td>
+                                                    </tr>
+                                                </tfoot>
+                                            {% endif %}
+                                        </table>
                                     </div>
                                 </div>
                             </div>
@@ -105,20 +106,20 @@
 <!-- File Details -->
 {% if analysis.info.category in "file,static" and analysis.target %}
     <section id="file-details" class="mb-4">
-        <div class="card bg-dark border-secondary">
-            <div class="card-header border-secondary d-flex justify-content-between align-items-center">
-                <h5 class="mb-0 text-white"><i class="fas fa-file-alt me-2 text-info"></i> File Details</h5>
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-file-alt me-2 text-info"></i>File Details</h5>
                 {% if analysis.info.parent_sample %}
-                    <a class="btn btn-sm btn-outline-light" data-bs-toggle="collapse" href="#parent_file" role="button" aria-expanded="false" aria-controls="parent_file">
-                        <i class="fas fa-level-up-alt me-1"></i> Show Parent File
+                    <a class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" href="#parent_file" role="button" aria-expanded="false" aria-controls="parent_file">
+                        <i class="fas fa-level-up-alt me-1"></i>Show Parent File
                     </a>
                 {% endif %}
             </div>
             <div class="card-body">
                 {% if analysis.info.parent_sample %}
                     <div id="parent_file" class="collapse mb-3">
-                        <div class="card card-body bg-dark">
-                            <h6 class="text-white border-bottom pb-2 mb-3">Parent File Info</h6>
+                        <div class="card card-body">
+                            <h6 class="border-bottom pb-2 mb-3">Parent File Info</h6>
                             {% for file in analysis.info.parent_sample|parentfixup|dict2list %}
                                 {% include "analysis/generic/_file_info.html" %}
                             {% endfor %}
@@ -165,14 +166,15 @@
 {% if config.guacamole and analysis.info.options.interactive %}
 {% include "analysis/overview/_playback.html" %}
 {% endif %}
+
 <!-- Network Overview -->
 {% if analysis.network.hosts or analysis.network.dns %}
 <section id="network-overview" class="mb-4">
-    <div class="row">
+    <div class="row g-3">
         {% if analysis.network.hosts %}
-        <div class="{% if analysis.network.dns %}col-md-6{% else %}col-md-12{% endif %} mb-3">
-            <div class="card bg-dark border-secondary h-100">
-                <div class="card-header border-secondary"><h5 class="mb-0 text-white"><i class="fas fa-server me-2 text-primary"></i> Hosts</h5></div>
+        <div class="{% if analysis.network.dns %}col-md-6{% else %}col-md-12{% endif %}">
+            <div class="card h-100">
+                <div class="card-header"><h5 class="mb-0"><i class="fas fa-server me-2 text-primary"></i>Hosts</h5></div>
                 <div class="card-body p-0">
                     {% include "analysis/network/_hosts_not_ajax.html" %}
                 </div>
@@ -180,9 +182,9 @@
         </div>
         {% endif %}
         {% if analysis.network.dns %}
-        <div class="{% if analysis.network.hosts %}col-md-6{% else %}col-md-12{% endif %} mb-3">
-            <div class="card bg-dark border-secondary h-100">
-                <div class="card-header border-secondary"><h5 class="mb-0 text-white"><i class="fas fa-globe me-2 text-info"></i> DNS</h5></div>
+        <div class="{% if analysis.network.hosts %}col-md-6{% else %}col-md-12{% endif %}">
+            <div class="card h-100">
+                <div class="card-header"><h5 class="mb-0"><i class="fas fa-globe me-2 text-info"></i>DNS</h5></div>
                 <div class="card-body p-0">
                     {% include "analysis/network/_dns_not_ajax.html" %}
                 </div>

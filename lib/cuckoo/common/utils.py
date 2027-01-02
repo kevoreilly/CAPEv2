@@ -911,19 +911,22 @@ def generate_fake_name():
 
 
 def truncate_filename(x):
-    truncated = None
     parts = x.rsplit(".", 1)
-    if len(parts) > 1:
-        # filename has extension
-        extension = parts[1]
-        name = parts[0][: (sanitize_to_len - (len(extension) + 1))]
-        truncated = f"{name}.{extension}"
-    elif len(parts) == 1:
-        # no extension
-        truncated = parts[0][:(sanitize_to_len)]
-    else:
-        return None
-    return truncated
+    if len(parts) == 2 and parts[1]:
+        # filename has an extension
+        name, extension = parts
+        # Cap the extension first so that, on its own, it can never exceed the
+        # limit, then keep the remaining room for the name non-negative. A long
+        # extension used to make ``sanitize_to_len - (len(extension) + 1)``
+        # negative, which turned the slice into Python negative indexing: the
+        # base name was silently mangled (kept from the tail) and the returned
+        # filename could still be far longer than ``sanitize_to_len``. Clamping
+        # here guarantees the result is always bounded by ``sanitize_to_len``.
+        extension = extension[: sanitize_to_len - 1]
+        name_len = max(sanitize_to_len - (len(extension) + 1), 0)
+        return f"{name[:name_len]}.{extension}"
+    # no (usable) extension
+    return x[:sanitize_to_len]
 
 
 def sanitize_filename(x: str):

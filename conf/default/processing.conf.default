@@ -33,6 +33,11 @@ enabled = no
 enabled = no
 
 [behavior]
+# Detect API spamming and suggest exclude-apis in the web interface
+detect_apispam = yes
+# Per-process call count threshold at which to consider an API as spammed
+apispam_limit = 2000
+
 enabled = yes
 # Toggle specific modules within the BehaviorAnalysis class
 anomaly = yes

@@ -60,12 +60,15 @@ div.dt-button-background {
 }
 div.dt-button-collection {
     /* The same menu text wherever the gear sits (a heading, a small link row, a header cell). */
-    font-size: 1rem;
+    font-size: 0.875rem;
     font-weight: 400;
     text-align: left;
+    background-color: var(--cape-bg-surface, #161b22);
+    border: 1px solid var(--cape-border-strong, rgba(255, 255, 255, 0.18));
+    color: var(--cape-text-primary, #e6edf3);
 }
 div.dt-button-collection span.dt-button-spacer.bar {
-    border-bottom-color: rgba(255, 255, 255, 0.15);
+    border-bottom-color: var(--cape-border-strong, rgba(255, 255, 255, 0.15));
 }
 /* Narrowed columns wrap long values (URLs, hashes) instead of spilling into the next column. */
 table.cape-resized > tbody > tr > td {

@@ -1,16 +1,16 @@
-<footer class="footer mt-auto py-4 bg-dark text-white-50 border-top border-secondary">
-    <div class="container-fluid">
-        <div class="row align-items-center">
-            <div class="col-md-4 text-center text-md-left mb-2 mb-md-0">
-                <small>Powered by <a href="https://github.com/kevoreilly/CAPEv2/" target="_blank" class="text-light font-weight-bold">CAPE Sandbox</a>{% if display_cape_version and cape_version %} v{{ cape_version }}{% if cape_commit %} <span class="text-white-50">(<a href="https://github.com/kevoreilly/CAPEv2/commit/{{ cape_commit }}" target="_blank" rel="noopener noreferrer" class="text-white-50" title="{{ cape_commit }}">{{ cape_commit|slice:":7" }}</a>)</span>{% endif %}{% endif %}</small>
-            </div>
-            <div class="col-md-4 text-center mb-2 mb-md-0">
-                <a href="#" class="text-white-50 text-decoration-none"><i class="fas fa-chevron-up me-1"></i> Back to top</a>
-            </div>
-            <div class="col-md-4 text-center text-md-right">
-                <a href="https://github.com/kevoreilly/CAPEv2/" target="_blank" class="text-white-50 me-3" data-bs-toggle="tooltip" title="GitHub Repository"><i class="fab fa-github fa-lg"></i></a>
-                <a href="https://capev2.readthedocs.io/" target="_blank" class="text-white-50" data-bs-toggle="tooltip" title="Documentation"><i class="fas fa-book fa-lg"></i></a>
-            </div>
-        </div>
+<footer class="cape-footer">
+  <div class="container-fluid">
+    <div class="row align-items-center g-2">
+      <div class="col-md-4 text-center text-md-start">
+        <span>Powered by <a href="https://github.com/kevoreilly/CAPEv2/" target="_blank" rel="noopener noreferrer" class="fw-semibold">CAPE Sandbox</a>{% if display_cape_version and cape_version %} <span class="font-monospace">v{{ cape_version }}</span>{% if cape_commit %} (<a href="https://github.com/kevoreilly/CAPEv2/commit/{{ cape_commit }}" target="_blank" rel="noopener noreferrer" class="font-monospace" title="{{ cape_commit }}">{{ cape_commit|slice:":7" }}</a>){% endif %}{% endif %}</span>
+      </div>
+      <div class="col-md-4 text-center">
+        <a href="#"><i class="fas fa-chevron-up me-1"></i>Back to top</a>
+      </div>
+      <div class="col-md-4 text-center text-md-end d-flex justify-content-center justify-content-md-end align-items-center gap-3">
+        <a href="https://github.com/kevoreilly/CAPEv2/" target="_blank" rel="noopener noreferrer" data-bs-toggle="tooltip" title="GitHub Repository" aria-label="GitHub Repository"><i class="fab fa-github fa-lg"></i></a>
+        <a href="https://capev2.readthedocs.io/" target="_blank" rel="noopener noreferrer" data-bs-toggle="tooltip" title="Documentation" aria-label="Documentation"><i class="fas fa-book fa-lg"></i></a>
+      </div>
     </div>
+  </div>
 </footer>

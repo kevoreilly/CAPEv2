@@ -515,7 +515,7 @@ class File:
         if cls.yara_initialized and not force:
             return
 
-        categories = ("binaries", "urls", "memory", "CAPE", "macro", "monitor")
+        categories = ("binaries", "urls", "memory", "CAPE", "macro", "monitor", "scripts")
         log.debug("Initializing Yara...")
 
         # Generate root directory for yara rules.

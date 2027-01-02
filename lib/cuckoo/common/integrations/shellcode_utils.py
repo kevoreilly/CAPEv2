@@ -49,8 +49,9 @@ SHELLCODE_CODE_MAPPING = {
 }
 # framework -> type code of the payload extracted from it (None: decoded from an encoder or a decoder loop)
 SHELLCODE_PAYLOAD_CODES = {"Donut": 0x2001, "sRDI": 0x2002, "pe2shc": 0x2003, None: 0x2005}
-# Payload types the monitor labels as shellcode; confirmed by static_shellcode_check
-SHELLCODE_TYPE_CODES = (4, 9)
+# Payload types labelled as shellcode (by the monitor, or by the scripts processing module:
+# 0x2011 PowerShell, 0x2013 JScript, 0x2015 VBScript); confirmed by static_shellcode_check
+SHELLCODE_TYPE_CODES = (4, 9, 0x2011, 0x2013, 0x2015)
 # extracted payloads that are themselves shellcode (checked, but not extracted from again)
 DERIVED_SHELLCODE_CODES = (0x2005,)
 ONDEMAND_SHELLCODE_CODES = (*SHELLCODE_TYPE_CODES, *DERIVED_SHELLCODE_CODES)

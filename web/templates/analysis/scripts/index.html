@@ -1,0 +1,177 @@
+{% if not scripts %}
+    <div class="text-center text-white-50 py-4"><i class="fas fa-spinner fa-spin me-2"></i>Loading scripts...</div>
+{% else %}
+<div class="card bg-dark border-secondary mb-3">
+    <div class="card-header border-secondary d-flex justify-content-between align-items-center">
+        <h5 class="mb-0 text-white">Scripts Summary</h5>
+        {% if settings.ZIPPED_DOWNLOAD_ALL %}
+            <a href="{% url 'file' 'scriptszipall' id '1' %}" class="btn btn-sm btn-outline-light" data-bs-toggle="tooltip" title="Download password-protected archive of every script">
+                <i class="fas fa-file-archive me-1"></i> Download All Scripts
+            </a>
+        {% endif %}
+    </div>
+    <div class="table-responsive">
+        <table class="table table-dark table-striped mb-0" style="table-layout: fixed;">
+            {% for tab in scripts.engine_tabs %}
+            {% with summary=tab.data.summary %}
+            <tr>
+                <th class="text-end text-info" style="width: 15%;">{{ tab.label }}</th>
+                <td>
+                    {% if tab.key == "dotnet" %}
+                        {{ summary.assemblies }} assembl{{ summary.assemblies|pluralize:"y,ies" }} loaded from memory across {{ summary.processes }} process{{ summary.processes|pluralize:"es" }}
+                        {% if summary.truncated %}&middot; <span class="text-warning">{{ summary.truncated }} truncated</span>{% endif %}
+                        &middot; {{ summary.payloads.added|default:0 }} added to Payloads, {{ summary.payloads.already_captured|default:0 }} already captured{% if summary.payloads.rejected %}, {{ summary.payloads.rejected }} rejected{% endif %}{% if summary.payloads.not_added %}, {{ summary.payloads.not_added }} not added{% endif %}
+                    {% else %}
+                        {{ summary.layers }} layer{{ summary.layers|pluralize }}{% if tab.key == "powershell" %} from {{ summary.script_blocks }} script block{{ summary.script_blocks|pluralize }} ({{ summary.events }} event{{ summary.events|pluralize }}){% endif %}
+                        across {{ summary.processes }} process{{ summary.processes|pluralize:"es" }}
+                        &middot; {{ summary.max_depth }} layer{{ summary.max_depth|pluralize }} deep
+                        {% if summary.benign_hidden %}<span class="text-white-50">&middot; {{ summary.benign_hidden }} PowerShell housekeeping block{{ summary.benign_hidden|pluralize }} hidden</span>{% endif %}
+                        <br>
+                        {{ tab.data.payloads|length }} blob{{ tab.data.payloads|length|pluralize }} extracted:
+                        {{ summary.payloads.added|default:0 }} added to Payloads,
+                        {{ summary.payloads.already_captured|default:0 }} already captured by CAPE,
+                        {{ summary.payloads.rejected|default:0 }} rejected{% if summary.payloads.not_added %}, {{ summary.payloads.not_added }} not added{% endif %}
+                        &middot; {{ summary.strings|default:0 }} decoded string{{ summary.strings|default:0|pluralize }}
+                    {% endif %}
+                </td>
+            </tr>
+            {% endwith %}
+            {% endfor %}
+            {% include "analysis/scripts/_yara_rows.html" with file=scripts.yara_overview %}
+            {% if scripts.yara_summary.families %}
+            <tr>
+                <th class="text-end text-info" style="width: 15%;">Families</th>
+                <td>{% for family in scripts.yara_summary.families %}<span class="badge bg-danger me-1">{{ family }}</span>{% endfor %}</td>
+            </tr>
+            {% endif %}
+            <tr>
+                <th class="text-end text-info" style="width: 15%;">Sources</th>
+                <td>
+                    {% for badge in scripts.source_badges %}<span class="badge {{ badge.css }} me-1">{{ badge.label }}</span>{% endfor %}
+                    {% if scripts.powershell and not scripts.powershell.script_block_logging %}<span class="text-white-50 ms-2">No script block logging (4104) events: enable the evtx auxiliary module</span>{% endif %}
+                </td>
+            </tr>
+        </table>
+    </div>
+</div>
+
+<ul class="nav nav-tabs mb-3" role="tablist">
+    {% for tab in scripts.engine_tabs %}
+    <li class="nav-item">
+        <a class="nav-link{% if forloop.first %} active{% endif %}" id="scripts-{{ tab.key }}-tab" href="#scripts-{{ tab.key }}" data-bs-toggle="tab" role="tab" aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">
+            {{ tab.label }} <span class="badge bg-secondary ms-1">{% if tab.key == "dotnet" %}{{ tab.data.summary.assemblies }}{% else %}{{ tab.data.summary.layers }}{% endif %}</span>
+        </a>
+    </li>
+    {% endfor %}
+</ul>
+
+<div class="tab-content" id="scripts-engines" style="margin-top: 0;">
+{% for tab in scripts.engine_tabs %}
+    {% if tab.key == "dotnet" %}
+        {% include "analysis/scripts/_dotnet.html" with sec=tab.data active=forloop.first %}
+    {% else %}
+        {% include "analysis/scripts/_engine.html" with e=tab.key sec=tab.data active=forloop.first %}
+    {% endif %}
+{% endfor %}
+</div>
+
+<script>
+(function () {
+    var root = document.getElementById("scripts-engines");
+    if (!root || root.dataset.bound) return;
+    root.dataset.bound = "1";
+    // One layer detail open at a time. It opens in place: in its chain card (Execution
+    // Chain) or in the row under its entry (Script Blocks, .NET), and goes back to its
+    // hidden store when closed or when another opens.
+    var current = null;
+
+    function store(el) {
+        document.getElementById(el.dataset.engine + "-details").appendChild(el);
+        var row = document.getElementById(el.dataset.engine + "-row-" + el.dataset.layer);
+        if (row) row.classList.add("d-none");
+    }
+    function closeNow(el) {
+        var inst = bootstrap.Collapse.getInstance(el);
+        if (inst) inst.dispose();  // also clears a transition still running
+        el.classList.remove("show", "collapsing");
+        el.classList.add("collapse");
+        el.style.height = "";
+        store(el);
+    }
+    function closeAnimated(el) {
+        el.addEventListener("hidden.bs.collapse", function done() {
+            el.removeEventListener("hidden.bs.collapse", done);
+            store(el);
+        });
+        bootstrap.Collapse.getOrCreateInstance(el, {toggle: false}).hide();
+    }
+    function showTab(id) {
+        var tab = document.getElementById(id);
+        if (tab) bootstrap.Tab.getOrCreateInstance(tab).show();
+    }
+    function open(engine, layer, where) {
+        var el = document.getElementById(engine + "-layer-" + layer);
+        if (!el) return;
+        var target = null, anchor = null, row = null;
+        if (where === "chain") {
+            target = document.getElementById(engine + "-slot-" + layer);
+            anchor = target ? target.closest(".card") : null;
+        }
+        if (!target) {
+            row = document.getElementById(engine + "-row-" + layer);
+            if (!row) return;
+            target = row.firstElementChild;
+            anchor = row.previousElementSibling;
+        }
+        if (current === el && el.parentNode === target && el.classList.contains("show")) {
+            closeAnimated(el);
+            current = null;
+            return;
+        }
+        if (current) closeNow(current);
+        showTab("scripts-" + engine + "-tab");
+        if (row) {
+            showTab(engine + "-blocks-tab");
+            row.classList.remove("d-none");
+            if (anchor) anchor.classList.remove("d-none");  // a housekeeping block opened by link
+        }
+        target.appendChild(el);
+        bootstrap.Collapse.getOrCreateInstance(el, {toggle: false}).show();
+        current = el;
+        setTimeout(function () { if (anchor) anchor.scrollIntoView({behavior: "smooth", block: "nearest"}); }, 250);
+    }
+
+    // "Show N more" under long Yara / indicator lists
+    root.parentNode.addEventListener("click", function (e) {
+        var more = e.target.closest(".script-more");
+        if (!more) return;
+        var list = more.previousElementSibling;
+        var shown = list.classList.contains("show");
+        bootstrap.Collapse.getOrCreateInstance(list, {toggle: false})[shown ? "hide" : "show"]();
+        more.innerHTML = shown
+            ? '<i class="fas fa-chevron-down me-1"></i>Show ' + more.dataset.count + " more"
+            : '<i class="fas fa-chevron-up me-1"></i>Show less';
+    });
+    root.addEventListener("click", function (e) {
+        var close = e.target.closest(".script-close");
+        if (close) {
+            var el = close.closest(".script-detail");
+            if (el) { closeAnimated(el); if (current === el) current = null; }
+            return;
+        }
+        var link = e.target.closest(".script-view");
+        if (!link) return;
+        e.preventDefault();
+        // links in the Execution Chain open in the chain cards; elsewhere in the Script Blocks rows
+        var where = link.closest("[data-where]") ? "chain" : "rows";
+        open(link.dataset.engine, link.dataset.layer, where);
+    });
+    root.querySelectorAll("input[id$='-show-benign']").forEach(function (benign) {
+        var pane = benign.closest(".tab-pane[id^='scripts-']");
+        benign.addEventListener("change", function () {
+            pane.querySelectorAll(".script-benign").forEach(function (r) { r.classList.toggle("d-none", !benign.checked); });
+        });
+    });
+})();
+</script>
+{% endif %}

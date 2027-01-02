@@ -149,6 +149,17 @@ $(function() {
                 </a>
             </li>
         {% endif %}
+        {% if analysis.scripts.summary %}
+            <li class="nav-item">
+                <a class="nav-link" id="scripts-tab" href="#scripts"
+                   hx-get="/analysis/load_files/{{analysis.info.id}}/scripts/"
+                   hx-target="#scripts"
+                   hx-trigger="click once"
+                   data-bs-toggle="tab" role="tab" aria-controls="scripts" aria-selected="false">
+                    <i class="fas fa-file-code me-2"></i>Scripts
+                </a>
+            </li>
+        {% endif %}
         {% if analysis.CAPE %}
             <li class="nav-item">
                 <a class="nav-link" id="CAPE-tab" href="#CAPE"
@@ -272,6 +283,11 @@ $(function() {
     {% if analysis.CAPE %}
         <div class="tab-pane fade" id="CAPE">
         {% include "analysis/CAPE/index.html" %}
+        </div>
+    {% endif %}
+    {% if analysis.scripts.summary %}
+        <div class="tab-pane fade" id="scripts">
+        {% include "analysis/scripts/index.html" %}
         </div>
     {% endif %}
     <div class="tab-pane fade" id="procdump">

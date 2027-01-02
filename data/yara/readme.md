@@ -10,6 +10,7 @@
     * urls -
     * memory - used for Volatility's YaraScan module, if enabled
     * macro - office extracted macros
+    * scripts - executed script content (PowerShell, JScript, VBScript layers from the scripts processing module); script layers are also scanned with binaries and CAPE
 
 * VM side -> [`analizer/windows/data/yara`](https://github.com/kevoreilly/CAPEv2/tree/master/analyzer/windows/data/yara)
     * Yaras for byppases or script monitor execution

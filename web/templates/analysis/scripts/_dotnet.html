@@ -1,0 +1,82 @@
+{# .NET pane: assemblies passed to AMSI by Assembly.Load(byte[]); sec = results["scripts"]["dotnet"] #}
+<div class="tab-pane fade{% if active %} show active{% endif %}" id="scripts-dotnet" role="tabpanel">
+    <div class="table-responsive mb-3">
+        <table class="table table-dark table-striped table-sm mb-0">
+            <thead>
+                <tr class="text-info">
+                    <th>#</th><th>Assembly</th><th>Process</th><th>First seen</th><th>Size</th><th>Loaded by</th><th>Status</th><th>Sources</th><th><span class="visually-hidden">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for a in sec.assemblies %}
+                <tr>
+                    <td>{{ a.id }}</td>
+                    <td class="text-break">{% if a.name %}{{ a.name }}{% if a.version %} <span class="text-white-50">{{ a.version }}</span>{% endif %}{% else %}{{ a.sha256|slice:":16" }}{% endif %}</td>
+                    <td>{{ a.process|default:"" }} {% if a.pid %}({{ a.pid }}){% endif %}</td>
+                    <td>{{ a.time }}</td>
+                    <td>{{ a.size|filesizeformat }}{% if a.truncated %} <span class="badge bg-warning text-dark" data-bs-toggle="tooltip" title="{{ a.size }} of {{ a.content_size }} bytes">Truncated</span>{% endif %}</td>
+                    <td>{% if a.loaded_by %}<a href="#" class="script-view text-decoration-underline" data-engine="{{ a.loaded_by.engine }}" data-layer="{{ a.loaded_by.layer_id }}">{{ a.loaded_by.label }} Layer #{{ a.loaded_by.layer_id }}</a>{% else %}<span class="text-white-50">-</span>{% endif %}</td>
+                    <td>
+                        {% if a.status == "added" %}<span class="badge bg-success text-dark">Added to Payloads</span>
+                        {% elif a.status == "already_captured" %}<span class="badge bg-secondary">Already captured</span>
+                        {% elif a.status == "rejected" %}<span class="badge bg-warning text-dark">Rejected</span>
+                        {% else %}<span class="badge bg-secondary">Not added</span>{% endif %}
+                    </td>
+                    <td>{% for badge in a.source_badges %}<span class="badge {{ badge.css }} me-1">{{ badge.label }}</span>{% endfor %}</td>
+                    <td class="text-nowrap text-end"><button type="button" class="btn btn-sm btn-outline-light script-view" data-engine="dotnet" data-layer="{{ a.id }}">View</button></td>
+                </tr>
+                <tr class="script-detail-row d-none" id="dotnet-row-{{ a.id }}"><td colspan="9" class="p-2"></td></tr>
+            {% empty %}
+                <tr><td colspan="9" class="text-center text-white-50">No assemblies.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {# assembly details live here until opened in the row under their entry #}
+    <div class="d-none" id="dotnet-details">
+    {% for a in sec.assemblies %}
+    <div class="collapse script-detail" id="dotnet-layer-{{ a.id }}" data-engine="dotnet" data-layer="{{ a.id }}">
+    <div class="card bg-dark border-secondary mb-2">
+        <div class="card-header border-secondary d-flex flex-wrap align-items-center gap-2">
+            <h5 class="mb-0 text-white">File Information</h5>
+            {% if a.status == "added" %}<span class="badge bg-success text-dark">Added to Payloads</span>
+            {% elif a.status == "already_captured" %}<span class="badge bg-secondary">Already captured</span>
+            {% elif a.status == "rejected" %}<span class="badge bg-warning text-dark">Rejected</span>
+            {% else %}<span class="badge bg-secondary">Not added</span>{% endif %}
+            <span class="ms-auto small text-white-50">
+                {% if a.status == "added" %}Download and resubmit from the Payloads tab
+                {% elif a.status == "already_captured" %}Same SHA256 as {{ a.captured.category }} ({{ a.captured.path }})
+                {% elif a.status == "rejected" %}Not sent to Payloads
+                {% else %}add_payloads is disabled{% endif %}
+            </span>
+            <button type="button" class="btn btn-sm btn-outline-light script-close" aria-label="Close"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-dark table-striped mb-0" style="table-layout: fixed;">
+                {% if a.name %}<tr><th class="text-end text-info" style="width: 15%;">Assembly</th><td class="text-break">{{ a.name }}{% if a.version %}, Version={{ a.version }}{% endif %}{% if a.module %} <span class="text-white-50">({{ a.module }})</span>{% endif %}</td></tr>{% endif %}
+                <tr><th class="text-end text-info" style="width: 15%;">Type</th><td>{% if a.cape_type %}{{ a.cape_type }}: {% endif %}{{ a.type }}</td></tr>
+                {% if a.file_type %}<tr><th class="text-end text-info">File Type</th><td class="text-break">{{ a.file_type }}</td></tr>{% endif %}
+                {% if a.magika %}
+                <tr>
+                    <th class="text-end text-info">Magika File Type</th>
+                    <td class="text-break">
+                        {{ a.magika.description|default:a.magika.label }}
+                        <a href="/analysis/search/magika:{{ a.magika.label }}" class="badge bg-secondary ms-1 text-decoration-none">{{ a.magika.label }}</a>
+                        {% if a.magika.score %}<span class="badge {% if a.magika.low_confidence %}bg-warning text-dark{% else %}bg-success{% endif %} ms-1" data-bs-toggle="tooltip" title="Model confidence">{{ a.magika.score }}</span>{% endif %}
+                    </td>
+                </tr>
+                {% endif %}
+                <tr><th class="text-end text-info">Size</th><td>{{ a.size }} bytes{% if a.truncated %} <span class="text-warning">of {{ a.content_size }} (cut short by the ETW event size limit)</span>{% endif %}</td></tr>
+                <tr><th class="text-end text-info">SHA256</th><td class="text-break">{{ a.sha256 }}</td></tr>
+                <tr><th class="text-end text-info">Process</th><td>{{ a.process|default:"" }} {% if a.pid %}({{ a.pid }}){% endif %}{% if a.time %} &middot; {{ a.time }}{% endif %}</td></tr>
+                <tr><th class="text-end text-info">Loaded By</th><td>{% if a.loaded_by %}<a href="#" class="script-view text-decoration-underline" data-engine="{{ a.loaded_by.engine }}" data-layer="{{ a.loaded_by.layer_id }}">{{ a.loaded_by.label }} Layer #{{ a.loaded_by.layer_id }}</a> (same SHA256 as a blob decoded from that script){% else %}Assembly.Load(byte[]) &middot; no matching script layer{% endif %}</td></tr>
+                <tr><th class="text-end text-info">Sources</th><td>{% for badge in a.source_badges %}<span class="badge {{ badge.css }} me-1">{{ badge.label }}</span>{% endfor %}</td></tr>
+                <tr><th class="text-end text-info">Validation</th><td>{{ a.validation }}</td></tr>
+            </table>
+        </div>
+    </div>
+    </div>
+    {% endfor %}
+    </div>
+</div>

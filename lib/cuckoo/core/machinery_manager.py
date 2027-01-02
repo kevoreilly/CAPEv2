@@ -2,18 +2,21 @@ import logging
 import threading
 import time
 from time import monotonic as _time
-from typing import Optional, Union
+from typing import Dict, Optional, Set, Union
 
 from lib.cuckoo.common.abstracts import Machinery
 from lib.cuckoo.common.config import Config
-from lib.cuckoo.common.exceptions import CuckooCriticalError, CuckooMachineError
-from lib.cuckoo.core.database import Database, _Database
+from lib.cuckoo.common.exceptions import CuckooCriticalError, CuckooMachineError, CuckooUnserviceableTaskError
+from lib.cuckoo.core.database import Database, _Database, run_db_unit
 from lib.cuckoo.core.data.machines import Machine
 from lib.cuckoo.core.data.task import Task
 from lib.cuckoo.core.plugins import list_plugins
 from lib.cuckoo.core.rooter import rooter, vpns
 
 log = logging.getLogger(__name__)
+
+# Seconds to wait before adding a dead machine again.
+DEAD_MACHINE_RETRY_DELAY = 300
 
 routing = Config("routing")
 
@@ -163,6 +166,15 @@ class MachineryManager:
             self.cfg.cuckoo.max_machines_count,
         )
         self.machine_lock: Optional[MachineryLockType] = None
+        # How many times in a row each machine died, by name.
+        self.dead_count: Dict[str, int] = {}
+        # Names of the dead machines that will be added again.
+        self.dead_machines: Set[str] = set()
+        # How often a dead machine left dead_machines because it was added again.
+        self._dead_machines_returned = 0
+        self._dead_machine_lock = threading.Lock()
+        self._dead_machine_timers: Dict[str, threading.Timer] = {}
+        self._shutting_down = False
 
     def __str__(self):
         return f"{self.__class__.__name__}[{self.machinery_name}]"
@@ -207,8 +219,65 @@ class MachineryManager:
 
         return machinery
 
+    def _dead_machines_may_service_task(self, names: Set[str], task: Task) -> bool:
+        """Return True if any dead machine in `names` could satisfy `task` once restored."""
+        if not names:
+            return False
+        if not isinstance(task, Task):
+            return True
+
+        task_archs, task_tags = self.db._task_arch_tags_helper(task)
+        os_version = self.db._package_vm_requires_check(task.package) if task.package else []
+        allowed_archs = {"x64", "x86"} if "x86" in task_archs else set(task_archs)
+        required_tags = set(task_tags)
+        required_os_tags = set(os_version)
+
+        for name in names:
+            try:
+                opts = self.machinery.options.get(name)
+            except Exception:
+                return True
+            if not opts:
+                return True
+
+            label = opts.get(self.machinery.LABEL)
+            if task.machine and label is not None and str(label).strip() != task.machine:
+                continue
+
+            platform = opts.get("platform")
+            if task.platform and platform is not None and str(platform).strip() != task.platform:
+                continue
+
+            arch = opts.get("arch")
+            if allowed_archs and arch is not None and str(arch).strip() not in allowed_archs:
+                continue
+
+            reserved = bool(opts.get("reserved", False))
+            if reserved and not task.machine and not required_tags:
+                continue
+
+            raw_tags = opts.get("tags")
+            machine_tags = {t for t in str(raw_tags).replace(" ", "").split(",") if t} if raw_tags else set()
+            if required_tags and not required_tags.issubset(machine_tags):
+                continue
+            if required_os_tags and not (required_os_tags & machine_tags):
+                continue
+
+            return True
+
+        return False
+
     def find_machine_to_service_task(self, task: Task) -> Optional[Machine]:
-        machine = self.machinery.find_machine_to_service_task(task)
+        returned_before = self._dead_machines_returned
+        try:
+            machine = self.machinery.find_machine_to_service_task(task)
+        except CuckooUnserviceableTaskError:
+            # The search also misses a machine that came back during it, so let the task wait for the next search then.
+            # Look at dead_machines first, or a machine that comes back between the two checks is overlooked.
+            waits = self._dead_machines_may_service_task(set(self.dead_machines), task)
+            if not waits and self._dead_machines_returned == returned_before:
+                raise
+            machine = None
         if machine:
             log.info(
                 "Task #%s: found useable machine %s (arch=%s, platform=%s)",
@@ -309,6 +378,114 @@ class MachineryManager:
 
     def stop_machine(self, machine: Machine) -> None:
         self.machinery.stop(machine.label)
+
+    def register_dead_machine(self, name: str) -> None:
+        """Let tasks wait for a dead machine, unless it died too many times in a row. Call it before the machine is deleted."""
+        retries = self.cfg.cuckoo.get("dead_machine_retries")
+        if retries is None or retries <= 0:
+            return
+        if name not in self.machinery.configured_machines():
+            return
+        with self._dead_machine_lock:
+            if self._shutting_down:
+                return
+            self.dead_count[name] = self.dead_count.get(name, 0) + 1
+            if self.dead_count[name] > retries:
+                log.error("Machine %s is dead after %d retries, removing it until CAPE is restarted", name, retries)
+                self.dead_machines.discard(name)
+                return
+            self.dead_machines.add(name)
+
+    def schedule_dead_machine_retry(self, name: str) -> None:
+        """Add a registered dead machine again later. Call it after the machine is deleted, or a short delay finds the old row."""
+        delay = self.cfg.cuckoo.get("dead_machine_retry_delay")
+        if delay is None:
+            delay = DEAD_MACHINE_RETRY_DELAY
+        delay = max(0, delay)
+        with self._dead_machine_lock:
+            if self._shutting_down or name not in self.dead_machines:
+                return
+            log.warning("Machine %s is dead, trying it again in %d seconds", name, delay)
+            prev_timer = self._dead_machine_timers.pop(name, None)
+            if prev_timer is not None:
+                prev_timer.cancel()
+            timer = threading.Timer(delay, self.add_dead_machine_again, args=(name,))
+            timer.daemon = True
+            self._dead_machine_timers[name] = timer
+            timer.start()
+
+    def cancel_dead_machine_retries(self) -> None:
+        """Cancel the pending dead-machine retries during shutdown and wait for the running ones, as they use the machinery."""
+        with self._dead_machine_lock:
+            self._shutting_down = True
+            timers = list(self._dead_machine_timers.values())
+            self._dead_machine_timers.clear()
+            self.dead_machines.clear()
+        for timer in timers:
+            timer.cancel()
+            timer.join()
+
+    def add_dead_machine_again(self, name: str) -> None:
+        # The timer stays in _dead_machine_timers, so that a shutdown can wait for this to finish.
+        with self._dead_machine_lock:
+            if self._shutting_down:
+                self.dead_machines.discard(name)
+                return
+
+        def _load() -> Optional[str]:
+            if self.db.view_machine(name):
+                return None
+            self.machinery.load_machine(name)
+            machine = self.db.view_machine(name)
+            if not machine:
+                return None
+            return self.db.lock_machine(machine).label
+
+        def _unlock() -> None:
+            machine = self.db.view_machine(name)
+            if machine:
+                self.db.unlock_machine(machine)
+
+        loaded = False
+        try:
+            try:
+                label = run_db_unit(self.db, _load, f"load of machine {name}", logger=log)
+            finally:
+                # From here on tasks wait because the machine is locked. Once it is unlocked it might die again,
+                # so its name must not be removed later than this. The search for a machine takes no lock and
+                # checks the names first, so count it before.
+                with self._dead_machine_lock:
+                    self._dead_machines_returned += 1
+                    self.dead_machines.discard(name)
+            if not label:
+                return
+            loaded = True
+            # It might be running although it failed to start, and a running machine can't be started.
+            try:
+                self.machinery.stop(label)
+            except Exception as e:
+                # Some modules raise an error if the machine is off already.
+                if "already stopped" not in str(e).lower():
+                    self.register_dead_machine(name)
+                    raise
+            run_db_unit(self.db, _unlock, f"release of machine {name}", logger=log)
+            loaded = False
+            log.info("Machine %s is available again", name)
+        except Exception:
+            log.exception("Unable to add machine %s again", name)
+            if loaded:
+                # Avoid leaving the machine permanently locked in the DB if unlock failed.
+                try:
+                    run_db_unit(
+                        self.db,
+                        lambda: self.machinery.delete_machine(name),
+                        f"cleanup of locked machine {name}",
+                        logger=log,
+                    )
+                except Exception:
+                    log.exception("Unable to remove locked machine %s after failed release", name)
+            # Does nothing unless the machine was registered above.
+            self.schedule_dead_machine_retry(name)
 
     def thr_maintain_scaling_bounded_semaphore(self) -> None:
         """Maintain the limit of the ScalingBoundedSemaphore if one is being used."""

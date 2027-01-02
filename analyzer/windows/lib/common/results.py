@@ -37,7 +37,7 @@ def get_upload_size(path):
     return size
 
 
-def upload_to_host(file_path, dump_path, pids="", ppids="", metadata="", category="", duplicated=False):
+def upload_to_host(file_path, dump_path, pids="", ppids="", metadata="", category="", duplicated=False, guest_path=""):
     if not os.path.exists(file_path):
         log.warning("File %s doesn't exist anymore", file_path)
         return
@@ -49,7 +49,7 @@ def upload_to_host(file_path, dump_path, pids="", ppids="", metadata="", categor
     log.info("Uploading file %s to %s; Size is %d; Max size: %s", file_path, dump_path, size, config.upload_max_size)
     try:
         with NetlogFile() as nc:
-            nc.init(dump_path, file_path, pids, ppids, metadata, category, duplicated)
+            nc.init(dump_path, guest_path or file_path, pids, ppids, metadata, category, duplicated)
             if not duplicated and file_path:
                 with open(file_path, "rb") as infd:
                     buf = infd.read(BUFSIZE)

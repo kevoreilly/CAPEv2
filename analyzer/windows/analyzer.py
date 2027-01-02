@@ -1177,6 +1177,30 @@ class Files:
         self.files.pop(filepath.lower(), None)
         self.files_orig.pop(filepath.lower(), None)
 
+    def dump_capture(self, staged_path, filepath, pid=None):
+        """Upload the monitor's copy of a file that is being deleted."""
+        self.add_pid(filepath, pid)
+        with self.lock:
+            try:
+                sha256 = hash_file(hashlib.sha256, staged_path)
+                upload_to_host(
+                    staged_path,
+                    os.path.join("files", sha256),
+                    pids=self.files.get(filepath.lower()) or [pid],
+                    category="files",
+                    duplicated=sha256 in self.dumped,
+                    guest_path=filepath,
+                )
+                self.dumped.add(sha256)
+                os.remove(staged_path)
+            except OSError as e:
+                log.error('Unable to upload deleted file "%s": %s', filepath, e)
+
+        # Keep tracking the path if the file survived, or was recreated.
+        if not os.path.exists(filepath):
+            self.files.pop(filepath.lower(), None)
+            self.files_orig.pop(filepath.lower(), None)
+
     def move_file(self, oldfilepath, newfilepath, pid=None):
         """A file will be moved - track this change."""
         self.add_pid(oldfilepath, pid)
@@ -1710,6 +1734,12 @@ class CommandPipeHandler:
         pid, file_path = data.split(b",", 1)
         if os.path.exists(file_path.decode()):
             self.analyzer.files.delete_file(file_path.decode(), pid.decode())
+
+    def _handle_file_capture(self, data):
+        """The monitor's copy of a file being deleted: PID,STAGED_PATH|ORIGINAL_PATH."""
+        pid, paths = data.split(b",", 1)
+        staged_path, file_path = paths.split(b"|", 1)
+        self.analyzer.files.dump_capture(staged_path.decode(), file_path.decode(), pid.decode())
 
     def _handle_file_dump(self, file_path):
         # We extract the file path.

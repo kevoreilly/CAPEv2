@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import timeit
 from contextlib import suppress
 from pathlib import Path
@@ -369,6 +370,50 @@ class CAPE(Processing):
 
         return ""
 
+    def _maybe_rebuild_dotnet_pe(self, file_path: str, metadata: dict, category: str) -> str | None:
+        """Rebuild a memory-mapped .NET PE into a temporary file without mutating the source directory."""
+        if not processing_conf.CAPE.get("dotnet_rebuild", False) or category not in ("procdump", "dropped", "CAPE"):
+            return None
+
+        type_string = ""
+        raw_meta = metadata.get("metadata")
+        metastrings = raw_meta.split(";?") if isinstance(raw_meta, str) else []
+        if len(metastrings) > 0 and metastrings[0].isdigit() and int(metastrings[0]) == TYPE_STRING:
+            if len(metastrings) > 4:
+                type_string = metastrings[3]
+
+        if ".NET" not in type_string and category != "procdump":
+            return None
+
+        temp_rebuilt_path = None
+        try:
+            file_size_limit = int(processing_conf.CAPE.get("max_file_size", 90) or 90) * 1024 * 1024
+            if os.path.getsize(file_path) < file_size_limit:
+                with open(file_path, "rb") as f_in:
+                    pe_data = f_in.read()
+
+                if pe_data.startswith(b"MZ") and b"BSJB" in pe_data:
+                    from lib.cuckoo.common.dotnet_utils import rebuild_dotnet_pe
+
+                    rebuilt_data = rebuild_dotnet_pe(pe_data)
+                    if rebuilt_data and rebuilt_data != pe_data:
+                        with tempfile.NamedTemporaryFile(
+                            prefix="cape_dotnet_rebuilt_",
+                            suffix=".bin",
+                            delete=False,
+                        ) as f_out:
+                            f_out.write(rebuilt_data)
+                            temp_rebuilt_path = f_out.name
+                        log.debug("Successfully rebuilt .NET PE headers for %s", file_path)
+        except Exception as e:
+            if temp_rebuilt_path:
+                with suppress(OSError):
+                    os.unlink(temp_rebuilt_path)
+                temp_rebuilt_path = None
+            log.error("Failed to execute .NET PE rebuilder on %s: %s", file_path, e)
+
+        return temp_rebuilt_path
+
     def process_file(self, file_path, append_file, metadata: dict, *, category: str, duplicated: DuplicatesType) -> dict:
         """Process file.
         @return: file_info
@@ -378,6 +423,33 @@ class CAPE(Processing):
             log.debug("file doesn't exist: %s", file_path)
             return
 
+        orig_file_path = file_path
+        temp_rebuilt_path = self._maybe_rebuild_dotnet_pe(file_path, metadata, category)
+        active_path = temp_rebuilt_path or file_path
+        try:
+            return self._process_file_inner(
+                active_path,
+                append_file,
+                metadata,
+                category=category,
+                duplicated=duplicated,
+                metadata_key=orig_file_path,
+            )
+        finally:
+            if temp_rebuilt_path:
+                with suppress(OSError):
+                    os.unlink(temp_rebuilt_path)
+
+    def _process_file_inner(
+        self,
+        file_path,
+        append_file,
+        metadata: dict,
+        *,
+        category: str,
+        duplicated: DuplicatesType,
+        metadata_key: str,
+    ) -> dict:
         cape_names = set()
         buf_size = self.options.get("buffer", 8192)
         # ToDo filename argument for procdump
@@ -523,7 +595,7 @@ class CAPE(Processing):
                 file_info["guest_paths"] = list(
                     dict.fromkeys(
                         _clean_path(path.get("filepath", ""), self.options.replace_patterns)
-                        for path in metadata.get(file_path, [])
+                        for path in metadata.get(metadata_key, [])
                         if path.get("filepath")
                     )
                 )
@@ -532,7 +604,7 @@ class CAPE(Processing):
                 file_info["name"] = list(
                     dict.fromkeys(
                         path.get("filepath", "").rsplit("\\", 1)[-1]
-                        for path in metadata.get(file_path, [])
+                        for path in metadata.get(metadata_key, [])
                         if path.get("filepath")
                     )
                 ) or [metadata.get("filepath", "").rsplit("\\", 1)[-1]]
@@ -678,6 +750,9 @@ class CAPE(Processing):
                     file_info["flare_capa"] = capa_details
                 self.add_statistic_tmp("flare_capa", "time", pretime=pretime)
             self.cape["payloads"].append(file_info)
+
+        if metadata_key != file_path and file_info.get("path") == file_path:
+            file_info["path"] = metadata_key
 
         if shellcode_payloads:
             deferred = getattr(self, "_deferred_shellcode_payloads", None)
